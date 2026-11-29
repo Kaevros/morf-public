@@ -23,6 +23,16 @@ namespace Widgates
         [DataMember(Name = "inline", EmitDefaultValue = false)] public bool Inline { get; set; }
         [DataMember(Name = "enabled", EmitDefaultValue = false)] public bool Enabled { get; set; }
         [DataMember(Name = "advanced", EmitDefaultValue = false)] public bool Advanced { get; set; }
+        [DataMember(Name = "nativePlayer", EmitDefaultValue = false)] public bool NativePlayer { get; set; }
+        [DataMember(Name = "paused", EmitDefaultValue = false)] public bool Paused { get; set; }
+        [DataMember(Name = "muted", EmitDefaultValue = false)] public bool Muted { get; set; }
+        [DataMember(Name = "canSeek", EmitDefaultValue = false)] public bool CanSeek { get; set; }
+        [DataMember(Name = "canPrevious", EmitDefaultValue = false)] public bool CanPrevious { get; set; }
+        [DataMember(Name = "canNext", EmitDefaultValue = false)] public bool CanNext { get; set; }
+        [DataMember(Name = "focus", EmitDefaultValue = false)] public bool Focus { get; set; }
+        [DataMember(Name = "position", EmitDefaultValue = false)] public double Position { get; set; }
+        [DataMember(Name = "duration", EmitDefaultValue = false)] public double Duration { get; set; }
+        [DataMember(Name = "value", EmitDefaultValue = false)] public double Value { get; set; }
         [DataMember(Name = "seekSeconds", EmitDefaultValue = false)] public int SeekSeconds { get; set; }
         [DataMember(Name = "command", EmitDefaultValue = false)] public string Command { get; set; }
         internal PipMessage() { Version = 1; }
@@ -34,6 +44,12 @@ namespace Widgates
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         internal static int SeekSeconds(int value) { return value == 5 || value == 15 ? value : 10; }
+        internal static bool FiniteRange(double value, double maximum) { return !double.IsNaN(value) && !double.IsInfinity(value) && value >= 0 && value <= maximum; }
+        internal static bool ValidCommand(string command)
+        {
+            return command == "open" || command == "close" || command == "play-pause" || command == "seek-backward" || command == "seek-forward"
+                || command == "previous" || command == "next" || command == "return" || command == "mute" || command == "seek" || command == "native-fallback";
+        }
         internal static bool ValidSession(string value)
         {
             if (value == null || value.Length != 32) return false;
@@ -69,9 +85,10 @@ namespace Widgates
             if (message.Type == "hello") return ValidSession(message.Session) && ValidBrowser(message.Browser);
             if (message.Type == "status") return ValidSession(message.Session) && ValidBrowser(message.Browser)
                 && ValidSite(message.Site) && !IsMusicSite(message.Site) && message.Video
-                && !string.IsNullOrWhiteSpace(message.Title) && ValidText(message.Title, 512) && ValidText(message.Artist, 256);
+                && !string.IsNullOrWhiteSpace(message.Title) && ValidText(message.Title, 512) && ValidText(message.Artist, 256)
+                && FiniteRange(message.Position, 2678400) && FiniteRange(message.Duration, 2678400);
             if (message.Type == "config") return message.SeekSeconds == 5 || message.SeekSeconds == 10 || message.SeekSeconds == 15;
-            if (message.Type == "command") return ValidSession(message.Session) && (message.Command == "open" || message.Command == "close");
+            if (message.Type == "command") return ValidSession(message.Session) && ValidCommand(message.Command) && FiniteRange(message.Value, 2678400);
             return false;
         }
 

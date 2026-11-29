@@ -166,8 +166,11 @@ const check = (value, label) => { assert.ok(value, label); console.log("PASS " +
     await replaced.getByRole("button", { name: "Duraklat ve PiP'yi kapat", exact: true }).click();
     check(await page.locator("#source video").count() === 1, "Closing after source replacement restores only the current video");
     const mediaBytes = await page.evaluate(async () => Array.from(new Uint8Array(await (await fetch(document.querySelector("video").src)).arrayBuffer())));
+    fs.writeFileSync(path.join(output, "fixture.webm"), Buffer.from(mediaBytes));
     // The standard path must use video PiP and leave the original DOM in its tab.
     await page.evaluate(token => {
+      window.__nativeWindows = [];
+      document.addEventListener("enterpictureinpicture", event => window.__nativeWindows.push(event.pictureInPictureWindow), true);
       document.querySelector("#start").onclick = () => { window.__opened = window.__morfPip.open({ session: token, seekSeconds: 10 }); };
     }, token);
     await page.getByRole("button", { name: "PiP aç", exact: true }).click();
@@ -175,16 +178,74 @@ const check = (value, label) => { assert.ok(value, label); console.log("PASS " +
       "The default opens standard video PiP without a Document PiP origin header");
     check(await page.locator("#source video").count() === 1 && await page.evaluate(() => !window.documentPictureInPicture.window),
       "Standard PiP retains the source player and creates no custom document window");
+    await page.evaluate(() => {
+      window.__nativeMessageStart = window.__messages.length;
+      setTimeout(() => {
+        window.__transitionHadActivation = navigator.userActivation.isActive;
+        const video = document.querySelector("#source video"), replacement = video.cloneNode(true);
+        replacement.dataset.nativeReplacement = "true";
+        video.replaceWith(replacement); video.pause(); video.removeAttribute("src"); video.load();
+        void replacement.play();
+      }, 6500);
+    });
+    await page.waitForTimeout(8000);
+    check(await page.evaluate(() => !window.__transitionHadActivation && document.pictureInPictureElement === document.querySelector("#source video")
+      && document.pictureInPictureElement.dataset.nativeReplacement === "true" && !document.pictureInPictureElement.paused),
+      "Standard PiP transfers to the replacement video after activation expires");
+    check(await page.evaluate(() => window.__nativeWindows.length === 2
+      && !window.__messages.slice(window.__nativeMessageStart).some(message => message.type === "closed")),
+      "The replacement hands off native PiP without closing the Morf session");
+    await page.evaluate(() => {
+      setTimeout(() => {
+        const video = document.querySelector("#source video");
+        window.__gapVideo = video.cloneNode(true); window.__gapVideo.dataset.nativeGap = "true";
+        video.remove(); video.pause(); video.removeAttribute("src"); video.load();
+      }, 6500);
+      setTimeout(() => { window.__gapStayedOpen = !!document.pictureInPictureElement; }, 6750);
+      setTimeout(() => { document.querySelector("#source").append(window.__gapVideo); void window.__gapVideo.play(); }, 7000);
+    });
+    await page.waitForTimeout(8500);
+    check(await page.evaluate(() => window.__gapStayedOpen && document.pictureInPictureElement === document.querySelector("#source video")
+      && document.pictureInPictureElement.dataset.nativeGap === "true" && !document.pictureInPictureElement.paused
+      && !window.__messages.slice(window.__nativeMessageStart).some(message => message.type === "closed")),
+      "A gap between native video elements keeps PiP open and binds the arriving video");
+    await page.evaluate(() => document.exitPictureInPicture());
+    await page.waitForFunction(() => !document.pictureInPictureElement);
+    check(await page.locator("video").evaluate(video => video.paused) && await page.evaluate(() => window.__listenerCount() === 0),
+      "An explicit native PiP exit still pauses and disposes the session");
+    await page.locator("video").evaluate(video => { video.dispatchEvent(new Event("loadedmetadata")); video.dispatchEvent(new Event("play")); });
+    check(!await page.evaluate(() => document.pictureInPictureElement), "Source events after close never reopen PiP automatically");
+    await page.getByRole("button", { name: "PiP aç", exact: true }).click();
+    check((await page.evaluate(() => window.__opened)).ok, "Standard PiP can be opened again by an explicit user click");
     await page.evaluate(token => window.__deliver({ channel: "morf-pip", session: token, type: "dispose" }), token);
     await page.waitForFunction(() => !document.pictureInPictureElement);
     check(await page.locator("video").evaluate(video => video.paused) && await page.evaluate(() => window.__listenerCount() === 0),
       "Standard PiP disconnect closes the window, pauses and releases listeners");
     check(!await page.evaluate(() => window.__morfPip.openInline()), "An unlinked player cannot bypass the host's PiP setting");
+    await page.evaluate(token => {
+      document.querySelector("#start").onclick = () => { window.__opened = window.__morfPip.open({ session: token, nativePlayer: true }); };
+    }, token);
+    const localEvent = context.waitForEvent("page");
+    await page.getByRole("button", { name: "PiP aç", exact: true }).click(); const local = await localEvent;
+    await local.waitForSelector('main[id$="-surface"]');
+    check(await local.locator("main").evaluate(root => root.dataset.native === "true" && root.getAttribute("role") === "group"), "Native mode exposes only the session-marked video surface for DWM identification");
+    await local.locator("main").hover();
+    check(await local.locator(".overlay").isHidden() && await local.locator(".settings").isHidden(), "Hover cannot reveal web overlays or a dark tint in native mode");
+    const localCommand = command => page.evaluate(({token, command}) => window.__deliver({ channel: "morf-pip", session: token, type: "native-command", command }), {token, command});
+    await localCommand("play-pause"); await local.waitForFunction(() => !document.querySelector("video").paused);
+    await localCommand("play-pause"); await local.waitForFunction(() => document.querySelector("video").paused);
+    check(await page.evaluate(() => window.__messages.some(message => message.nativePlayer && message.paused)), "Native playback commands publish the original video's actual state");
+    await localCommand("mute");
+    check(await local.locator("video").evaluate(video => !video.muted), "Native mute controls the existing video's audio");
+    await localCommand("native-fallback");
+    check(await local.locator("main").getAttribute("data-native") === "false", "A failed native attachment can restore accessible browser controls without losing video");
+    await local.locator("main").hover(); await local.getByRole("button", { name: "Duraklat ve PiP'yi kapat", exact: true }).click();
     await page.goto("https://www.youtube.com/watch?v=main1234567");
     await page.evaluate(async ({ token, data }) => {
       const listeners = new Set(); window.__next = 0; window.__previous = 0;
       window.chrome ||= {};
       window.chrome.runtime = { sendMessage: async () => {}, onMessage: { addListener: fn => listeners.add(fn), removeListener: fn => listeners.delete(fn) } };
+      window.__deliver = message => { for (const fn of [...listeners]) fn(message); };
       const source = document.querySelector("#source"), video = document.querySelector("video");
       const player = document.createElement("div"); player.id = "movie_player";
       player.getVideoData = () => ({ video_id: "main1234567", title: "Local YouTube adapter fixture", author: "Morf checks" });
@@ -263,6 +324,20 @@ const check = (value, label) => { assert.ok(value, label); console.log("PASS " +
       "Replacing the whole YouTube player preserves the same PiP and rebinds the new controller");
     await adapter.getByRole("button", { name: "Duraklat ve PiP'yi kapat", exact: true }).click();
     check(await page.locator("#movie_player video").evaluate(video => video.paused), "The bounded YouTube player subtree is restored with its original video");
+    await page.evaluate(token => { document.querySelector("#start").onclick = () => { window.__opened = __morfPip.open({session: token, nativePlayer: true}); }; }, token);
+    const nativeAdapterEvent = context.waitForEvent("page"); await page.getByRole("button", { name: "PiP aç", exact: true }).click(); const nativeAdapter = await nativeAdapterEvent;
+    await nativeAdapter.waitForSelector('main[id$="-surface"] video');
+    await page.evaluate(token => window.__deliver({channel: "morf-pip", session: token, type: "native-command", command: "next"}), token);
+    check(await page.evaluate(() => window.__next === 4), "Native next invokes the same original YouTube controller");
+    await nativeAdapter.evaluate(() => {
+      const video = document.querySelector("video"), replacement = video.cloneNode(true); replacement.dataset.nativeFresh = "true"; video.replaceWith(replacement);
+    });
+    await nativeAdapter.waitForSelector('video[data-native-fresh="true"]');
+    await page.evaluate(token => window.__deliver({channel: "morf-pip", session: token, type: "native-command", command: "play-pause"}), token);
+    await nativeAdapter.waitForFunction(() => !document.querySelector("video").paused);
+    check(!nativeAdapter.isClosed(), "Native playback rebinds a replacement video without closing the source window");
+    await page.evaluate(token => window.__deliver({channel: "morf-pip", session: token, type: "native-command", command: "close"}), token);
+    check(await page.locator("#movie_player video").evaluate(video => video.paused), "Native close restores and pauses the current YouTube video");
     check(errors.length === 0, "No uncaught browser errors: " + errors.join("; "));
     console.log(JSON.stringify({ passed, browser: browser.version(), fixture: "locally generated VP8 video; Native Messaging simulated", headed: process.env.MORF_HEADED === "1" }));
   } finally { await browser.close(); }

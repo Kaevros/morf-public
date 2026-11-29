@@ -766,6 +766,7 @@ namespace Widgates
                 if (shellServices && !exitConfirmed) { e.Cancel = true; Dispatcher.BeginInvoke(new Action(RequestExit)); return; }
                 SaveStopwatch(ClockTools.GetTickCount64());
                 closed = true;
+                if (nativePip != null) nativePip.Dispose();
                 if (pictureInPicture != null) pictureInPicture.Dispose();
                 pipPlacement.Track(null);
                 if (mixerWindow != null) mixerWindow.Close(); audioMirror.Dispose();

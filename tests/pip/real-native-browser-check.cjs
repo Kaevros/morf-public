@@ -2,6 +2,7 @@
  * No runtime.connectNative stub, transport replacement, or fake configuration. */
 "use strict";
 const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
+const execFile = require("node:util").promisify(require("node:child_process").execFile);
 const { chromium } = require(process.env.MORF_PLAYWRIGHT_MODULE);
 const root = path.resolve(__dirname, "../.."), output = path.join(root, "artifacts/brave-real-native");
 fs.mkdirSync(output, { recursive: true });
@@ -11,7 +12,7 @@ let passed = 0;
 function check(value, label) { assert.ok(value, label); passed++; console.log("PASS " + label); }
 (async () => {
   const context = await chromium.launchPersistentContext(profile, {
-    executablePath: process.env.MORF_CHROMIUM_EXECUTABLE, headless: false,
+    executablePath: process.env.MORF_CHROMIUM_EXECUTABLE, headless: false, viewport: null,
     args: ["--enable-unsafe-extension-debugging", "--disable-extensions-except=" + extension, "--load-extension=" + extension,
       "--autoplay-policy=no-user-gesture-required", "--no-first-run"]
   });
@@ -60,9 +61,48 @@ function check(value, label) { assert.ok(value, label); passed++; console.log("P
     check(await worker.evaluate(() => selected?.ready === true && selected.inline === true),
       "The real registered native host supplies configuration from the running Morf to Brave");
     check(await worker.evaluate(() => selected.advanced === false), "The host's actual saved standard-PiP preference reaches the extension");
+    const localMode = process.env.MORF_PIP_NATIVE === "1";
+    check(await worker.evaluate(local => selected.nativePlayer === local, localMode), "The host's actual saved native-window preference reaches the extension");
     const control = page.locator('button[id^="morf-pip-"][id$="-inline"]');
     await control.waitFor({ state: "attached" });
-    await page.locator("#movie_player video").hover(); await control.click();
+    await page.locator("#movie_player video").hover();
+    const localEvent = localMode ? context.waitForEvent("page") : null;
+    await control.click();
+    if (localMode) {
+      const pip = await localEvent; await pip.waitForSelector("#movie_player video");
+      await page.waitForFunction(() => !!documentPictureInPicture.window?.document.querySelector('main[data-native="true"]'));
+      const nativeDeadline = Date.now() + 6000;
+      while (!await worker.evaluate(() => selected?.nativeOpen === true) && Date.now() < nativeDeadline) await page.waitForTimeout(100);
+      check(await worker.evaluate(() => selected?.nativeOpen === true), "Native source status reaches the running installed Morf through the actual registered host");
+      const cdp = await context.browser().newBrowserCDPSession();
+      const pid = (await cdp.send("SystemInfo.getProcessInfo")).processInfo.find(process => process.type === "browser").id;
+      const session = await worker.evaluate(() => selected.session);
+      let observation = "";
+      const observer = process.env.MORF_PIP_NATIVE_PROBE, owner = process.env.MORF_PIP_APP_PID;
+      if (!observer || !owner) throw new Error("Native integration mode requires a read-only window probe and installed Morf PID.");
+      const deadline = Date.now() + 7000;
+      while (!observation.includes("NATIVE:") && Date.now() < deadline) {
+        observation = (await execFile(observer, [owner, String(pid), session], {windowsHide: true, timeout: 5000})).stdout;
+        if (!observation.includes("NATIVE:")) await page.waitForTimeout(200);
+      }
+      check(observation.includes("NATIVE:"), "The installed Morf creates its real session-marked WPF video window");
+      const source = observation.split(/\r?\n/).find(line => line.startsWith("SOURCE:"))?.split(":");
+      check(source && Number(source[2]) < 0 && Number(source[3]) < 0, "The identified browser source is out of the visible desktop while the Morf window is attached");
+      console.log(observation.trim());
+      const before = await pip.locator("video").evaluate(video => video.currentTime);
+      await pip.waitForFunction(before => { const video = document.querySelector("video"); return !video.paused && video.currentTime !== before; }, before);
+      check(true, "Actual live browser playback advances through the installed native window");
+      await pip.close();
+      await page.waitForFunction(() => !documentPictureInPicture.window && document.querySelector("#movie_player video").paused);
+      const closeDeadline = Date.now() + 5000;
+      while (!await worker.evaluate(() => selected === null) && Date.now() < closeDeadline) await page.waitForTimeout(100);
+      check(await worker.evaluate(() => selected === null), "Closing the real source pauses playback and releases the real native connection");
+      observation = (await execFile(observer, [owner, String(pid), session], {windowsHide: true, timeout: 5000})).stdout;
+      check(!observation.includes("NATIVE:"), "Source closure removes the installed Morf video window without an orphan");
+      check(errors.length === 0, "No uncaught page errors: " + errors.join("; "));
+      console.log(JSON.stringify({passed, nativeTransport: "real installed app, host and MV3 extension", source: liveUrl || "generated fixture"}));
+      return;
+    }
     await page.waitForFunction(() => document.pictureInPictureElement === document.querySelector("#movie_player video"));
     check(await worker.evaluate(() => selected?.open === true), "A real user-gesture click opens native video PiP and reports its status over actual Native Messaging");
     const before = await page.locator("#movie_player video").evaluate(video => video.currentTime);

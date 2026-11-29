@@ -224,14 +224,14 @@ namespace Widgates
                 if (settings.PictureInPicture)
                 {
                     Border seekCard = null;
-                    Choice("Video penceresi", "Gri site başlığı olmadan izlemek için Başlıksız seçin; düğmeleri tarayıcı sağlar. Morf denetimleri ek ayarlar sunar ve zorunlu tarayıcı başlığı gösterir. Değişiklik sonraki PiP açılışında uygulanır.",
-                        new[] { "Başlıksız · Standart video", "Tarayıcı başlıklı · Morf denetimleri" }, settings.PictureInPictureAdvanced ? 1 : 0,
-                        value => { settings.PictureInPictureAdvanced = value == 1; if (seekCard != null) seekCard.Visibility = value == 1 ? Visibility.Visible : Visibility.Collapsed; apply(true); });
+                    Choice("Video penceresi", "Morf penceresinde denetimler tıklayınca açılır; 3 saniye sonra veya dışarı tıklayınca gizlenir. Görüntü kararmaz. Değişiklik sonraki PiP açılışında uygulanır.",
+                        new[] { "Başlıksız · Standart video", "Çerçevesiz · Tıklayınca denetimler", "Tarayıcı başlıklı · Morf denetimleri" }, settings.PictureInPictureNative ? 1 : settings.PictureInPictureAdvanced ? 2 : 0,
+                        value => { settings.PictureInPictureNative = value == 1; settings.PictureInPictureAdvanced = value == 2; if (seekCard != null) seekCard.Visibility = value != 0 ? Visibility.Visible : Visibility.Collapsed; apply(true); });
                     Choice("PiP sarma süresi", "İleri ve geri sarma düğmeleri",
                         new[] { "10 saniye · Varsayılan", "5 saniye", "15 saniye" }, settings.PictureInPictureSeekSeconds == 5 ? 1 : settings.PictureInPictureSeekSeconds == 15 ? 2 : 0,
                         value => { settings.PictureInPictureSeekSeconds = value == 1 ? 5 : value == 2 ? 15 : 10; apply(true); });
                     seekCard = (Border)page.Children[page.Children.Count - 1];
-                    seekCard.Visibility = settings.PictureInPictureAdvanced ? Visibility.Visible : Visibility.Collapsed;
+                    seekCard.Visibility = settings.PictureInPictureAdvanced || settings.PictureInPictureNative ? Visibility.Visible : Visibility.Collapsed;
                     var pipSetup = Labels("Tarayıcı bağlantısı", actions.PictureInPictureStatus == null ? "" : actions.PictureInPictureStatus());
                     pipSetup.Children.Add(Button("Eklentiyi kur", () => { if (actions.SetupPictureInPicture != null) actions.SetupPictureInPicture(); }));
                     Card(pipSetup);

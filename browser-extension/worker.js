@@ -33,22 +33,24 @@ function nativeMessage(state, message) {
     }
     state.seconds = policy.seekSeconds(message.seekSeconds);
     state.advanced = message.advanced === true;
+    state.nativePlayer = message.nativePlayer === true;
     if (state.ready) {
-      void api.tabs.sendMessage(state.tabId, { channel: "morf-pip", session: state.session, type: "config", seekSeconds: state.seconds, advanced: state.advanced }).catch(() => finish(state));
+      void api.tabs.sendMessage(state.tabId, { channel: "morf-pip", session: state.session, type: "config", seekSeconds: state.seconds, advanced: state.advanced, nativePlayer: state.nativePlayer }).catch(() => finish(state));
     } else if (!state.starting) {
       state.starting = true;
       void openVideo(state);
     }
-  } else if (message.type === "command" && message.session === state.session && message.command === "open" && state.ready) {
+  } else if (message.type === "command" && message.session === state.session && state.ready
+    && ["open", "close", "play-pause", "seek-backward", "seek-forward", "previous", "next", "return", "mute", "seek", "native-fallback"].includes(message.command)) {
     // Focus an open player, or use the content script's browser-activation fallback.
-    void api.tabs.sendMessage(state.tabId, { channel: "morf-pip", session: state.session, type: "open" }).catch(() => finish(state));
+    void api.tabs.sendMessage(state.tabId, { channel: "morf-pip", session: state.session, type: message.command === "open" ? "open" : "native-command", command: message.command, value: message.value }).catch(() => finish(state));
   }
 }
 async function openVideo(state) {
   try {
     const tab = await api.tabs.get(state.tabId);
     if (!state.inline && (!policy.allowedSite(tab.url) || new URL(tab.url).origin !== state.origin)) throw new Error("source-changed");
-    const config = { session: state.session, seekSeconds: state.seconds, advanced: state.advanced };
+    const config = { session: state.session, seekSeconds: state.seconds, advanced: state.advanced, nativePlayer: state.nativePlayer };
     let result;
     if (state.inline) {
       result = await api.tabs.sendMessage(state.tabId, { channel: "morf-pip", type: "prepare", ...config },
@@ -144,8 +146,13 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
   if (!title) return;
   try {
     state.open = message.open === true;
+    state.nativeOpen = state.open && message.nativePlayer === true && (state.nativePlayer || state.nativeOpen === true);
     state.port.postMessage({ version: 1, type: "status", session: state.session, browser: browserName(), site: state.site,
-      title, artist: policy.text(message.artist, 256), video: true, open: state.open, inline: state.inline && message.inline === true });
+      title, artist: policy.text(message.artist, 256), video: true, open: state.open, inline: state.inline && message.inline === true,
+      nativePlayer: state.nativeOpen === true, paused: message.paused === true, muted: message.muted === true,
+      canSeek: message.canSeek === true, canPrevious: message.canPrevious === true, canNext: message.canNext === true, focus: message.focus === true,
+      position: Number.isFinite(message.position) ? Math.max(0, Math.min(2678400, message.position)) : 0,
+      duration: Number.isFinite(message.duration) ? Math.max(0, Math.min(2678400, message.duration)) : 0 });
   } catch { finish(state); }
 });
 api.tabs.onRemoved.addListener(tabId => { if (selected?.tabId === tabId) finish(selected, false); });

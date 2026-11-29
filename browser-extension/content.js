@@ -29,12 +29,20 @@
     }
     return {
       title: policy.text(title || document.title.replace(/\s*[-|]\s*(YouTube|Netflix)\s*$/i, ""), 512),
-      artist: policy.text(artist, 256), open: !!state.pip && !state.pip.closed || document.pictureInPictureElement === state.video,
+      artist: policy.text(artist, 256), open: !!state.pip && !state.pip.closed || !!state.nativeVideo && document.pictureInPictureElement === state.nativeVideo,
       inline: !!inlineButton?.id && inlineButton.isConnected
     };
   }
+  function playback(state) {
+    return { paused: state.video.paused, muted: state.video.muted,
+      position: Number.isFinite(state.video.currentTime) ? Math.max(0, Math.min(2678400, state.video.currentTime)) : 0,
+      duration: Number.isFinite(state.video.duration) ? Math.max(0, Math.min(2678400, state.video.duration)) : 0 };
+  }
   function publish(state) {
-    if (active === state && !state.disposed) send(state, "status", metadata(state));
+    if (active !== state || state.disposed) return;
+    state.info = { ...metadata(state), nativePlayer: state.nativePlayer && !!state.pip && !state.pip.closed,
+      canSeek: !!seekRanges(state.video).length, canPrevious: !!videoAction(state, "previous"), canNext: !!videoAction(state, "next") };
+    send(state, "status", { ...state.info, ...playback(state) });
   }
   function chooseVideo() {
     const youtube = location.hostname === "youtube.com" || location.hostname.endsWith(".youtube.com");
@@ -136,6 +144,7 @@
   function dispose(state, pause = state?.pauseOnClose !== false, notify = true) {
     if (!state || state.disposed) return;
     if (pause && !state.prepared) state.video.pause();
+    if (state.nativeVideo && state.nativeVideo !== state.video) state.nativeVideo.pause();
     // Notify before marking disposed, and then remove every observer/listener/DOM affordance.
     if (notify) send(state, "closed");
     state.disposed = true;
@@ -148,7 +157,7 @@
     state.invitation?.remove();
     if (state.marker) restoreVideo(state);
     if (state.pip && !state.pip.closed) state.pip.close();
-    if (document.pictureInPictureElement === state.video) void document.exitPictureInPicture().catch(() => {});
+    if (document.pictureInPictureElement === (state.nativeVideo || state.video)) void document.exitPictureInPicture().catch(() => {});
     if (active === state) { active = null; inlineButton?.removeAttribute("id"); }
   }
   function returnToTab(state) {
@@ -162,14 +171,53 @@
     action();
     updateControls(state);
   }
+  async function requestNativePip(state) {
+    if (state.disposed || state.nativePending) return;
+    const video = state.video, previous = state.nativeVideo;
+    state.nativePending = true;
+    try {
+      await video.requestPictureInPicture();
+      if (state.disposed) {
+        if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
+        return;
+      }
+      if (document.pictureInPictureElement !== video) { dispose(state); return; }
+      state.nativeVideo = video;
+      video.addEventListener("leavepictureinpicture", () => {
+        // Changing the native PiP element emits leave for the old video. Only an
+        // actual exit of this session should pause/close it, never a handoff.
+        if (state.disposed || state.nativePending || state.nativeVideo !== video || document.pictureInPictureElement) return;
+        dispose(state);
+      }, { once: true, signal: state.abort.signal });
+      if (previous && previous !== video) previous.pause();
+      publish(state);
+    } catch (error) {
+      if (!document.pictureInPictureElement) dispose(state);
+      throw error;
+    } finally {
+      state.nativePending = false;
+      if (state.video !== video) handoffNativePip(state);
+    }
+  }
+  function handoffNativePip(state) {
+    if (state.disposed || state.nativePending || !state.nativeVideo || state.video === state.nativeVideo
+      || document.pictureInPictureElement !== state.nativeVideo || !state.video.isConnected
+      || !state.video.readyState || state.video.disablePictureInPicture) return;
+    // An existing native PiP session can switch elements without new activation.
+    // If it has already closed, do not reopen it and override the user's close.
+    void requestNativePip(state).catch(() => {});
+  }
   function bindVideo(state, video) {
     state.mediaAbort?.abort();
     state.mediaAbort = new AbortController();
     state.video = video;
     const options = { signal: state.mediaAbort.signal };
     for (const event of ["play", "pause", "loadedmetadata", "durationchange", "emptied", "ended", "seeked", "volumechange", "ratechange"])
-      video.addEventListener(event, () => { updateControls(state); publish(state); }, options);
-    video.addEventListener("timeupdate", () => updateProgress(state), options);
+      video.addEventListener(event, () => { handoffNativePip(state); updateControls(state); publish(state); }, options);
+    video.addEventListener("timeupdate", () => {
+      updateProgress(state);
+      if (state.nativePlayer && state.info?.nativePlayer) send(state, "status", { ...state.info, ...playback(state) });
+    }, options);
     video.addEventListener("ended", () => {
       const source = video.currentSrc;
       // Let the site's own end handler advance first, avoiding a double skip.
@@ -207,12 +255,13 @@
       }
       state.originalStyle = candidate.getAttribute("style");
       bindVideo(state, candidate);
+      handoffNativePip(state);
       observePlayer(state);
       showFeedback(state, "");
       publish(state);
     }
     if (!state.video.isConnected) {
-      if (!state.pip || state.pip.closed) { dispose(state); return; }
+      if ((!state.pip || state.pip.closed) && document.pictureInPictureElement !== state.nativeVideo) { dispose(state); return; }
       showFeedback(state, "Sonraki video bekleniyor…");
     }
     updateControls(state);
@@ -331,6 +380,7 @@
       }
       * { box-sizing: border-box; } body { margin: 0; width: 100vw; height: 100vh; overflow: hidden; }
       .player { width: 100%; height: 100%; position: relative; background: var(--canvas); }
+      .player[data-native=true] > .overlay, .player[data-native=true] > .settings { display: none !important; }
       .video { width: 100%; height: 100%; display: grid; place-items: center; }
       .video > #movie_player, .video .html5-video-container { width: 100% !important; height: 100% !important; position: relative !important; }
       .video > #movie_player > :not(.html5-video-container) { display: none !important; }
@@ -416,6 +466,8 @@
     `;
     doc.head.append(style);
     const root = doc.createElement("main"); root.className = "player"; root.setAttribute("aria-label", "Morf video oynatıcı");
+    root.dataset.native = String(state.nativePlayer);
+    if (state.nativePlayer) { root.setAttribute("role", "group"); root.tabIndex = 0; void markButton(root, state.session, "-surface"); }
     const slot = doc.createElement("div"); slot.className = "video";
     const top = doc.createElement("div"); top.className = "top";
     const title = doc.createElement("span"); title.className = "title";
@@ -528,10 +580,13 @@
   }
   async function openPip(state) {
     if (state.disposed) return;
-    if (state.pip && !state.pip.closed) { state.pip.focus(); return; }
+    if (state.pip && !state.pip.closed) {
+      if (state.nativePlayer) { publish(state); send(state, "status", { ...state.info, ...playback(state), focus: true }); }
+      else state.pip.focus(); return;
+    }
     if (document.pictureInPictureElement === state.video) return;
     let pipOpened = false;
-    if (state.advanced && "documentPictureInPicture" in window) {
+    if ((state.advanced || state.nativePlayer) && "documentPictureInPicture" in window) {
       try {
         const ratio = state.video.videoWidth / state.video.videoHeight || 16 / 9;
         // Browser-managed native resize handles and placement; video keeps its aspect ratio.
@@ -548,9 +603,8 @@
     if (!pipOpened) {
       if (!document.pictureInPictureEnabled || state.video.disablePictureInPicture)
         throw new DOMException("Standart video PiP desteklenmiyor.", "NotSupportedError");
-      await state.video.requestPictureInPicture(); // Header-free browser video window; no screen capture.
-      if (state.disposed) { if (document.pictureInPictureElement === state.video) await document.exitPictureInPicture(); return; }
-      state.video.addEventListener("leavepictureinpicture", () => dispose(state), { once: true, signal: state.abort.signal });
+      await requestNativePip(state); // Header-free native window; no stream copying.
+      if (state.disposed) return;
     }
     state.prepared = false;
     state.invitation?.remove(); state.invitation = null; publish(state);
@@ -565,7 +619,7 @@
     // Move that bounded player subtree together, retaining its controller/listeners.
     const youtube = location.hostname === "youtube.com" || location.hostname.endsWith(".youtube.com");
     const transfer = youtube ? video.closest("#movie_player") || video : video;
-    const state = { session: config.session, video, transfer, youtube, advanced: config.advanced === true, prepared: config.prepare === true, seconds: policy.seekSeconds(config.seekSeconds), abort: new AbortController(),
+    const state = { session: config.session, video, transfer, youtube, advanced: config.advanced === true, nativePlayer: config.nativePlayer === true, prepared: config.prepare === true, seconds: policy.seekSeconds(config.seekSeconds), abort: new AbortController(),
       parent: transfer.parentNode, originalStyle: video.getAttribute("style"), pauseOnClose: true, autoNext: false, disposed: false };
     active = state;
     state.messageListener = (message, sender, respond) => {
@@ -573,7 +627,24 @@
       if (message.type === "dispose") dispose(state, true, false);
       else if (message.type === "publish") publish(state);
       else if (message.type === "probe") respond?.({ session: state.session });
-      else if (message.type === "config") { state.seconds = policy.seekSeconds(message.seekSeconds); state.advanced = message.advanced === true; updateControls(state); }
+      else if (message.type === "native-command" && state.nativePlayer) {
+        if (message.command === "close") dispose(state);
+        else if (message.command === "return") returnToTab(state);
+        else if (message.command === "play-pause") { if (state.video.paused) void state.video.play().catch(() => {}); else state.video.pause(); }
+        else if (message.command === "seek-backward") seek(state, -state.seconds);
+        else if (message.command === "seek-forward") seek(state, state.seconds);
+        else if (message.command === "previous" || message.command === "next") skipVideo(state, message.command);
+        else if (message.command === "mute") state.video.muted = !state.video.muted;
+        else if (message.command === "seek" && Number.isFinite(message.value)) {
+          const target = policy.seekTarget(message.value, 0, seekRanges(state.video)); if (target !== null) state.video.currentTime = target;
+        } else if (message.command === "native-fallback") { state.nativePlayer = false; state.pip?.document.querySelector(".player")?.setAttribute("data-native", "false"); }
+        publish(state);
+      }
+      else if (message.type === "config") {
+        state.seconds = policy.seekSeconds(message.seekSeconds); state.advanced = message.advanced === true;
+        if (!state.pip && !state.nativeVideo) state.nativePlayer = message.nativePlayer === true;
+        updateControls(state);
+      }
       else if (message.type === "open") {
         void openPip(state).catch(error => {
           if (error.name === "NotAllowedError") { invite(state); send(state, "activation"); }

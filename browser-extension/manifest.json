@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Morf · Pencere içinde video",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "description": "Seçtiğiniz videoyu küçük pencerede oynatın ve Morf ile bağlayın. Yalnızca siz başlattığınızda çalışır.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqWMvy/JgkIAl+05M70ipuSDaAyRtlKSWZkIA04FSEVQWBKUlwQWaxzoVmaIwG6zQRDdTv61AIAkmgoyT6ZNJlcWNHS17D7EcBAUvpxlARK4ncXW/+hg2PY6NnE52UdYrzenWc6B7fwiBoxUHg6kXJhRlKKuJyMH3L1TQYxtSsuNmDwdE7txt8TrHPzpmvQjqZRZoub4pbZpCn0JtPf638PywO4qe/E8h3qE53EO3E1mSo4YZ1C88q/AvbxmSJVpKTHz/+fo652wkdBay9OmwHajX1YRE/7cmTDWzOih9J5S9sN/Sdnv/GxOfTDspppTWrpuHXfkcyfJ+5VrUuIVg7wIDAQAB",
   "permissions": ["activeTab", "scripting", "nativeMessaging"],

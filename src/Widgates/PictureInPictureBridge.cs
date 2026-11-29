@@ -22,6 +22,7 @@ namespace Widgates
         private int generation, seekSeconds = 10;
         private bool enabled;
         private bool advanced;
+        private bool nativePlayer;
         internal event Action Changed;
         internal Task Completion { get; private set; }
         internal string Failure { get; private set; }
@@ -37,13 +38,14 @@ namespace Widgates
         }
         internal PictureInPictureBridge(string name = null) { pipeName = name ?? DefaultPipeName; }
 
-        internal void Configure(bool value, int seconds, bool advancedPlayer = false)
+        internal void Configure(bool value, int seconds, bool advancedPlayer = false, bool localPlayer = false)
         {
             int version;
             lock (sync)
             {
                 int nextSeconds = PictureInPictureProtocol.SeekSeconds(seconds);
-                bool changedSeconds = nextSeconds != seekSeconds || advanced != advancedPlayer;
+                bool changedSeconds = nextSeconds != seekSeconds || advanced != advancedPlayer || nativePlayer != localPlayer;
+                nativePlayer = localPlayer;
                 advanced = advancedPlayer;
                 seekSeconds = nextSeconds;
                 if (enabled == value) { if (enabled && changedSeconds) SendConfig(); return; }
@@ -145,9 +147,9 @@ namespace Widgates
         }
         private Task<bool> SendConfigAsync(NamedPipeServerStream pipe)
         {
-            bool active, custom; int seconds;
-            lock (sync) { active = enabled; seconds = seekSeconds; custom = advanced; }
-            return SendAsync(pipe, new PipMessage { Type = "config", Enabled = active, SeekSeconds = seconds, Advanced = custom });
+            bool active, custom, local; int seconds;
+            lock (sync) { active = enabled; seconds = seekSeconds; custom = advanced; local = nativePlayer; }
+            return SendAsync(pipe, new PipMessage { Type = "config", Enabled = active, SeekSeconds = seconds, Advanced = custom, NativePlayer = local });
         }
         private async Task<bool> SendAsync(NamedPipeServerStream pipe, PipMessage message)
         {
@@ -183,6 +185,13 @@ namespace Widgates
                 if (invoked) return true;
             }
             return await SendAsync(pipe, new PipMessage { Type = "command", Session = selected.Session, Command = "open" }).ConfigureAwait(false);
+        }
+        internal Task<bool> CommandAsync(string session, string command, double value = 0)
+        {
+            NamedPipeServerStream pipe;
+            lock (sync) pipe = current != null && current.Session == session ? listener : null;
+            if (pipe == null || !PictureInPictureProtocol.ValidCommand(command) || !PictureInPictureProtocol.FiniteRange(value, 2678400)) return Task.FromResult(false);
+            return SendAsync(pipe, new PipMessage { Type = "command", Session = session, Command = command, Value = value });
         }
         private static string NormalizeTitle(string value)
         {

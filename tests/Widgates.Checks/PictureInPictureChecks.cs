@@ -16,12 +16,12 @@ namespace Widgates
         internal static async Task RunAsync(string output)
         {
             var defaults = new WidgetSettings();
-            Check(!defaults.PictureInPicture && !defaults.PictureInPictureAdvanced && defaults.PictureInPictureSeekSeconds == 10, "PiP is opt-in with a header-free default and ten-second advanced seeking");
+            Check(!defaults.PictureInPicture && !defaults.PictureInPictureAdvanced && !defaults.PictureInPictureNative && defaults.PictureInPictureSeekSeconds == 10, "PiP is opt-in with a header-free default and ten-second advanced seeking");
             string path = Path.Combine(output, "pip-settings.txt");
-            defaults.PictureInPicture = true; defaults.PictureInPictureAdvanced = true; defaults.PictureInPictureSeekSeconds = 5;
+            defaults.PictureInPicture = true; defaults.PictureInPictureAdvanced = true; defaults.PictureInPictureNative = true; defaults.PictureInPictureSeekSeconds = 5;
             Check(defaults.Save(path), "PiP settings can be saved");
             var loaded = WidgetSettings.Load(path);
-            Check(loaded.PictureInPicture && loaded.PictureInPictureAdvanced && loaded.PictureInPictureSeekSeconds == 5 && loaded.Clone().PictureInPictureAdvanced,
+            Check(loaded.PictureInPicture && loaded.PictureInPictureAdvanced && loaded.PictureInPictureNative && loaded.Clone().PictureInPictureNative && loaded.PictureInPictureSeekSeconds == 5 && loaded.Clone().PictureInPictureAdvanced,
                 "PiP settings survive save, load and draft cloning");
             defaults.PictureInPictureSeekSeconds = int.MaxValue; defaults.Save(path);
             Check(WidgetSettings.Load(path).PictureInPictureSeekSeconds == 10, "Invalid seek configuration falls back to ten seconds");
@@ -59,6 +59,10 @@ namespace Widgates
             Check(!PictureInPictureProtocol.Valid(status), "Browser Spotify is excluded from PiP as well as the native Spotify application");
             status = Status(); status.Title = new string('x', 513);
             Check(!PictureInPictureProtocol.Valid(status), "Untrusted video metadata is length-bounded");
+            status = Status(); status.Position = double.NaN;
+            Check(!PictureInPictureProtocol.Valid(status), "Native playback positions reject non-finite values");
+            Check(!PictureInPictureProtocol.Valid(new PipMessage { Type = "command", Session = Token, Command = "seek", Value = -1 })
+                && PictureInPictureProtocol.Valid(new PipMessage { Type = "command", Session = Token, Command = "seek", Value = 30 }), "Native seek commands accept only bounded positive positions");
             Check(!PictureInPictureProtocol.ValidSite("example.com/path") && !PictureInPictureProtocol.ValidSite("example.com@attacker.com")
                 && !PictureInPictureProtocol.ValidSite("localhost") && !PictureInPictureProtocol.ValidSession(new string('z', 32)), "Invalid hostnames and session tokens are rejected");
             using (var memory = new MemoryStream())
@@ -121,6 +125,13 @@ namespace Widgates
                     bridge.Configure(true, 15);
                     config = await Deadline(PictureInPictureProtocol.ReadAsync(client));
                     Check(config.SeekSeconds == 15, "Changing the seek setting updates only the active connection");
+                    bridge.Configure(true, 15, false, true);
+                    config = await Deadline(PictureInPictureProtocol.ReadAsync(client));
+                    Check(config.NativePlayer && !config.Advanced, "Click-only native controls are an independent opt-in mode");
+                    Check(!await bridge.CommandAsync(new string('f', 32), "close") && !await bridge.CommandAsync(Token, "execute"), "Native controls cannot target a stale session or arbitrary command");
+                    Check(await bridge.CommandAsync(Token, "seek", 30), "Native controls send commands through the existing selected-video pipe");
+                    command = await Deadline(PictureInPictureProtocol.ReadAsync(client));
+                    Check(command.Command == "seek" && command.Value == 30 && command.Session == Token, "Native control values and session survive actual pipe framing");
                     bridge.Configure(false, 10);
                     await Deadline(bridge.Completion);
                     Check(!bridge.Listening && bridge.Current == null, "Turning PiP off releases its listener and clears the selected video");

@@ -27,6 +27,7 @@ namespace Widgates
         internal bool PlayerVolume { get; set; }
         internal bool PictureInPicture { get; set; }
         internal bool PictureInPictureAdvanced { get; set; }
+        internal bool PictureInPictureNative { get; set; }
         internal int PictureInPictureSeekSeconds { get; set; }
         internal bool HideInGames { get; set; }
         internal bool StartWithWindows { get; set; }
@@ -124,6 +125,7 @@ namespace Widgates
                         else if (key == "PlayerVolume" && bool.TryParse(value, out enabled)) settings.PlayerVolume = enabled;
                         else if (key == "PictureInPicture" && bool.TryParse(value, out enabled)) settings.PictureInPicture = enabled;
                         else if (key == "PictureInPictureAdvanced" && bool.TryParse(value, out enabled)) settings.PictureInPictureAdvanced = enabled;
+                        else if (key == "PictureInPictureNative" && bool.TryParse(value, out enabled)) settings.PictureInPictureNative = enabled;
                         else if (key == "PictureInPictureSeekSeconds" && int.TryParse(value, out integer)) settings.PictureInPictureSeekSeconds = PictureInPictureProtocol.SeekSeconds(integer);
                         else if (key == "HideInGames" && bool.TryParse(value, out enabled)) { settings.HideInGames = enabled; hasGamePreference = true; }
                         else if (key == "StartWithWindows" && bool.TryParse(value, out enabled)) settings.StartWithWindows = enabled;
@@ -185,6 +187,7 @@ namespace Widgates
                     "FollowDesktops=" + FollowDesktops, "AutoPauseOthers=" + AutoPauseOthers,
                     "ScrollVolume=" + ScrollVolume, "PlayerVolume=" + PlayerVolume, "HideInGames=" + HideInGames,
                     "PictureInPicture=" + PictureInPicture, "PictureInPictureAdvanced=" + PictureInPictureAdvanced,
+                    "PictureInPictureNative=" + PictureInPictureNative,
                     "PictureInPictureSeekSeconds=" + PictureInPictureProtocol.SeekSeconds(PictureInPictureSeekSeconds),
                     "StartWithWindows=" + StartWithWindows, "StartupConfigured=" + StartupConfigured,
                     "EdgeOnly=" + EdgeOnly, "FloatingIsland=" + FloatingIsland, "ScrollTitles=" + ScrollTitles, "ShowTimeline=" + ShowTimeline,

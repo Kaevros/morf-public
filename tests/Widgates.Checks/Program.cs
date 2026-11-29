@@ -26,6 +26,7 @@ namespace Widgates
             bool measurePlayer = args.Length > 0 && args[0] == "--measure-player";
             bool measureExpandedSteady = args.Length > 0 && args[0] == "--measure-expanded-steady";
             bool nativeLayout = args.Length > 0 && args[0] == "--native-layout";
+            bool nativePip = args.Length > 0 && args[0] == "--native-pip";
             bool nativeMenu = args.Length > 0 && (args[0] == "--native-menu" || args[0] == "--native-settings");
             bool nativeMedia = args.Length > 0 && args[0] == "--native-media";
             bool nativeLifecycle = args.Length > 0 && args[0] == "--native-lifecycle";
@@ -42,7 +43,7 @@ namespace Widgates
             bool nativeProductPack = args.Length > 0 && args[0] == "--native-product-pack";
             bool nativeMixerVisual = args.Length > 0 && args[0] == "--native-mixer-visual";
             bool liveSeek = args.Length > 0 && args[0] == "--live-spotify-seek";
-            output = Path.GetFullPath(measure || measureArtwork || measurePlayer || measureExpandedSteady || nativeLayout || nativeMenu || nativeMedia || nativeLifecycle || nativeNotifications || nativeExpansion || nativeFloating || nativeDrawer || nativeClock || nativeDisplay || nativeRefreshVolume || nativeWindowsNotifications || nativeProductPack || nativeMixerVisual || liveSeek ? (args.Length > 1 ? args[1] : "artifacts/window-checks")
+            output = Path.GetFullPath(nativePip || measure || measureArtwork || measurePlayer || measureExpandedSteady || nativeLayout || nativeMenu || nativeMedia || nativeLifecycle || nativeNotifications || nativeExpansion || nativeFloating || nativeDrawer || nativeClock || nativeDisplay || nativeRefreshVolume || nativeWindowsNotifications || nativeProductPack || nativeMixerVisual || liveSeek ? (args.Length > 1 ? args[1] : "artifacts/window-checks")
                 : nativeNotificationOpen || nativeWhatsApp ? (args.Length > 1 ? args[1] : "artifacts/notification-activation") : args.Length == 0 ? "artifacts/ux-checks" : args[0]);
             Directory.CreateDirectory(output);
             int exitCode = 0;
@@ -51,7 +52,8 @@ namespace Widgates
             {
                 try
                 {
-                    if (nativeWhatsApp) await WhatsAppNotificationChecks.RunNativeAsync(output);
+                    if (nativePip) await NativePipChecks.RunAsync(output, args.Length > 2 ? uint.Parse(args[2]) : 0);
+                    else if (nativeWhatsApp) await WhatsAppNotificationChecks.RunNativeAsync(output);
                     else if (nativeNotificationOpen) await WindowsNotificationChecks.RunActivationAsync(output);
                     else if (nativeMixerVisual) await ProductPackChecks.RunNativeAsync(output, true);
                     else if (nativeProductPack) await ProductPackChecks.RunNativeAsync(output);

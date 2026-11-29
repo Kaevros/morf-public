@@ -1,0 +1,133 @@
+using System;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Shell;
+using System.Windows.Threading;
+
+namespace Widgates
+{
+    internal sealed class PictureInPictureWindow : Window
+    {
+        private readonly PictureInPictureSurface video;
+        private readonly Func<string, double, Task<bool>> command;
+        private readonly Grid surface;
+        private readonly Popup controls;
+        private readonly Border bar;
+        private readonly DispatcherTimer hide;
+        private readonly Button play, previous, next, backward, forward, mute;
+        private readonly Slider progress;
+        private readonly TextBlock time;
+        private IntPtr handle;
+        private Point down;
+        private bool pressed, dragging, scrubbing, updating, closing, silent;
+        internal bool ControlsVisible { get { return controls.IsOpen; } }
+        internal bool HidePending { get { return hide.IsEnabled; } }
+        internal string Session { get; private set; }
+        internal event Action Returned;
+
+        internal PictureInPictureWindow(string session, PictureInPictureSurface source, Func<string, double, Task<bool>> send, int hideMilliseconds = 3000)
+        {
+            Session = session; video = source; command = send;
+            Title = "Morf · Video"; Width = 480; Height = 480 / (source == null ? 16.0 / 9 : source.Ratio);
+            MinWidth = 280; MinHeight = 158; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
+            Background = Brushes.Black; Topmost = true; ShowInTaskbar = false;
+            WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(4), CornerRadius = new CornerRadius(8), GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false });
+            surface = new Grid { Background = Brushes.Black, Focusable = true }; Content = surface;
+            AutomationProperties.SetName(surface, "Morf video · Denetimleri göstermek için tıklayın");
+            AutomationProperties.SetAutomationId(surface, "morf-native-pip-surface");
+            var ink = new SolidColorBrush(Color.FromRgb(245, 245, 248));
+            var panel = new StackPanel();
+            progress = new Slider { Minimum = 0, Maximum = 1, Height = 17, Margin = new Thickness(4, 0, 4, 2), Foreground = ink, IsEnabled = false };
+            PopupTheme.ApplySlider(progress); progress.Height = 28;
+            progress.Resources["MenuText"] = ink;
+            progress.Resources["MenuStroke"] = new SolidColorBrush(Color.FromRgb(91, 92, 99));
+            progress.Resources["MenuAccent"] = ink;
+            AutomationProperties.SetName(progress, "Video konumu");
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            previous = ControlButton("Önceki video", "M6 5v14M18 5 8 12l10 7Z", () => Send("previous"));
+            backward = ControlButton("10 saniye geri", "M4 10a8 8 0 1 1 0 5M4 5v5h5", () => Send("seek-backward"));
+            play = ControlButton("Oynat / duraklat", "M8 5v14l11-7Z", () => Send("play-pause"));
+            forward = ControlButton("10 saniye ileri", "M20 10a8 8 0 1 0 0 5M20 5v5h-5", () => Send("seek-forward"));
+            next = ControlButton("Sonraki video", "M18 5v14M6 5l10 7-10 7Z", () => Send("next"));
+            mute = ControlButton("Sesi kapat / aç", "M4 9h4l5-4v14l-5-4H4Zm13-1a6 6 0 0 1 0 8", () => Send("mute"));
+            var back = ControlButton("Kaynak sekmeye dön", "M12 5H5v14h14v-7M14 5h5v5m0-5-8 8", async () => { await Send("return"); if (Returned != null) Returned(); CloseSilently(); });
+            var close = ControlButton("PiP'yi kapat", "m6 6 12 12M18 6 6 18", RequestClose);
+            row.Children.Add(previous); row.Children.Add(backward); row.Children.Add(play); row.Children.Add(forward); row.Children.Add(next); row.Children.Add(mute); row.Children.Add(back); row.Children.Add(close);
+            time = new TextBlock { Foreground = ink, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) };
+            panel.Children.Add(progress); panel.Children.Add(row); panel.Children.Add(time);
+            bar = new Border { Child = panel, Padding = new Thickness(8, 5, 8, 6), CornerRadius = new CornerRadius(13), Background = new SolidColorBrush(Color.FromArgb(245, 26, 27, 31)) };
+            AutomationProperties.SetAutomationId(bar, "morf-native-pip-controls");
+            controls = new Popup { Child = bar, AllowsTransparency = true, StaysOpen = false, PlacementTarget = surface, Placement = PlacementMode.Custom };
+            controls.CustomPopupPlacementCallback = (size, target, offset) => new[] { new CustomPopupPlacement(new Point(Math.Max(8, (target.Width - size.Width) / 2), Math.Max(4, target.Height - size.Height - 12)), PopupPrimaryAxis.None) };
+            hide = new DispatcherTimer(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(hideMilliseconds) };
+            hide.Tick += (_, __) => { hide.Stop(); if (!scrubbing && !bar.IsMouseCaptureWithin) HideControls(); };
+            controls.Closed += (_, __) => hide.Stop();
+            bar.PreviewMouseDown += (_, __) => RestartHide();
+            bar.LostMouseCapture += (_, __) => RestartHide();
+            bar.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { HideControls(); e.Handled = true; } else RestartHide(); };
+            progress.PreviewMouseLeftButtonDown += (_, __) => { scrubbing = true; hide.Stop(); };
+            progress.PreviewMouseLeftButtonUp += async (_, __) => { if (scrubbing) { scrubbing = false; await Send("seek", progress.Value); RestartHide(); } };
+            progress.LostMouseCapture += (_, __) => { scrubbing = false; RestartHide(); };
+            progress.ValueChanged += async (_, __) => { if (!updating && !scrubbing && progress.IsKeyboardFocusWithin) await Send("seek", progress.Value); };
+            surface.MouseLeftButtonDown += (_, e) => { pressed = true; dragging = false; down = e.GetPosition(this); surface.CaptureMouse(); e.Handled = true; };
+            surface.MouseMove += (_, e) => {
+                if (!pressed || e.LeftButton != MouseButtonState.Pressed) return;
+                Point now = e.GetPosition(this);
+                if (Math.Abs(now.X - down.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(now.Y - down.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                pressed = false; dragging = true; surface.ReleaseMouseCapture(); HideControls(); try { DragMove(); } catch (InvalidOperationException) { }
+            };
+            surface.MouseLeftButtonUp += (_, e) => { surface.ReleaseMouseCapture(); if (pressed && !dragging) RevealControls(); pressed = false; e.Handled = true; };
+            PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { HideControls(); e.Handled = true; } else if (e.Key == Key.Space && !ControlsVisible) { RevealControls(); e.Handled = true; } };
+            Deactivated += (_, __) => HideControls();
+            LocationChanged += (_, __) => HideControls();
+            SizeChanged += async (_, __) => {
+                HideControls();
+                if (handle != IntPtr.Zero && video != null && !video.Resize(handle)) { await Send("native-fallback"); CloseSilently(); }
+            };
+            SourceInitialized += (_, __) => { handle = new WindowInteropHelper(this).Handle; if (video != null) video.Attach(handle); };
+            Closing += async (_, e) => { if (silent) return; e.Cancel = true; await RequestClose(); };
+            Closed += (_, __) => { HideControls(); if (video != null) video.Dispose(); };
+        }
+        private Button ControlButton(string label, string geometry, Func<Task> action)
+        {
+            var glyph = new Path { Data = Geometry.Parse(geometry), Width = 17, Height = 17, Stretch = Stretch.Uniform, Stroke = Brushes.White, StrokeThickness = 1.6, IsHitTestVisible = false };
+            var button = new Button { Content = glyph, Width = 29, Height = 29, Padding = new Thickness(5), Margin = new Thickness(1), Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = label };
+            AutomationProperties.SetName(button, label);
+            var template = new ControlTemplate(typeof(Button));
+            var border = new FrameworkElementFactory(typeof(Border)); border.SetValue(Border.CornerRadiusProperty, new CornerRadius(8)); border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+            var presenter = new FrameworkElementFactory(typeof(ContentPresenter)); presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center); presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center); border.AppendChild(presenter); template.VisualTree = border;
+            var hover = new Trigger { Property = IsMouseOverProperty, Value = true }; hover.Setters.Add(new Setter(BackgroundProperty, new SolidColorBrush(Color.FromRgb(62, 63, 69)))); template.Triggers.Add(hover); button.Template = template;
+            button.Click += async (_, __) => { RestartHide(); try { await action(); } catch (Exception) { time.Text = "Kaynak sekmeyi kontrol edin"; } };
+            return button;
+        }
+        private async Task Send(string action, double value = 0)
+        { if (command != null && !await command(action, value)) time.Text = "Video bağlantısı kullanılamıyor"; }
+        private async Task RequestClose()
+        { if (closing) return; closing = true; HideControls(); await Send("close"); CloseSilently(); }
+        internal void CloseSilently() { if (silent) return; silent = true; Close(); }
+        internal void RevealControls() { if (!IsVisible) return; controls.IsOpen = true; RestartHide(); }
+        internal void HideControls() { hide.Stop(); controls.IsOpen = false; }
+        internal void RestartHide() { if (!controls.IsOpen || scrubbing) return; hide.Stop(); hide.Start(); }
+        internal void Update(PipMessage message, int seconds)
+        {
+            if (message == null) return;
+            Title = "Morf · " + message.Title;
+            AutomationProperties.SetName(play, message.Paused ? "Oynat" : "Duraklat"); play.ToolTip = message.Paused ? "Oynat" : "Duraklat";
+            ((Path)play.Content).Data = Geometry.Parse(message.Paused ? "M8 5v14l11-7Z" : "M8 5v14M16 5v14");
+            previous.IsEnabled = message.CanPrevious; next.IsEnabled = message.CanNext;
+            backward.IsEnabled = forward.IsEnabled = message.CanSeek;
+            AutomationProperties.SetName(backward, seconds + " saniye geri"); AutomationProperties.SetName(forward, seconds + " saniye ileri");
+            if (!scrubbing) { updating = true; progress.Maximum = Math.Max(1, message.Duration); progress.Value = Math.Min(progress.Maximum, message.Position); updating = false; }
+            progress.IsEnabled = message.CanSeek && message.Duration > 0;
+            time.Text = MediaTimeline.Format(message.Position) + (message.Duration > 0 ? " / " + MediaTimeline.Format(message.Duration) : "");
+            mute.ToolTip = message.Muted ? "Sesi aç" : "Sesi kapat";
+        }
+    }
+}

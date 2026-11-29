@@ -122,6 +122,27 @@ test("Tab removal releases native host and pending deadline", () => {
   const h = harness(); h.api.action.onClicked.fire({ id: 7, url: "https://www.youtube.com/watch?v=test" });
   h.api.tabs.onRemoved.fire(7); assert.ok(h.calls.includes("disconnect")); assert.equal(h.timers.size, 0);
 });
+
+test("Native controls preserve selected session, explicit mode and bounded playback state", async () => {
+  const h = harness(); h.api.action.onClicked.fire({ id: 7, url: "https://www.youtube.com/watch?v=test" });
+  h.port.onMessage.fire({ version: 1, type: "config", enabled: true, seekSeconds: 10, nativePlayer: true }); await drain();
+  const token = h.sent[0].session;
+  const command = { version: 1, type: "command", session: token, command: "play-pause" };
+  const count = () => h.calls.filter(call => call[0] === "tab-message" && call[2].type === "native-command").length;
+  h.port.onMessage.fire({...command, session: "f".repeat(32)});
+  h.port.onMessage.fire({...command, command: "execute"}); assert.equal(count(), 0);
+  h.port.onMessage.fire(command); assert.equal(count(), 1);
+  h.api.runtime.onMessage.fire({channel: "morf-pip", session: token, type: "status", title: "Video", open: true,
+    nativePlayer: true, paused: true, position: Infinity, duration: 1e12},
+  {id: "test-id", tab: {id: 7}, frameId: 0, url: "https://www.youtube.com/watch?v=test"});
+  assert.equal(h.sent.at(-1).nativePlayer, true); assert.equal(h.sent.at(-1).paused, true);
+  assert.equal(h.sent.at(-1).position, 0); assert.equal(h.sent.at(-1).duration, 2678400);
+  h.port.onMessage.fire({version: 1, type: "config", enabled: true, seekSeconds: 10, nativePlayer: false}); await drain();
+  h.api.runtime.onMessage.fire({channel: "morf-pip", session: token, type: "status", title: "Video", open: true, nativePlayer: true},
+    {id: "test-id", tab: {id: 7}, frameId: 0, url: "https://www.youtube.com/watch?v=test"});
+  assert.equal(h.sent.at(-1).nativePlayer, true, "Changing next-opening mode preserves the current native window");
+  assert.equal(h.timers.size, 0);
+});
 test("Loading notifications and same-origin SPA changes retain PiP; cross-origin navigation releases it", () => {
   const h = harness(); h.api.action.onClicked.fire({ id: 7, url: "https://www.youtube.com/watch?v=test" });
   h.api.tabs.onUpdated.fire(7, { url: "https://www.youtube.com/watch?v=next" });

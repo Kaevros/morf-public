@@ -9,6 +9,7 @@ namespace Widgates
     internal sealed partial class IslandWindow
     {
         private PictureInPictureBridge pictureInPicture;
+        private PictureInPictureNativeController nativePip;
         private readonly PictureInPicturePlacement pipPlacement = new PictureInPicturePlacement();
         private bool pipRegistered;
         private bool pipPreviouslyConnected;
@@ -27,17 +28,20 @@ namespace Widgates
             if (pictureInPicture == null && settings.PictureInPicture && pipRegistered)
             {
                 pictureInPicture = new PictureInPictureBridge();
+                nativePip = new PictureInPictureNativeController(Dispatcher, (token, action, value) => pictureInPicture.CommandAsync(token, action, value));
                 pictureInPicture.Changed += () =>
                 {
                     if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(() => { if (!closed) UpdatePictureInPictureAction(); }));
                 };
             }
-            if (pictureInPicture != null) pictureInPicture.Configure(settings.PictureInPicture && pipRegistered, settings.PictureInPictureSeekSeconds, settings.PictureInPictureAdvanced);
+            if (pictureInPicture != null) pictureInPicture.Configure(settings.PictureInPicture && pipRegistered, settings.PictureInPictureSeekSeconds, settings.PictureInPictureAdvanced, settings.PictureInPictureNative);
             UpdatePictureInPictureAction();
         }
         private void UpdatePictureInPictureAction()
         {
-            pipPlacement.Track(settings.PictureInPicture && pictureInPicture != null ? pictureInPicture.Current : null);
+            var current = settings.PictureInPicture && pictureInPicture != null ? pictureInPicture.Current : null;
+            pipPlacement.Track(current != null && !current.NativePlayer ? current : null);
+            if (nativePip != null) nativePip.Track(current, settings.PictureInPicture, settings.PictureInPictureSeekSeconds);
             if (pictureInPicture != null && pictureInPicture.Current != null) pipPreviouslyConnected = true;
             bool available = CanOpenPictureInPicture;
             MediaApplication known;
@@ -52,6 +56,7 @@ namespace Widgates
         private async Task OpenPictureInPictureAsync()
         {
             if (!CanOpenPictureInPicture) return;
+            if (nativePip != null && nativePip.Focus(pictureInPicture.Current.Session)) return;
             CancelTrackSwipe();
             // Opening a video window must not leave an ordinary click latch behind.
             if (!panelState.Persistent) { pinned = false; collapse.Start(); }
@@ -68,6 +73,7 @@ namespace Widgates
         {
             if (!settings.PictureInPicture) return "Kapalı · PiP bağlantısı çalışmıyor.";
             if (!string.IsNullOrEmpty(pipSetupFailure)) return pipSetupFailure;
+            if (nativePip != null && !string.IsNullOrEmpty(nativePip.Failure)) return nativePip.Failure;
             if (pictureInPicture != null && !string.IsNullOrEmpty(pictureInPicture.Failure)) return pictureInPicture.Failure;
             if (pictureInPicture != null && pictureInPicture.Current != null) return "Video bağlı";
             return "Video oynatıcısındaki Morf düğmesiyle açın.";

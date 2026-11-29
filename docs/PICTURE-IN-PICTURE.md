@@ -1,10 +1,16 @@
 # Picture-in-picture preview
 
-For a video window without the gray site/origin strip, select **Başlıksız · Standart video** in Morf's media settings and reopen PiP. The alternative is explicitly labeled **Tarayıcı başlıklı · Morf denetimleri**: its Document PiP origin header is required by the browser. Standard video PiP retains the browser's native thin window edge and browser-provided controls; it does not offer Morf's custom in-window settings or guaranteed continuity when the video element is replaced. Neither mode promises a completely borderless native surface. Morf does not crop or alter another process's browser security UI.
+Three player modes are available in Morf's media settings; changes apply on the next opening:
 
-Opt-in browser-owned PiP. Standard video PiP is the default, without Document PiP's gray origin header; controls are provided by the browser. The optional advanced player retains ten-second seeking including YouTube, optional 5/15-second seeking, play/pause, a seekable-range-clamped timeline, source-supported previous/next, return to tab and pause-on-close. Changing player mode applies on the next opening. Capsule artwork routes only to an explicitly linked matching browser/title/artist. Spotify and track swipes retain their existing behavior.
+- **Başlıksız · Standart video** remains the default. The browser owns this window and its hover controls.
+- **Çerçevesiz · Tıklayınca denetimler** uses a Morf-owned WPF window. Hover leaves the video unobscured. A first video click reveals a small transport strip without changing playback; it hides after three seconds, on outside focus/click, or Escape. Control interaction extends the deadline, and timeline dragging suspends it until release. Dragging the video moves the window. The strip includes source-supported previous/next, configured seeking, play/pause, mute, timeline, return and close.
+- **Tarayıcı başlıklı · Morf denetimleri** retains the browser-owned advanced window, including its compulsory Document PiP origin header and session settings menu.
 
-The application remains WPF/Win32/Windows media sessions, without WebView, capture or video decoding. The companion is a Manifest V3 Chromium extension. The browser owns both window types; the advanced Document PiP origin header cannot be removed with CSS or its supported options. The extension adds inline controls on YouTube and Netflix players with recognized control containers. Playback events in the active tab establish the link. Other HTTPS sites use the extension action or shortcut. Opening an unlinked inline player requires the host's enabled confirmation.
+Native mode uses public DWM thumbnails to composite the existing browser video, without a second decoder, frame readback or rendering loop. The source is a Document PiP window containing an extension-owned, session-marked video surface. UI Automation must identify that exact surface in the launching browser process before attachment. The source remains alive off the virtual desktop while attached; its original placement is restored on normal detach/failure. Browser window styles and chrome are not modified. If attachment is unavailable, the browser window stays usable with its existing controls. DRM, browser accessibility restrictions and wide device compatibility are not established by the fixture checks below.
+
+PiP is opt-in. Standard video PiP is the default, without Document PiP's gray origin header; controls are provided by the browser. The optional advanced player retains ten-second seeking including YouTube, optional 5/15-second seeking, play/pause, a seekable-range-clamped timeline, source-supported previous/next, return to tab and pause-on-close. Changing player mode applies on the next opening. Capsule artwork routes only to an explicitly linked matching browser/title/artist. Spotify and track swipes retain their existing behavior.
+
+The application remains WPF/Win32/Windows media sessions, without WebView, screen recording or video decoding. The companion is a Manifest V3 Chromium extension. The browser owns the standard and advanced source windows; the Document PiP origin header cannot be removed with CSS or its supported options. The extension adds inline controls on YouTube and Netflix players with recognized control containers. Playback events in the active tab establish the link. Other HTTPS sites use the extension action or shortcut. Opening an unlinked inline player requires the host's enabled confirmation.
 
 YouTube's watch-page metadata guard runs in the page's MAIN world before site metadata is published. It requires agreement between the current `/watch?v=` ID and the main player's video data. Recommendation metadata cannot replace an accepted main-video object. When repairing an initial preview it uses artwork for the main video ID, never the preview's artwork. Navigation, empty metadata and advertisements retain their normal paths. There is no timer, background request, or playback command in this guard; it also works while the bounded main player is in advanced PiP. It depends on YouTube's player data API and may need adjustment if the site changes.
 
@@ -29,6 +35,25 @@ Disabling disposes the pipe. Browser cleanup removes listeners/observers/tempora
 On explicit host startup, one public Toolhelp snapshot identifies the launching browser by exact executable name. This distinguishes Chromium variants such as Brave even when their user agents say Chrome, without a recurring process watcher. Denied/unknown caller lookup retains the conservative extension hint; artwork remains subject to exact source/metadata matching.
 
 This is not a zero-vulnerability claim or independent security audit. Same-user native malware remains outside this boundary. Store signing/identities and updates require owner-controlled release work.
+
+## Native click-only controls verification — 2026-11-29
+
+Windows build **26300.9974**, .NET SDK **10.0.403**, Brave **158.0.8127.92**, isolated Chromium **151.0.7922.34**:
+
+| Check | Actual result |
+| --- | --- |
+| .NET 10 build / standard checks | Passed, zero warnings/errors; **448 checks**. |
+| Inbox build / standard checks | Passed independently; **448 checks**. |
+| Offline extension checks | **18 passed**, including selected-session commands, bounded playback state and retaining an open native window when changing the next-opening mode. |
+| Chromium browser fixtures | **54 passed**; Native Messaging simulated. Includes native video-only surface, mute/play commands, fallback, original YouTube next action, source replacement/close, and standard PiP handoff after activation expires. |
+| .NET native WPF/DWM | **10 passed** with a real marked source window and generated looping VP8. Frame count advanced during the test. |
+| Inbox native WPF/DWM | **10 passed** independently; same source decoder kept playing. |
+| Native control visuals | Own-window screenshots inspected: no origin strip or whole-video darkening, centered rounded transport strip and timeline. |
+| Signed revision 22 | ZIP/MSIX signatures and allowlists verified; Desktop ZIP/MSIX hashes match the new package. Installed version/status and EXE payload match were verified. Live native-mode transport remains pending correction of the local preference migration. |
+
+Native tests use programmatic WPF routed input and focus a separate test-owned window. They verify first-click-without-pause, no hover reveal, three-second auto-hide with timer stopped afterward, interaction extending visibility, outside focus hiding controls, explicit play command, source-placement restoration and close cleanup. One later Inbox sequence failed the extended-visibility assertion; the exact repeat passed all ten checks on both runtimes. External focus and timing sensitivity remain a test limitation; no root cause was established. These checks do not establish physical pointer input, every browser/DRM source, multi-monitor/DPI or crash recovery. Evidence: `artifacts/pip-local-build-checks.log`, `pip-local-offline-checks.log`, `pip-local-browser-checks.log`, `pip-native-window-checks{,-retry}.log`, `pip-native-{net,inbox}/` and `pip-update-0.3.3.22/`.
+
+Reproduce the DWM checks after generating the fixture with `tests/pip/browser-check.cjs` and building both checks executables: set `MORF_PLAYWRIGHT_MODULE` and an installed `MORF_CHROMIUM_EXECUTABLE`, then run `node tests/pip/native-window-check.cjs`. Owner settings and profiles are not used. Existing unpacked extensions and video tabs must be reloaded after updating embedded extension assets; extension version is **0.3.2**.
 
 ## Continuity and controls verification — 2026-11-28
 
