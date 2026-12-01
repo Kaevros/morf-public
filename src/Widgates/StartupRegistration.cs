@@ -48,7 +48,7 @@ namespace Widgates
             return result.Length <= 260 ? result : null;
         }
 
-        private static string ExecutablePath()
+        internal static string ExecutablePath()
         {
             try
             {

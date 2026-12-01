@@ -14,7 +14,7 @@
   <a href="LICENSE">MIT license</a>
 </p>
 
-Morf keeps everyday media and file actions in a small panel at the edge of your screen. Open it with your pointer or **Ctrl + Alt + M**, control the current media session, adjust application audio, or carry files between windows.
+Morf keeps everyday media and file actions in a small panel. Use the floating island shown below or dock it to a screen edge. Open it with your pointer or **Ctrl + Alt + M**, control the current media session, adjust application audio, or carry files between windows.
 
 **Status:** `0.3.3-preview`. The first public binary release is being prepared. Signing, antivirus review and the remaining device checks are tracked in [release readiness](docs/RELEASING.md).
 
@@ -22,18 +22,18 @@ Morf keeps everyday media and file actions in a small panel at the edge of your 
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/player-dark.png" alt="Morf player in dark mode, with playback controls and volume below" width="380" /></td>
+    <td align="center"><img src="docs/images/player-dark.png" alt="Dark floating island with media playback and volume controls" width="380" /></td>
     <td align="center"><img src="docs/images/mixer-dark.png" alt="Application audio mixer with separate vertical volume sliders" width="440" /></td>
   </tr>
   <tr>
-    <td align="center">Media player</td>
+    <td align="center">Floating island</td>
     <td align="center">Application audio</td>
   </tr>
 </table>
 
 <details>
   <summary>Light mode and settings</summary>
-  <p><img src="docs/images/player-light.png" alt="Morf media player in light mode" width="380" /></p>
+  <p><img src="docs/images/player-light.png" alt="Floating island in light mode" width="380" /></p>
   <p><img src="docs/images/settings-light.png" alt="Morf appearance settings in light mode" width="840" /></p>
 </details>
 
@@ -49,6 +49,7 @@ Screenshots are rendered from the current Windows interface with demonstration m
 - **Time tools:** countdown and stopwatch controls below the player, with a compact indicator. The stopwatch restores its saved elapsed time paused after reopening; countdowns last for the current app session.
 - **Appearance and behavior:** light/dark/system themes, surface transparency, pinning, monitor selection, application rules and reduced-motion support.
 - **Media handoff:** optional pausing of other sources and guarded return to music that Morf previously paused.
+- **Browser picture-in-picture:** enable PiP in **Settings → Media and sound** and choose **Eklentiyi kur** to set up the local companion extension. Pick standard browser PiP, Morf's frameless click-to-toggle controls, or the advanced browser player. [Setup and supported flows](browser-extension/README.md)
 
 Optional **multi-output audio** mirrors a selected output to additional connected devices. It is experimental: Bluetooth delay, device clocks and protected/exclusive streams can affect playback. Physical speaker-plus-Bluetooth validation is still pending.
 

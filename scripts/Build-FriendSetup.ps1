@@ -66,10 +66,11 @@ Mevcut Morf ayarları güncellemede korunur. Morf'u Başlat menüsünden açın.
 Bildirimler için Morf > Ayarlar > Bildirimler bölümünden Windows iznini verin.
 WhatsApp bildirimi uygulamayı açar; sohbeti WhatsApp içinden seçebilirsiniz.
 Küçük video penceresi için Ayarlar > Medya ve ses > Pencere içinde video · PiP
-seçeneğini açın ve tarayıcı eklentisinin kurulum adımlarını izleyin.
+seçeneğini açın, Eklentiyi kur düğmesine basın ve tarayıcı adımlarını izleyin.
 Eklenti yerel geliştirme önizlemesidir; mağaza kurulumu veya tüm tarayıcılarda
 uyumluluk iddiası değildir. Gri site şeridini istemiyorsanız Başlıksız > Standart
 video görünümünü seçin. Düğmeler ve ince pencere kenarı tarayıcıya aittir.
+Çerçevesiz görünümde videoya tıklayarak denetimleri gösterip gizleyebilirsiniz.
 Tarayıcı başlıklı > Morf denetimleri seçeneği ek ayarlar ve zorunlu başlık kullanır.
 Video geçişlerinde açık kalma, sonraki video ve ek ayarlar için Gelişmiş
 görünümü seçin. PiP ayarları hız, ses, tekrar ve bitince sonraki videoyu sunar.

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -79,8 +80,10 @@ namespace Widgates
             if (!Resize(destination)) throw new InvalidOperationException("Video composition is unavailable.");
             // Keep the real browser window alive and out of the pointer path. Its
             // original placement is restored on every normal detach/failure.
-            int x = (int)SystemParameters.VirtualScreenLeft - (original.Right - original.Left) - 64;
-            int y = (int)SystemParameters.VirtualScreenTop - (original.Bottom - original.Top) - 64;
+            var monitors = MonitorCatalog.All();
+            if (monitors.Length == 0) throw new InvalidOperationException("Display placement is unavailable.");
+            int x = (int)monitors.Min(monitor => monitor.Bounds.Left) - (original.Right - original.Left) - 64;
+            int y = (int)monitors.Min(monitor => monitor.Bounds.Top) - (original.Bottom - original.Top) - 64;
             if (!SetWindowPos(Source, IntPtr.Zero, x, y, 0, 0, 0x15)) throw new InvalidOperationException("Video window could not be placed.");
             moved = true;
         }
@@ -89,6 +92,7 @@ namespace Widgates
             if (disposed || thumbnail == IntPtr.Zero) return false;
             RectI bounds; if (!GetClientRect(destination, out bounds)) return false;
             int width = bounds.Right, height = bounds.Bottom;
+            if (width <= 0 || height <= 0) return true; // No destination area while minimized or between layouts.
             int fittedWidth = Math.Min(width, (int)Math.Round(height * Ratio));
             int fittedHeight = Math.Min(height, (int)Math.Round(width / Ratio));
             bounds.Left = (width - fittedWidth) / 2; bounds.Top = (height - fittedHeight) / 2;

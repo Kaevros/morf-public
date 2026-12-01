@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -23,7 +24,7 @@ namespace Widgates
             var message = new PipMessage { Type = "status", Session = Token, BrowserProcess = pid, NativePlayer = true, Open = true,
                 Title = "Morf video fixture", CanSeek = true, Duration = 60, Position = 10, CanNext = true };
             PictureInPictureSurface source = pid == 0 ? null : await PictureInPictureSurface.FindAsync(message, () => true);
-            Check(pid == 0 || source != null, "The isolated browser's session-marked surface is identified with public UIA");
+            if (pid != 0) Check(source != null, "The isolated browser's session-marked surface is identified with public UIA");
             IntPtr originalHandle = source == null ? IntPtr.Zero : source.Source;
             RectI original; GetWindowRect(originalHandle, out original);
             int commands = 0;
@@ -43,6 +44,14 @@ namespace Widgates
                 await Task.Delay(150);
                 Check(window.ControlsVisible && window.HidePending && commands == 0, "First video click reveals controls without pausing playback");
                 if (source != null) Capture(window, Path.Combine(output, "controls.png"));
+                surface.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+                surface.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+                Check(!window.ControlsVisible && !window.HidePending && commands == 0, "Second video click hides controls without pausing playback");
+                var rewind = (Button)typeof(PictureInPictureWindow).GetField("backward", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+                window.Update(message, 15);
+                Check((string)rewind.ToolTip == "15 saniye geri" && AutomationProperties.GetName(rewind) == (string)rewind.ToolTip,
+                    "The seek tooltip and accessible name follow the configured interval");
+                window.RevealControls();
                 await Task.Delay(3100);
                 Check(!window.ControlsVisible && !window.HidePending, "Controls automatically hide after three seconds and stop their timer");
                 window.RevealControls(); await Task.Delay(1800); window.RestartHide(); await Task.Delay(1500);
@@ -53,11 +62,17 @@ namespace Widgates
                 var play = (Button)typeof(PictureInPictureWindow).GetField("play", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
                 play.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Check(commands == 1, "The explicit play button sends exactly one playback command");
+                var handle = new WindowInteropHelper(window).Handle;
+                MonitorCatalog.PlacePictureInPicture(window, handle, 9.0 / 16);
+                RectI portrait;
+                Check(GetWindowRect(handle, out portrait) && Math.Abs((portrait.Right - portrait.Left) - (portrait.Bottom - portrait.Top) * 9.0 / 16) <= 1
+                    && Array.Exists(MonitorCatalog.All(), monitor => monitor.Work.Contains(new Rect(portrait.Left, portrait.Top, portrait.Right - portrait.Left, portrait.Bottom - portrait.Top))),
+                    "A portrait PiP window fits within the monitor work area at its original aspect ratio");
                 window.CloseSilently();
                 RectI restored; GetWindowRect(originalHandle, out restored);
-                Check(source == null || restored.Left == original.Left && restored.Top == original.Top, "Closing the native window restores the browser source placement");
+                if (source != null) Check(restored.Left == original.Left && restored.Top == original.Top, "Closing the native window restores the browser source placement");
                 Check(!window.HidePending, "Closing removes the pending hide timer");
-                Console.WriteLine("Native PiP: actual WPF/DWM; programmatic routed input; physical input and multi-DPI remain unverified.");
+                Console.WriteLine(source == null ? "Native PiP: WPF without a browser source; programmatic input." : "Native PiP: actual WPF/DWM with a browser fixture; programmatic input.");
             }
             finally { window.CloseSilently(); other.Close(); if (source != null) source.Dispose(); }
         }

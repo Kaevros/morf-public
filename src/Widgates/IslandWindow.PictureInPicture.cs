@@ -12,8 +12,6 @@ namespace Widgates
         private PictureInPictureNativeController nativePip;
         private readonly PictureInPicturePlacement pipPlacement = new PictureInPicturePlacement();
         private bool pipRegistered;
-        private bool pipPreviouslyConnected;
-        private bool pipSetupOffered;
         private string pipSetupFailure;
         private bool CanOpenPictureInPicture
         {
@@ -29,12 +27,14 @@ namespace Widgates
             {
                 pictureInPicture = new PictureInPictureBridge();
                 nativePip = new PictureInPictureNativeController(Dispatcher, (token, action, value) => pictureInPicture.CommandAsync(token, action, value));
+                nativePip.FailureChanged += RefreshPictureInPictureStatus;
                 pictureInPicture.Changed += () =>
                 {
                     if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(() => { if (!closed) UpdatePictureInPictureAction(); }));
                 };
             }
-            if (pictureInPicture != null) pictureInPicture.Configure(settings.PictureInPicture && pipRegistered, settings.PictureInPictureSeekSeconds, settings.PictureInPictureAdvanced, settings.PictureInPictureNative);
+            if (pictureInPicture != null) pictureInPicture.Configure(settings.PictureInPicture && pipRegistered, settings.PictureInPictureSeekSeconds,
+                settings.PictureInPictureMode == PipMode.Advanced, settings.PictureInPictureMode == PipMode.Native);
             UpdatePictureInPictureAction();
         }
         private void UpdatePictureInPictureAction()
@@ -42,7 +42,7 @@ namespace Widgates
             var current = settings.PictureInPicture && pictureInPicture != null ? pictureInPicture.Current : null;
             pipPlacement.Track(current != null && !current.NativePlayer ? current : null);
             if (nativePip != null) nativePip.Track(current, settings.PictureInPicture, settings.PictureInPictureSeekSeconds);
-            if (pictureInPicture != null && pictureInPicture.Current != null) pipPreviouslyConnected = true;
+            RefreshPictureInPictureStatus();
             bool available = CanOpenPictureInPicture;
             MediaApplication known;
             bool music = MediaAppLauncher.TryIdentify(media.SourceId, out known);
@@ -78,22 +78,16 @@ namespace Widgates
             if (pictureInPicture != null && pictureInPicture.Current != null) return "Video bağlı";
             return "Video oynatıcısındaki Morf düğmesiyle açın.";
         }
-        internal void OfferPictureInPictureSetup()
+        private void RefreshPictureInPictureStatus()
         {
-            if (pipSetupOffered || closed) return;
-            pipSetupOffered = true;
-            ChoosePictureInPictureBrowser();
+            if (settingsWindow != null) settingsWindow.RefreshPictureInPictureStatus();
         }
         private void SetupPictureInPicture()
         {
-            if (settings.PictureInPicture) ChoosePictureInPictureBrowser();
-        }
-        private void ChoosePictureInPictureBrowser()
-        {
+            if (!settings.PictureInPicture) return;
             var choice = PictureInPictureSetup.Choose(settingsWindow);
             if (choice == null) return;
-            if (!settings.PictureInPicture) { settings.PictureInPicture = true; ApplySettings(true); }
-            else ConfigurePictureInPicture();
+            ConfigurePictureInPicture();
             if (!pipRegistered) { MessageBox.Show(pipSetupFailure, "Morf · PiP"); return; }
             PictureInPictureRegistration.OpenFolder();
             if (!choice.Open()) MessageBox.Show("Tarayıcınızın uzantılar sayfasından açılan klasörü yükleyin.", "Morf · PiP");

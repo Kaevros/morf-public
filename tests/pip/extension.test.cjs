@@ -54,6 +54,40 @@ function event() {
   return { addListener: listener => listeners.add(listener), removeListener: listener => listeners.delete(listener),
     fire: (...args) => { for (const listener of [...listeners]) listener(...args); }, get size() { return listeners.size; } };
 }
+test("A missing browser gesture keeps the standard PiP invitation usable", async () => {
+  const messages = [], listeners = event(), videoEvents = event();
+  const location = new URL("https://example.org/video");
+  let invited, allow = false, pauses = 0;
+  function element() {
+    return { style: {}, children: [], append(...children) { this.children.push(...children); },
+      attachShadow() { this.shadow = element(); return this.shadow; }, setAttribute() {},
+      addEventListener(type, listener) { this[type] = listener; }, remove() { this.removed = true; } };
+  }
+  const video = { readyState: 2, videoWidth: 640, videoHeight: 360, isConnected: true, seekable: [],
+    getAttribute: () => null, addEventListener: (name, listener) => videoEvents.addListener(listener),
+    pause() { pauses++; }, async requestPictureInPicture() {
+      if (!allow) throw new DOMException("A click is required", "NotAllowedError");
+      document.pictureInPictureElement = this;
+    } };
+  const document = { title: "Video", pictureInPictureEnabled: true, pictureInPictureElement: null,
+    querySelectorAll: () => [video], createElement: element, documentElement: { append(host) { invited = host; } } };
+  const chrome = { runtime: { onMessage: listeners, sendMessage: async message => messages.push(message) } };
+  const context = vm.createContext({ chrome, document, location, navigator: {}, MorfPipPolicy: policy,
+    window: { addEventListener() {} }, AbortController, MutationObserver: class { disconnect() {} } });
+  vm.runInContext(fs.readFileSync(path.join(extension, "content.js"), "utf8"), context);
+  const token = "a".repeat(32);
+  const result = await context.__morfPip.open({ session: token });
+  assert.equal(result.activation, true);
+  assert.ok(invited, "The first refusal leaves a button in the source page");
+  assert.equal(pauses, 0);
+  assert.ok(!messages.some(message => message.type === "closed"));
+  allow = true;
+  invited.shadow.children[1].children[0].click({ isTrusted: true });
+  await drain();
+  assert.equal(document.pictureInPictureElement, video);
+  assert.equal(invited.removed, true);
+  assert.ok(messages.some(message => message.session === token && message.open));
+});
 function harness() {
   const sent = [], calls = [], timers = new Map();
   let timerId = 0;

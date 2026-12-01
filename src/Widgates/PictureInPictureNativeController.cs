@@ -12,11 +12,12 @@ namespace Widgates
         private readonly WinEvent callback;
         private PictureInPictureWindow window;
         private PipMessage latest;
-        private string session;
+        private string session, failedSession;
         private int generation, seconds;
         private IntPtr hook, source;
         private bool disposed;
         internal string Failure { get; private set; }
+        internal event Action FailureChanged;
         internal PictureInPictureNativeController(Dispatcher ui, Func<string, string, double, Task<bool>> command)
         { dispatcher = ui; send = command; callback = OnDestroyed; }
 
@@ -24,13 +25,14 @@ namespace Widgates
         {
             if (disposed) return;
             latest = message; seconds = seekSeconds;
+            if (!enabled || message == null || message.Session != failedSession) { Failure = null; failedSession = null; }
             string token = enabled && message != null && message.NativePlayer && message.Open ? message.Session : null;
             if (session == token)
             {
                 if (window != null) { window.Update(message, seconds); if (message.Focus) window.Activate(); }
                 return;
             }
-            Stop(); session = token; Failure = null;
+            Stop(); session = token;
             if (token != null) OpenAsync(message, generation);
         }
         private async void OpenAsync(PipMessage message, int version)
@@ -56,7 +58,9 @@ namespace Widgates
                 if (surface != null) surface.Dispose();
                 if (version != generation || disposed) return;
                 var failed = window; window = null; if (failed != null) failed.CloseSilently(); Unhook();
+                failedSession = message.Session;
                 Failure = "Yerel video penceresi açılamadı. Tarayıcı denetimleri kullanılabilir.";
+                if (FailureChanged != null) FailureChanged();
             }
             if (version == generation && !disposed && window == null) await send(message.Session, "native-fallback", 0);
         }

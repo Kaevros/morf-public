@@ -26,7 +26,7 @@ namespace Widgates
         private readonly TextBlock time;
         private IntPtr handle;
         private Point down;
-        private bool pressed, dragging, scrubbing, updating, closing, silent;
+        private bool pressed, dragging, scrubbing, updating, closing, silent, resizeQueued;
         internal bool ControlsVisible { get { return controls.IsOpen; } }
         internal bool HidePending { get { return hide.IsEnabled; } }
         internal string Session { get; private set; }
@@ -64,7 +64,7 @@ namespace Widgates
             panel.Children.Add(progress); panel.Children.Add(row); panel.Children.Add(time);
             bar = new Border { Child = panel, Padding = new Thickness(8, 5, 8, 6), CornerRadius = new CornerRadius(13), Background = new SolidColorBrush(Color.FromArgb(245, 26, 27, 31)) };
             AutomationProperties.SetAutomationId(bar, "morf-native-pip-controls");
-            controls = new Popup { Child = bar, AllowsTransparency = true, StaysOpen = false, PlacementTarget = surface, Placement = PlacementMode.Custom };
+            controls = new Popup { Child = bar, AllowsTransparency = true, StaysOpen = true, PlacementTarget = surface, Placement = PlacementMode.Custom };
             controls.CustomPopupPlacementCallback = (size, target, offset) => new[] { new CustomPopupPlacement(new Point(Math.Max(8, (target.Width - size.Width) / 2), Math.Max(4, target.Height - size.Height - 12)), PopupPrimaryAxis.None) };
             hide = new DispatcherTimer(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(hideMilliseconds) };
             hide.Tick += (_, __) => { hide.Stop(); if (!scrubbing && !bar.IsMouseCaptureWithin) HideControls(); };
@@ -83,17 +83,42 @@ namespace Widgates
                 if (Math.Abs(now.X - down.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(now.Y - down.Y) < SystemParameters.MinimumVerticalDragDistance) return;
                 pressed = false; dragging = true; surface.ReleaseMouseCapture(); HideControls(); try { DragMove(); } catch (InvalidOperationException) { }
             };
-            surface.MouseLeftButtonUp += (_, e) => { surface.ReleaseMouseCapture(); if (pressed && !dragging) RevealControls(); pressed = false; e.Handled = true; };
+            surface.MouseLeftButtonUp += (_, e) => {
+                surface.ReleaseMouseCapture();
+                if (pressed && !dragging) { if (ControlsVisible) HideControls(); else RevealControls(); }
+                pressed = false; e.Handled = true;
+            };
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { HideControls(); e.Handled = true; } else if (e.Key == Key.Space && !ControlsVisible) { RevealControls(); e.Handled = true; } };
             Deactivated += (_, __) => HideControls();
             LocationChanged += (_, __) => HideControls();
-            SizeChanged += async (_, __) => {
-                HideControls();
-                if (handle != IntPtr.Zero && video != null && !video.Resize(handle)) { await Send("native-fallback"); CloseSilently(); }
+            SizeChanged += (_, __) => { HideControls(); QueueVideoResize(); };
+            StateChanged += (_, __) => { HideControls(); QueueVideoResize(); };
+            DpiChanged += (_, __) => QueueVideoResize();
+            SourceInitialized += (_, __) => {
+                if (video == null) return;
+                if (double.IsNaN(Left) && double.IsNaN(Top)) MonitorCatalog.PlacePictureInPicture(this, video.Source, video.Ratio);
+                handle = new WindowInteropHelper(this).Handle;
+                video.Attach(handle);
             };
-            SourceInitialized += (_, __) => { handle = new WindowInteropHelper(this).Handle; if (video != null) video.Attach(handle); };
             Closing += async (_, e) => { if (silent) return; e.Cancel = true; await RequestClose(); };
-            Closed += (_, __) => { HideControls(); if (video != null) video.Dispose(); };
+            Closed += (_, __) => { handle = IntPtr.Zero; HideControls(); if (video != null) video.Dispose(); };
+        }
+        private void QueueVideoResize()
+        {
+            if (handle == IntPtr.Zero || resizeQueued || closing || WindowState == WindowState.Minimized) return;
+            resizeQueued = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () => {
+                try
+                {
+                    if (handle == IntPtr.Zero || closing || WindowState == WindowState.Minimized || video.Resize(handle)) return;
+                    await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                    if (handle == IntPtr.Zero || closing || WindowState == WindowState.Minimized || video.Resize(handle)) return;
+                    closing = true;
+                    try { await Send("native-fallback"); }
+                    finally { CloseSilently(); }
+                }
+                finally { resizeQueued = false; }
+            }));
         }
         private Button ControlButton(string label, string geometry, Func<Task> action)
         {
@@ -123,7 +148,9 @@ namespace Widgates
             ((Path)play.Content).Data = Geometry.Parse(message.Paused ? "M8 5v14l11-7Z" : "M8 5v14M16 5v14");
             previous.IsEnabled = message.CanPrevious; next.IsEnabled = message.CanNext;
             backward.IsEnabled = forward.IsEnabled = message.CanSeek;
-            AutomationProperties.SetName(backward, seconds + " saniye geri"); AutomationProperties.SetName(forward, seconds + " saniye ileri");
+            string backwardLabel = seconds + " saniye geri", forwardLabel = seconds + " saniye ileri";
+            AutomationProperties.SetName(backward, backwardLabel); backward.ToolTip = backwardLabel;
+            AutomationProperties.SetName(forward, forwardLabel); forward.ToolTip = forwardLabel;
             if (!scrubbing) { updating = true; progress.Maximum = Math.Max(1, message.Duration); progress.Value = Math.Min(progress.Maximum, message.Position); updating = false; }
             progress.IsEnabled = message.CanSeek && message.Duration > 0;
             time.Text = MediaTimeline.Format(message.Position) + (message.Duration > 0 ? " / " + MediaTimeline.Format(message.Duration) : "");

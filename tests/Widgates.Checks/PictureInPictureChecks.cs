@@ -16,13 +16,17 @@ namespace Widgates
         internal static async Task RunAsync(string output)
         {
             var defaults = new WidgetSettings();
-            Check(!defaults.PictureInPicture && !defaults.PictureInPictureAdvanced && !defaults.PictureInPictureNative && defaults.PictureInPictureSeekSeconds == 10, "PiP is opt-in with a header-free default and ten-second advanced seeking");
+            Check(!defaults.PictureInPicture && defaults.PictureInPictureMode == PipMode.Standard && defaults.PictureInPictureSeekSeconds == 10, "PiP is opt-in with a header-free default and ten-second advanced seeking");
             string path = Path.Combine(output, "pip-settings.txt");
-            defaults.PictureInPicture = true; defaults.PictureInPictureAdvanced = true; defaults.PictureInPictureNative = true; defaults.PictureInPictureSeekSeconds = 5;
+            defaults.PictureInPicture = true; defaults.PictureInPictureMode = PipMode.Advanced; defaults.PictureInPictureSeekSeconds = 5;
             Check(defaults.Save(path), "PiP settings can be saved");
             var loaded = WidgetSettings.Load(path);
-            Check(loaded.PictureInPicture && loaded.PictureInPictureAdvanced && loaded.PictureInPictureNative && loaded.Clone().PictureInPictureNative && loaded.PictureInPictureSeekSeconds == 5 && loaded.Clone().PictureInPictureAdvanced,
+            Check(loaded.PictureInPicture && loaded.PictureInPictureMode == PipMode.Advanced && loaded.PictureInPictureSeekSeconds == 5 && loaded.Clone().PictureInPictureMode == PipMode.Advanced,
                 "PiP settings survive save, load and draft cloning");
+            File.WriteAllText(path, "PictureInPictureNative=True\nPictureInPictureAdvanced=True\nPictureInPicture=True\n");
+            loaded = WidgetSettings.Load(path);
+            Check(loaded.PictureInPicture && loaded.PictureInPictureMode == PipMode.Native && loaded.Save(path)
+                && File.ReadAllText(path).Contains("PictureInPictureAdvanced=False"), "Conflicting legacy modes resolve to native and save in the older readable format");
             defaults.PictureInPictureSeekSeconds = int.MaxValue; defaults.Save(path);
             Check(WidgetSettings.Load(path).PictureInPictureSeekSeconds == 10, "Invalid seek configuration falls back to ten seconds");
 

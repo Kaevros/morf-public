@@ -183,6 +183,7 @@
       }
       if (document.pictureInPictureElement !== video) { dispose(state); return; }
       state.nativeVideo = video;
+      state.prepared = false;
       video.addEventListener("leavepictureinpicture", () => {
         // Changing the native PiP element emits leave for the old video. Only an
         // actual exit of this session should pause/close it, never a handoff.
@@ -192,7 +193,7 @@
       if (previous && previous !== video) previous.pause();
       publish(state);
     } catch (error) {
-      if (!document.pictureInPictureElement) dispose(state);
+      if (error.name !== "NotAllowedError" && !document.pictureInPictureElement) dispose(state);
       throw error;
     } finally {
       state.nativePending = false;
@@ -573,7 +574,9 @@
     style.textContent = ":host{color-scheme:dark}div{font:14px 'Segoe UI',sans-serif;background:#181a20;color:#fff;border:1px solid #454954;border-radius:14px;padding:12px;box-shadow:0 4px 20px #0005;display:flex;align-items:center;gap:10px}button{font:inherit;border:0;border-radius:8px;background:#f4f5f8;color:#15171b;padding:9px 12px;cursor:pointer}button:focus-visible{outline:3px solid #9bb6ff;outline-offset:2px}";
     const panel = document.createElement("div");
     const open = document.createElement("button"); open.type = "button"; open.textContent = "Morf · PiP'yi aç";
-    open.addEventListener("click", () => { void openPip(state).catch(() => { open.textContent = "Video açılamadı · Yeniden dene"; }); }, { signal: state.abort.signal });
+    open.addEventListener("click", event => {
+      if (event.isTrusted) void openPip(state).catch(() => { open.textContent = "Video açılamadı · Yeniden dene"; });
+    }, { signal: state.abort.signal });
     const close = document.createElement("button"); close.type = "button"; close.textContent = "×"; close.setAttribute("aria-label", "PiP isteğini iptal et");
     close.addEventListener("click", () => dispose(state, false), { signal: state.abort.signal });
     panel.append(open, close); shadow.append(style, panel); document.documentElement.append(host); state.invitation = host;
@@ -619,7 +622,7 @@
     // Move that bounded player subtree together, retaining its controller/listeners.
     const youtube = location.hostname === "youtube.com" || location.hostname.endsWith(".youtube.com");
     const transfer = youtube ? video.closest("#movie_player") || video : video;
-    const state = { session: config.session, video, transfer, youtube, advanced: config.advanced === true, nativePlayer: config.nativePlayer === true, prepared: config.prepare === true, seconds: policy.seekSeconds(config.seekSeconds), abort: new AbortController(),
+    const state = { session: config.session, video, transfer, youtube, advanced: config.advanced === true, nativePlayer: config.nativePlayer === true, prepared: true, seconds: policy.seekSeconds(config.seekSeconds), abort: new AbortController(),
       parent: transfer.parentNode, originalStyle: video.getAttribute("style"), pauseOnClose: true, autoNext: false, disposed: false };
     active = state;
     state.messageListener = (message, sender, respond) => {
@@ -658,7 +661,7 @@
     // Event-driven replacement detection only for this selected player's containers.
     observePlayer(state);
     try {
-      if (state.prepared) {
+      if (config.prepare === true) {
         if (inlineButton) await markButton(inlineButton, state.session, "-inline");
         return { ok: !state.disposed };
       }
@@ -680,7 +683,12 @@
     if (!active || !active.video?.isConnected) {
       return false; // The host must first confirm that PiP is enabled for this player.
     }
-    await openPip(active);
+    const state = active;
+    try { await openPip(state); }
+    catch (error) {
+      if (error.name !== "NotAllowedError") throw error;
+      invite(state);
+    }
     return true;
   }
   globalThis.__morfPip = Object.freeze({ open, bindInline, openInline });

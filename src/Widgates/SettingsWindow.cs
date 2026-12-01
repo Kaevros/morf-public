@@ -23,7 +23,7 @@ namespace Widgates
         private readonly TextBlock heading, subtitle, notice;
         private readonly ScrollViewer scroll;
         private bool dirty;
-        private TextBlock sleepStatus, mediaStatus;
+        private TextBlock sleepStatus, mediaStatus, pipStatus;
         private Button sleepStart;
         private StackPanel cardTarget;
         private readonly TextBlock shortcuts;
@@ -149,7 +149,7 @@ namespace Widgates
         {
             if (index < 0 || index >= PageNames.Length) return;
             ResetApplicationsDrawer();
-            Commit(); CancelReset(); SelectedPage = index; sleepStatus = mediaStatus = notificationStatus = null; sleepStart = null; cardTarget = null;
+            Commit(); CancelReset(); SelectedPage = index; sleepStatus = mediaStatus = notificationStatus = pipStatus = null; sleepStart = null; cardTarget = null;
             notificationConnect = null; appleMusicStatus = spotifyStatus = null;
             syncingNavigation = true; compactNavigation.SelectedValue = index; syncingNavigation = false;
             for (int i = 0; i < navigation.Length; i++)
@@ -212,30 +212,7 @@ namespace Widgates
                 Toggle("Araya giren medya kapanınca müziğe dön", "Üstteki öncelik açıkken, yalnızca Morf'un duraklattığı uygun müziği devam ettirir. Sadece duraklatılan video kapanmış sayılmaz.", settings.ResumeInterrupted, value => settings.ResumeInterrupted = value);
                 SourceRuleControls(false);
                 Toggle("Süre çubuğunu göster", "Oynatıcı destekliyorsa tek tıkla veya sürükleyerek konum seçin.", settings.ShowTimeline, value => settings.ShowTimeline = value);
-                var pipToggle = Toggle("Pencere içinde video · PiP", "Videoyu çalışırken üstte tutun.", settings.PictureInPicture, null);
-                pipToggle.Click += (_, __) =>
-                {
-                    settings.PictureInPicture = pipToggle.IsChecked == true;
-                    apply(true);
-                    SelectPage(2);
-                    if (settings.PictureInPicture && actions.SetupPictureInPicture != null
-                        && (actions.PictureInPictureConnected == null || !actions.PictureInPictureConnected())) actions.SetupPictureInPicture();
-                };
-                if (settings.PictureInPicture)
-                {
-                    Border seekCard = null;
-                    Choice("Video penceresi", "Morf penceresinde denetimler tıklayınca açılır; 3 saniye sonra veya dışarı tıklayınca gizlenir. Görüntü kararmaz. Değişiklik sonraki PiP açılışında uygulanır.",
-                        new[] { "Başlıksız · Standart video", "Çerçevesiz · Tıklayınca denetimler", "Tarayıcı başlıklı · Morf denetimleri" }, settings.PictureInPictureNative ? 1 : settings.PictureInPictureAdvanced ? 2 : 0,
-                        value => { settings.PictureInPictureNative = value == 1; settings.PictureInPictureAdvanced = value == 2; if (seekCard != null) seekCard.Visibility = value != 0 ? Visibility.Visible : Visibility.Collapsed; apply(true); });
-                    Choice("PiP sarma süresi", "İleri ve geri sarma düğmeleri",
-                        new[] { "10 saniye · Varsayılan", "5 saniye", "15 saniye" }, settings.PictureInPictureSeekSeconds == 5 ? 1 : settings.PictureInPictureSeekSeconds == 15 ? 2 : 0,
-                        value => { settings.PictureInPictureSeekSeconds = value == 1 ? 5 : value == 2 ? 15 : 10; apply(true); });
-                    seekCard = (Border)page.Children[page.Children.Count - 1];
-                    seekCard.Visibility = settings.PictureInPictureAdvanced || settings.PictureInPictureNative ? Visibility.Visible : Visibility.Collapsed;
-                    var pipSetup = Labels("Tarayıcı bağlantısı", actions.PictureInPictureStatus == null ? "" : actions.PictureInPictureStatus());
-                    pipSetup.Children.Add(Button("Eklentiyi kur", () => { if (actions.SetupPictureInPicture != null) actions.SetupPictureInPicture(); }));
-                    Card(pipSetup);
-                }
+                PictureInPictureControls();
                 Toggle("Windows ses denetimi", "Hoparlör, ses kaydırıcısı ve ada üzerinde tekerlekle ses ayarı.", settings.ScrollVolume, value => settings.ScrollVolume = value);
                 Choice("Ses hedefi", "Oynatıcı sesi yalnızca seçili medya uygulamasını etkiler. Tarayıcının sekmeleri aynı uygulama olarak değerlendirilir.", new[] { "Sistem sesi", "Oynatıcı sesi" }, settings.PlayerVolume ? 1 : 0,
                     value => { settings.PlayerVolume = value == 1; apply(true); });
@@ -283,8 +260,51 @@ namespace Widgates
 
         private void Commit() { if (!dirty) return; dirty = false; apply(true); }
 
+        private void PictureInPictureControls()
+        {
+            var toggle = Toggle("Pencere içinde video · PiP", "Videoyu çalışırken üstte tutun.", settings.PictureInPicture, null);
+            var options = new StackPanel();
+            var previousTarget = cardTarget;
+            cardTarget = options;
+            Border seekCard = null;
+            Action updateSeek = () => seekCard.Visibility = settings.PictureInPictureMode == PipMode.Standard ? Visibility.Collapsed : Visibility.Visible;
+            try
+            {
+                Choice("Video penceresi", "Morf penceresinde denetimler tıklayınca açılır. Tekrar tıklayınca, 3 saniye sonra veya odak değişince gizlenir. Değişiklik sonraki PiP açılışında uygulanır.",
+                    new[] { "Başlıksız · Standart video", "Çerçevesiz · Tıklayınca denetimler", "Tarayıcı başlıklı · Morf denetimleri" }, (int)settings.PictureInPictureMode,
+                    value => { settings.PictureInPictureMode = (PipMode)value; updateSeek(); apply(true); });
+                Choice("PiP sarma süresi", "İleri ve geri sarma düğmeleri",
+                    new[] { "10 saniye · Varsayılan", "5 saniye", "15 saniye" }, settings.PictureInPictureSeekSeconds == 5 ? 1 : settings.PictureInPictureSeekSeconds == 15 ? 2 : 0,
+                    value => { settings.PictureInPictureSeekSeconds = value == 1 ? 5 : value == 2 ? 15 : 10; apply(true); });
+                seekCard = (Border)options.Children[options.Children.Count - 1];
+                var setup = Labels("Tarayıcı bağlantısı", "");
+                pipStatus = (TextBlock)setup.Children[1];
+                setup.Children.Add(Button("Eklentiyi kur", () => { if (actions.SetupPictureInPicture != null) actions.SetupPictureInPicture(); }));
+                Card(setup);
+            }
+            finally { cardTarget = previousTarget; }
+            page.Children.Add(options);
+            updateSeek();
+            options.Visibility = settings.PictureInPicture ? Visibility.Visible : Visibility.Collapsed;
+            toggle.Click += (_, __) => {
+                settings.PictureInPicture = toggle.IsChecked == true;
+                options.Visibility = settings.PictureInPicture ? Visibility.Visible : Visibility.Collapsed;
+                apply(true);
+                RefreshPictureInPictureStatus();
+            };
+        }
+
+        internal void RefreshPictureInPictureStatus()
+        {
+            if (pipStatus == null) return;
+            string status = actions.PictureInPictureStatus == null ? "" : actions.PictureInPictureStatus();
+            pipStatus.Text = status;
+            pipStatus.Visibility = string.IsNullOrWhiteSpace(status) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         internal void RefreshRuntimeStatus()
         {
+            RefreshPictureInPictureStatus();
             if (notificationStatus != null) notificationStatus.Text = !settings.WindowsNotifications ? "" : actions.NotificationStatus == null ? "Bağlı değil" : actions.NotificationStatus();
             if (notificationConnect != null) notificationConnect.IsEnabled = settings.WindowsNotifications && actions.NotificationAvailable != null && actions.NotificationAvailable();
             if (appleMusicStatus != null) appleMusicStatus.Text = actions.SourceStatus == null ? "Windows medya oturumu bekleniyor" : actions.SourceStatus("Apple Music");

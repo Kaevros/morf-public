@@ -164,7 +164,7 @@ namespace Widgates
         }
         private static async Task PlayerVisualAsync(string output)
         {
-            var settings = new WidgetSettings { AutoPauseOthers = false, HideInGames = false, HideWhenIdle = false, Lightweight = LightweightMode.Always };
+            var settings = new WidgetSettings { DisplayMode = DisplayMode.DynamicIsland, AutoPauseOthers = false, HideInGames = false, HideWhenIdle = false, Lightweight = LightweightMode.Always };
             var widget = new IslandWindow(settings);
             Func<string, object> field = name => typeof(IslandWindow).GetField(name, Private).GetValue(widget);
             Action<string, object[]> call = (name, args) => typeof(IslandWindow).GetMethod(name, Private).Invoke(widget, args);
@@ -198,7 +198,7 @@ namespace Widgates
                     Check(!Descendants(shell).OfType<ComboBox>().Any(x => AutomationProperties.GetName(x) == "Ses hedefi")
                         && !Descendants(shell).OfType<Button>().Any(x => x.Content as string == "Mikser"),
                         theme + " player removes the inline target picker and duplicate mixer button");
-                    Render(shell, Path.Combine(output, "player-volume-" + theme + ".png"));
+                    Render(shell, Path.Combine(output, "player-island-" + theme + ".png"));
                 }
                 settings.ScrollVolume = false; call("ApplySettings", new object[] { false });
                 Check(((Button)field("volumeButton")).Visibility == Visibility.Visible && volume.Visibility == Visibility.Collapsed,

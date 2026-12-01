@@ -3,7 +3,7 @@
 Three player modes are available in Morf's media settings; changes apply on the next opening:
 
 - **Başlıksız · Standart video** remains the default. The browser owns this window and its hover controls.
-- **Çerçevesiz · Tıklayınca denetimler** uses a Morf-owned WPF window. Hover leaves the video unobscured. A first video click reveals a small transport strip without changing playback; it hides after three seconds, on outside focus/click, or Escape. Control interaction extends the deadline, and timeline dragging suspends it until release. Dragging the video moves the window. The strip includes source-supported previous/next, configured seeking, play/pause, mute, timeline, return and close.
+- **Çerçevesiz · Tıklayınca denetimler** uses a Morf-owned WPF window. Hover leaves the video unobscured. Clicking the video toggles a small transport strip without changing playback. It also hides after three seconds, on focus loss, or with Escape. Control interaction extends the deadline, and timeline dragging suspends it until release. Dragging the video moves the window. The strip includes source-supported previous/next, configured seeking, play/pause, mute, timeline, return and close.
 - **Tarayıcı başlıklı · Morf denetimleri** retains the browser-owned advanced window, including its compulsory Document PiP origin header and session settings menu.
 
 Native mode uses public DWM thumbnails to composite the existing browser video, without a second decoder, frame readback or rendering loop. The source is a Document PiP window containing an extension-owned, session-marked video surface. UI Automation must identify that exact surface in the launching browser process before attachment. The source remains alive off the virtual desktop while attached; its original placement is restored on normal detach/failure. Browser window styles and chrome are not modified. If attachment is unavailable, the browser window stays usable with its existing controls. DRM, browser accessibility restrictions and wide device compatibility are not established by the fixture checks below.
@@ -24,7 +24,7 @@ Loading notifications no longer dispose the selected connection. The source's `p
 
 ## Boundaries
 
-First launch and the PiP switch offer a browser picker for local installation. Store confirmation requires a published listing. On Windows, Morf listens for move/resize completion in the launching browser process during an open PiP session. It checks the window's session-specific UI Automation marker before snapping it inside the nearest monitor's working area. Physical multi-monitor placement remains unverified. All-desktop pinning is still a Task View action.
+Enable PiP in media settings and select **Eklentiyi kur** to open the browser picker for local installation. Store confirmation requires a published listing. On Windows, Morf listens for move/resize completion in the launching browser process during an open PiP session. It checks the window's session-specific UI Automation marker before snapping it inside the nearest monitor's working area. Physical multi-monitor placement remains unverified. All-desktop pinning is still a Task View action.
 
 On YouTube the two video navigation buttons can also use playlist neighbors, a previous same-origin watch entry, or a suggested video. A manual ad-skip button invokes YouTube's own available skip control. There is no Premium entitlement integration.
 

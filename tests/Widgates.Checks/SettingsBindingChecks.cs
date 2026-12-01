@@ -25,9 +25,13 @@ namespace Widgates
                 Check(!model.EdgeOnly && !model.HideWhenIdle && !model.AutoHide && !model.OpenOnHover && !model.ScrollTitles && !model.PeekTrackChanges && !model.RespectQuietState && commits == 5,
                     "Behavior page switches update their own preferences once per click");
                 dialog.SelectPage(2);
-                foreach (var choice in Toggles(dialog)) Click(choice);
+                ExpandAdvanced(dialog);
+                var mediaRoot = (StackPanel)typeof(SettingsWindow).GetField("page", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(dialog);
+                var expanded = Descendants(mediaRoot).OfType<Expander>().First(item => item.IsExpanded);
+                foreach (var choice in Toggles(dialog).Where(choice => !Descendants(expanded).Contains(choice))) Click(choice);
                 Check(!model.AutoPauseOthers && !model.ResumeInterrupted && !model.ShowTimeline && !model.ScrollVolume && model.PictureInPicture && commits == 10,
                     "Media and sound switches preserve the playback, timeline and volume bindings");
+                Check(Descendants(mediaRoot).Contains(expanded) && expanded.IsExpanded, "PiP toggle preserves the current settings page and its expanded section");
                 dialog.SelectPage(3);
                 ExpandAdvanced(dialog);
                 choices = Toggles(dialog);

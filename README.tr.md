@@ -14,7 +14,7 @@
   <a href="LICENSE">MIT lisansı</a>
 </p>
 
-Morf, günlük medya ve dosya işlemlerini ekran kenarındaki küçük bir panelde toplar. İşaretçinizle veya **Ctrl + Alt + M** ile açın; oynatmayı yönetin, uygulama seslerini ayarlayın veya dosyaları pencereler arasında taşıyacağınız rafa bırakın.
+Morf, günlük medya ve dosya işlemlerini küçük bir panelde toplar. Paneli aşağıdaki gibi dinamik ada olarak kullanabilir veya ekran kenarına yerleştirebilirsiniz. İşaretçinizle ya da **Ctrl + Alt + M** ile açıp medyayı ve uygulama seslerini yönetin. Dosyaları pencereler arasında kopyalamak için geçici rafa bırakın.
 
 **Durum:** `0.3.3-preview`. İlk genel ikili dağıtım hazırlanıyor. İmzalama, antivirüs incelemesi ve kalan cihaz denemeleri [yayın hazırlığında](docs/RELEASING.md) listelenir.
 
@@ -22,18 +22,18 @@ Morf, günlük medya ve dosya işlemlerini ekran kenarındaki küçük bir panel
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/player-dark.png" alt="Oynatma denetimleri ve alttaki ses çubuğuyla Morf" width="380" /></td>
+    <td align="center"><img src="docs/images/player-dark.png" alt="Oynatma ve ses denetimleriyle koyu temada dinamik ada" width="380" /></td>
     <td align="center"><img src="docs/images/mixer-dark.png" alt="Uygulamaların sesini ayrı ayarlayan karıştırıcı" width="440" /></td>
   </tr>
   <tr>
-    <td align="center">Medya oynatıcı</td>
+    <td align="center">Dinamik ada</td>
     <td align="center">Uygulama sesleri</td>
   </tr>
 </table>
 
 <details>
   <summary>Açık tema ve ayarlar</summary>
-  <p><img src="docs/images/player-light.png" alt="Açık temada Morf" width="380" /></p>
+  <p><img src="docs/images/player-light.png" alt="Açık temada dinamik ada" width="380" /></p>
   <p><img src="docs/images/settings-light.png" alt="Morf görünüm ayarları" width="840" /></p>
 </details>
 
@@ -49,6 +49,7 @@ Görüntüler mevcut Windows arayüzünden örnek medya ve ses oturumlarıyla ü
 - **Zaman araçları:** oynatıcının altında geri sayım ve kronometre denetimleri, kapalı görünümde sayaç göstergesi. Kronometre yeniden açılışta kayıtlı süresinden duraklatılmış olarak devam etmeye hazırdır; geri sayım mevcut uygulama oturumu boyunca tutulur.
 - **Görünüm ve davranış:** açık/koyu/sistem teması, yüzey saydamlığı, sabitleme, ekran seçimi, uygulama kuralları ve azaltılmış hareket desteği.
 - **Medya geçişi:** diğer kaynakları isteğe bağlı duraklatma ve Morf'un daha önce duraklattığı müziğe kontrollü dönüş.
+- **Tarayıcı PiP:** **Ayarlar → Medya ve ses** bölümünde PiP’yi etkinleştirin ve **Eklentiyi kur** ile yerel uzantıyı hazırlayın. Standart tarayıcı penceresi, tıklayınca denetimleri gösteren çerçevesiz pencere ve gelişmiş tarayıcı oynatıcısı arasından seçim yapabilirsiniz. [Kurulum ve desteklenen akışlar](browser-extension/README.md)
 
 İsteğe bağlı **çoklu ses çıkışı**, seçilen çıkışın sesini başka bağlı cihazlara da gönderir. Deneyseldir: Bluetooth gecikmesi, cihaz saatleri ve korumalı/özel akışlar oynatmayı etkileyebilir. Fiziksel hoparlör + Bluetooth denemesi henüz tamamlanmadı.
 

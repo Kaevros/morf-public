@@ -24,7 +24,7 @@ namespace Widgates
             failure = null;
             try
             {
-                string executable = Process.GetCurrentProcess().MainModule.FileName;
+                string executable = StartupRegistration.ExecutablePath();
                 if (!string.Equals(Path.GetFileNameWithoutExtension(executable), "WindowsWidgates", StringComparison.OrdinalIgnoreCase))
                 { failure = "PiP kurulumu Morf uygulamasından yapılmalıdır."; return false; }
                 Directory.CreateDirectory(ExtensionPath);

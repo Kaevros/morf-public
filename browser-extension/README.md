@@ -6,7 +6,7 @@ Yerel geliştirme önizlemesi; tarayıcı mağazalarında yayımlanmadı. Seçti
 
 1. Yeni Morf derlemesini çalıştırın. Eski Morf'u normal şekilde kapatın; ayarlarınızı silmeyin.
 2. **Ayarlar → Medya → Pencere içinde video · PiP** seçeneğini açın.
-3. İlk açılışta veya PiP’yi etkinleştirince tarayıcınızı seçip **Kurulumu aç** düğmesine basın. Bu pencereye ayarlardan **Eklentiyi kur** ile de dönebilirsiniz.
+3. Ayarlarda **Eklentiyi kur** düğmesine basın, tarayıcınızı seçin ve **Kurulumu aç** düğmesine basın.
 4. Tarayıcının uzantılar sayfasında **Geliştirici modu → Paketlenmemiş öğe yükle** ile açılan `extension` klasörünü seçin. Önceki sürüm kuruluysa eklenti kartındaki yenile düğmesini kullanın.
 5. Açık video sekmelerini bir kez yenileyin. YouTube oynatıcısında tam ekran düğmesinin yanındaki **Morf** düğmesini kullanın. Diğer HTTPS video sayfalarında eklenti simgesi veya `Alt+Shift+P` kullanılabilir.
 

@@ -5,6 +5,7 @@ using System.Security;
 
 namespace Widgates
 {
+    internal enum PipMode { Standard, Native, Advanced }
     internal enum DockPreference { Automatic, Top, Bottom }
     internal enum LightweightMode { Automatic, Always, Never }
     internal enum DisplayMode { Capsule, Line, AutoHide, DynamicIsland }
@@ -26,8 +27,7 @@ namespace Widgates
         internal bool ScrollVolume { get; set; }
         internal bool PlayerVolume { get; set; }
         internal bool PictureInPicture { get; set; }
-        internal bool PictureInPictureAdvanced { get; set; }
-        internal bool PictureInPictureNative { get; set; }
+        internal PipMode PictureInPictureMode { get; set; }
         internal int PictureInPictureSeekSeconds { get; set; }
         internal bool HideInGames { get; set; }
         internal bool StartWithWindows { get; set; }
@@ -94,6 +94,7 @@ namespace Widgates
         {
             var settings = new WidgetSettings();
             bool hasGamePreference = false, hasWindowsNotifications = false;
+            bool advancedPip = false, nativePip = false;
             try
             {
                 string text = AtomicTextFile.Read(path, MaximumLength, value => value.Contains("=") && !value.Contains("\0")
@@ -124,8 +125,8 @@ namespace Widgates
                         else if (key == "ScrollVolume" && bool.TryParse(value, out enabled)) settings.ScrollVolume = enabled;
                         else if (key == "PlayerVolume" && bool.TryParse(value, out enabled)) settings.PlayerVolume = enabled;
                         else if (key == "PictureInPicture" && bool.TryParse(value, out enabled)) settings.PictureInPicture = enabled;
-                        else if (key == "PictureInPictureAdvanced" && bool.TryParse(value, out enabled)) settings.PictureInPictureAdvanced = enabled;
-                        else if (key == "PictureInPictureNative" && bool.TryParse(value, out enabled)) settings.PictureInPictureNative = enabled;
+                        else if (key == "PictureInPictureAdvanced" && bool.TryParse(value, out enabled)) advancedPip = enabled;
+                        else if (key == "PictureInPictureNative" && bool.TryParse(value, out enabled)) nativePip = enabled;
                         else if (key == "PictureInPictureSeekSeconds" && int.TryParse(value, out integer)) settings.PictureInPictureSeekSeconds = PictureInPictureProtocol.SeekSeconds(integer);
                         else if (key == "HideInGames" && bool.TryParse(value, out enabled)) { settings.HideInGames = enabled; hasGamePreference = true; }
                         else if (key == "StartWithWindows" && bool.TryParse(value, out enabled)) settings.StartWithWindows = enabled;
@@ -170,6 +171,7 @@ namespace Widgates
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             catch (SecurityException) { }
+            settings.PictureInPictureMode = nativePip ? PipMode.Native : advancedPip ? PipMode.Advanced : PipMode.Standard;
             return settings;
         }
 
@@ -186,8 +188,8 @@ namespace Widgates
                     "Style=" + Style, "GlassStrength=" + ClampStrength(GlassStrength).ToString("0.00", CultureInfo.InvariantCulture),
                     "FollowDesktops=" + FollowDesktops, "AutoPauseOthers=" + AutoPauseOthers,
                     "ScrollVolume=" + ScrollVolume, "PlayerVolume=" + PlayerVolume, "HideInGames=" + HideInGames,
-                    "PictureInPicture=" + PictureInPicture, "PictureInPictureAdvanced=" + PictureInPictureAdvanced,
-                    "PictureInPictureNative=" + PictureInPictureNative,
+                    "PictureInPicture=" + PictureInPicture, "PictureInPictureAdvanced=" + (PictureInPictureMode == PipMode.Advanced),
+                    "PictureInPictureNative=" + (PictureInPictureMode == PipMode.Native),
                     "PictureInPictureSeekSeconds=" + PictureInPictureProtocol.SeekSeconds(PictureInPictureSeekSeconds),
                     "StartWithWindows=" + StartWithWindows, "StartupConfigured=" + StartupConfigured,
                     "EdgeOnly=" + EdgeOnly, "FloatingIsland=" + FloatingIsland, "ScrollTitles=" + ScrollTitles, "ShowTimeline=" + ShowTimeline,

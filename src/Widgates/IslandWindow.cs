@@ -1782,7 +1782,6 @@ namespace Widgates
                 SleepMinutes = () => sleep.SelectedMinutes, SleepActive = () => sleep.Active,
                 MediaStatus = () => string.IsNullOrWhiteSpace(media.Notice) ? media.ReturnStatus : media.Notice + "\n" + media.ReturnStatus, ResumePrevious = media.ResumePreviousAsync,
                 PictureInPictureStatus = PictureInPictureStatus, SetupPictureInPicture = SetupPictureInPicture,
-                PictureInPictureConnected = () => pipPreviouslyConnected,
                 NotificationStatus = NotificationRuntimeStatus, NotificationAvailable = () => AppNotificationListener.HasIdentity && !appNotifications.Connecting,
                 ConnectNotifications = () => ConnectNotificationsAsync(true), RefreshNotifications = () => ConnectNotificationsAsync(false),
                 PreviewNotification = PreviewNotification, OpenNotificationSettings = OpenWindowsNotificationSettings,

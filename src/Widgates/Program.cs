@@ -39,7 +39,6 @@ namespace Widgates
                     return;
                 }
 
-                bool firstLaunch = !System.IO.File.Exists(WidgetSettings.DefaultPath);
                 var settings = WidgetSettings.Load(WidgetSettings.DefaultPath);
                 var application = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                 var window = new IslandWindow(settings, StopwatchState.DefaultPath);
@@ -51,7 +50,6 @@ namespace Widgates
                     bool previous = settings.StartWithWindows, configured = settings.StartupConfigured;
                     if (!await new StartupRegistration().InitializeAsync(settings)) window.ShowStartupFailure();
                     else if (previous != settings.StartWithWindows || configured != settings.StartupConfigured) settings.Save(WidgetSettings.DefaultPath);
-                    if (firstLaunch) window.OfferPictureInPictureSetup();
                 };
                 application.SessionEnding += (_, __) => window.AllowSessionExit();
                 SingleInstanceActivation activation = null;

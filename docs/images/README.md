@@ -12,8 +12,8 @@ Copy the matching PNGs into this directory:
 
 | Generated file | Repository file |
 | --- | --- |
-| `player-volume-Dark.png` | `player-dark.png` |
-| `player-volume-Light.png` | `player-light.png` |
+| `player-island-Dark.png` | `player-dark.png` |
+| `player-island-Light.png` | `player-light.png` |
 | `mixer-Dark.png` | `mixer-dark.png` |
 | `settings-Light.png` | `settings-light.png` |
 
