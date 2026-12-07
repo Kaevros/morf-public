@@ -81,8 +81,8 @@ namespace Widgates
                 var icon = icons[index];
                 var item = SettingsWindow.Button(icon.Label, () => invoke(icon), navigation: true);
                 item.Content = icon.Icon == null
-                    ? (object)new TextBlock { Text = "\uECAA", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16,
-                        Foreground = ThemePalette.Text }
+                    ? (object)new TextBlock { Text = System.Globalization.StringInfo.GetNextTextElement(icon.Label), FontSize = 15,
+                        FontWeight = FontWeights.SemiBold, Foreground = ThemePalette.Muted }
                     : new Image { Source = icon.Icon, Width = 26, Height = 26, Stretch = Stretch.Uniform };
                 item.Width = item.Height = CellSize;
                 item.Padding = new Thickness(0);

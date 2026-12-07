@@ -33,9 +33,9 @@ namespace Widgates
             return await UseTrayOverflowAsync(reveal, cancellation, window =>
             {
                 var actions = TrayActions(window, cancellation);
-                if (actions.Count > 0) CopyTrayIcons(window, actions);
+                if (actions.Count > 0) CopyTrayIcons(window, actions, cancellation);
                 return actions.Select(action => action.Item).ToArray();
-            }, new TrayItem[0]);
+            }, new TrayItem[0], captureIcons: true);
         }
 
         internal static async Task<bool> InvokeTrayIconAsync(TrayItem target, Func<IntPtr> reveal, CancellationToken cancellation)
@@ -87,7 +87,7 @@ namespace Widgates
         }
 
         private static async Task<T> UseTrayOverflowAsync<T>(Func<IntPtr> reveal, CancellationToken cancellation,
-            Func<IntPtr, T> use, T unavailable, bool waitForInput = false)
+            Func<IntPtr, T> use, T unavailable, bool waitForInput = false, bool captureIcons = false)
         {
             IntPtr existing = FindVisibleOverflow();
             IntPtr window = IntPtr.Zero;
@@ -98,17 +98,39 @@ namespace Widgates
             {
                 window = existing != IntPtr.Zero ? existing : FindOverflow(false);
                 bool cached = existing == IntPtr.Zero && window != IntPtr.Zero && GetTrayWindowRect(window, out original);
-                if (!cached) window = await OpenOverflowWindowAsync(reveal, cancellation);
+                if (existing == IntPtr.Zero && (captureIcons || !cached))
+                {
+                    var revealed = await OpenOverflowWindowAsync(reveal, cancellation);
+                    if (revealed != IntPtr.Zero) { window = revealed; cached = false; }
+                    else if (!cached) window = IntPtr.Zero;
+                }
                 if (window == IntPtr.Zero) return unavailable;
                 opened = existing == IntPtr.Zero;
                 if (opened && IsOverflowWindow(window) && (cached || GetTrayWindowRect(window, out original)))
                 {
-                    int x = GetSystemMetrics(76) - Math.Max(300, original.Right - original.Left) - 48;
-                    positioned = SetTrayWindowPos(window, IntPtr.Zero, x, original.Top, 0, 0, cached ? 0x0255u : 0x0215u);
+                    if (captureIcons)
+                        positioned = ShowOverflowForCapture(window, original, cached);
+                    else
+                    {
+                        int x = GetSystemMetrics(76) - Math.Max(300, original.Right - original.Left) - 48;
+                        positioned = SetTrayWindowPos(window, IntPtr.Zero, x, original.Top, 0, 0, cached ? 0x0255u : 0x0215u);
+                    }
                     if (cached && (!positioned || !IsWindowVisible(window))) return unavailable;
-                    await Task.Delay(110, cancellation);
+                    await Task.Delay(captureIcons ? 60 : 110, cancellation);
                 }
                 var result = await Task.Run(() => use(window), cancellation);
+                var icons = result as TrayItem[];
+                if (captureIcons && icons != null && icons.Length > 0 && icons.Any(item => item.Icon == null) && IsWindowVisible(window))
+                {
+                    await Task.Delay(75, cancellation);
+                    var retry = await Task.Run(() => use(window), cancellation) as TrayItem[];
+                    if (retry != null)
+                        foreach (var item in icons.Where(item => item.Icon == null))
+                        {
+                            var matches = retry.Where(other => other.Name == item.Name && other.AutomationId == item.AutomationId).ToArray();
+                            if (matches.Length == 1) item.Icon = matches[0].Icon;
+                        }
+                }
                 // Let the native notification area's mouse handler receive the enqueued pair first.
                 if (waitForInput) await Task.Delay(150);
                 return result;
@@ -121,6 +143,19 @@ namespace Widgates
                 else if (restoreExisting && IsOverflowWindow(existing))
                     SetTrayWindowPos(existing, IntPtr.Zero, original.Left, original.Top, 0, 0, 0x0215);
             }
+        }
+
+        private static bool ShowOverflowForCapture(IntPtr window, NativeTrayRect bounds, bool cached)
+        {
+            var nearest = MonitorCatalog.All().OrderBy(item => Math.Abs(item.Bounds.Right - bounds.Right)
+                + Math.Abs(item.Bounds.Bottom - bounds.Bottom)).FirstOrDefault();
+            if (nearest == null) return false;
+            double width = bounds.Right - bounds.Left, height = bounds.Bottom - bounds.Top;
+            if (width <= 0 || height <= 0 || width > nearest.Bounds.Width || height > nearest.Bounds.Height) return false;
+            int x = (int)Math.Max(nearest.Bounds.Left, Math.Min(bounds.Left, nearest.Bounds.Right - width));
+            int y = (int)Math.Max(nearest.Bounds.Top, Math.Min(bounds.Top, nearest.Bounds.Bottom - height));
+            if (!cached && x == bounds.Left && y == bounds.Top) return false;
+            return SetTrayWindowPos(window, IntPtr.Zero, x, y, 0, 0, cached ? 0x0255u : 0x0215u);
         }
 
         private static List<TrayAction> TrayActions(IntPtr window, CancellationToken cancellation)

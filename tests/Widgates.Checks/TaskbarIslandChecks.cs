@@ -607,6 +607,7 @@ namespace Widgates
                 clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(listener.CenterMessages.Count == 1 && !clear.IsEnabled, "Calendar clear removes local previews without clearing Windows notifications");
                 calendar.Dismiss();
+                await VerifyTrayCompositorAsync(monitor);
                 var trayItem = new TaskbarNativeShell.TrayItem { Name = "Örnek arka plan uygulaması", AutomationId = "SystemTrayIcon" };
                 TaskbarNativeShell.TrayItem selected = null;
                 var trayPixels = new byte[40 * 40 * 4];
@@ -631,6 +632,52 @@ namespace Widgates
                 finally { other.Close(); tray.EndNativeContext(false); }
             }
             finally { start.Close(); quick.Close(); calendar.Close(); tray.Close(); listener.Dispose(); }
+        }
+
+        private static async Task VerifyTrayCompositorAsync(DisplayMonitor monitor)
+        {
+            var host = new Window { Width = 80, Height = 40, ShowInTaskbar = false, ShowActivated = false, Topmost = true,
+                WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.Manual,
+                AllowsTransparency = true, Background = Brushes.Transparent };
+            host.Left = (monitor.Work.Left + monitor.Work.Width / 2) / monitor.Scale;
+            host.Top = (monitor.Work.Top + monitor.Work.Height / 3) / monitor.Scale;
+            var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Background = Brushes.DimGray };
+            foreach (var brush in new[] { Brushes.OrangeRed, Brushes.DeepSkyBlue })
+            {
+                var cell = new Grid();
+                cell.Children.Add(new Border { Background = brush, Width = 14, Height = 14 });
+                tiles.Children.Add(cell);
+            }
+            host.Content = tiles;
+            try
+            {
+                host.Show();
+                await Task.Delay(100);
+                var handle = new WindowInteropHelper(host).Handle;
+                Rect bounds;
+                var pixels = TaskbarNativeShell.CaptureTraySurface(handle, out bounds);
+                Check(pixels != null && bounds.Width >= 76, "The tray capture reads the composed surface of a visible layered window");
+                double cellWidth = bounds.Width / 2;
+                var first = new Rect(bounds.Left, bounds.Top, cellWidth, bounds.Height);
+                Check(TaskbarNativeShell.IsTrayCellVisible(handle, first)
+                    && !TaskbarNativeShell.IsTrayCellVisible(handle, new Rect(bounds.Right + 2, bounds.Top, cellWidth, bounds.Height)),
+                    "Tray pixels are accepted only where the target window owns the icon cell");
+                var icons = Enumerable.Range(0, 2).Select(index => TaskbarNativeShell.CropTrayIcon(pixels, (int)bounds.Width * 4,
+                    (int)bounds.Height, new Rect(cellWidth * index, 0, cellWidth, bounds.Height))).ToArray();
+                Check(icons.All(icon => icon != null && icon.IsFrozen), "Neighboring tray cells yield distinct renderable icon images");
+                var samples = icons.Select(icon =>
+                {
+                    var pixel = new byte[4];
+                    icon.CopyPixels(new Int32Rect(icon.PixelWidth / 2, icon.PixelHeight / 2, 1, 1), pixel, 4, 0);
+                    return pixel;
+                }).ToArray();
+                Check(samples[0][2] > samples[0][0] && samples[1][0] > samples[1][2],
+                    "Captured hidden icons retain their original colors and order");
+                host.Hide();
+                Check(TaskbarNativeShell.CaptureTraySurface(handle, out bounds) == null,
+                    "A hidden native tray cannot capture unrelated content from the desktop");
+            }
+            finally { host.Close(); }
         }
 
         private static System.Collections.Generic.IEnumerable<DependencyObject> Descendants(DependencyObject root)

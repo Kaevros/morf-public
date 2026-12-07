@@ -24,6 +24,7 @@ Updated 2026-12-07 on Windows build **26300.9974**, as a standard user. The auto
   - Added a live volume status glyph with scroll-wheel volume control, filtered physical Ethernet + Wi-Fi detection (excluding virtual VMware/WSL/Hyper-V adapters), middle-click to open a new instance, bounded icon-load retry, and frozen battery brushes.
 - `TaskbarStartMenuWindow` falls back to docked pins cleanly when `Export-StartLayout` is unavailable and hides the redundant toggle button if no pins exist.
 - `TaskbarCalendarWindow` links directly to `ms-settings:notifications` and `ms-settings:quiethours` without invoking `Win+N`.
+- Hidden tray icons use the pixels Explorer has composited for the visible overflow. Morf checks that each sampled cell still belongs to that overflow and retries icon reads once if a frame is incomplete. Explorer continues to provide the action identity and context menu.
 
 ### Quick Settings fixes
 - Replaced fragile `Win+A` / UIAutomation actions with a balanced 12-tile (3×4) grid using native WinRT/Win32 providers and direct `ms-settings:` links, with active-state accent highlight (`TemplateBinding BorderBrush` in `SettingsWindow.Button` and `ThemePalette.AccentDark` background):
@@ -45,6 +46,7 @@ Updated 2026-12-07 on Windows build **26300.9974**, as a standard user. The auto
 | Default offscreen suite (`Widgates.Checks.exe`) | Passed | Exit 0 (`Junction fixture absent` unverified) |
 | `--native-taskbar` | Passed | Exit 0, including focus-frame regression check |
 | `--native-taskbar-panels` | Passed | Exit 0 (`Export-StartLayout` COM error reported as `UNVERIFIED`); rendered `quick-settings.png` and `notifications-calendar.png` visually inspected |
+| Live Explorer hidden-icon read, Windows build 26300.9974 | 7 of 7 icons loaded | The previous build returned all seven entries without images. The corrected read restored the overflow's original visibility. |
 | `--native-layout` | Passed | Exit 0 |
 
 ## Unverified manual scenarios
