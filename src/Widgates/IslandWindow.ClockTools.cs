@@ -30,7 +30,7 @@ namespace Widgates
         private readonly StackPanel playerContent = new StackPanel();
         private DispatcherTimer clockToolsTick;
         private long? clockToolsWakeAt;
-        private Border clockPanel, clockSheen;
+        private Border clockPanel, clockDivider;
         private Grid clockChooser;
         private StackPanel clockDuration;
         private Button compactClockTools, countdownChoice, stopwatchChoice, clockToggle, clockReset;
@@ -119,23 +119,24 @@ namespace Widgates
             clockNotice.TextWrapping = TextWrapping.Wrap;
             clockNotice.Visibility = Visibility.Collapsed;
             tools.Children.Add(clockNotice);
-            clockSheen = new Border { CornerRadius = new CornerRadius(13), IsHitTestVisible = false };
-            var layers = new Grid();
-            layers.Children.Add(clockSheen);
-            layers.Children.Add(tools);
-            tools.Margin = new Thickness(9, 7, 7, 7);
+            clockDivider = new Border { Height = 1, Background = Stroke, Opacity = 0.5, Margin = new Thickness(0, 10, 0, 10) };
+            var container = new StackPanel();
+            container.Children.Add(clockDivider);
+            container.Children.Add(tools);
             return new Border
             {
-                Child = layers, Background = ShelfBg, Visibility = Visibility.Collapsed,
-                CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Margin = new Thickness(0, 10, 0, 0)
+                Child = container, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
+                Visibility = Visibility.Collapsed, BorderThickness = new Thickness(0), Margin = new Thickness(0)
             };
         }
 
         private void UpdateClockMaterial()
         {
-            clockPanel.Background = material.InsetBackground ?? ShelfBg;
-            clockPanel.BorderBrush = material.InsetEdge ?? Brushes.Transparent;
-            clockSheen.Background = material.InsetBackground == null ? Brushes.Transparent : material.Highlight;
+            clockPanel.Background = Brushes.Transparent;
+            clockPanel.BorderBrush = Brushes.Transparent;
+            if (clockDivider != null) clockDivider.Background = Stroke;
+            if (clockToolsIcon != null)
+                clockToolsIcon.Stroke = (clockSetupOpen || clocks.Preview != ClockTool.None) ? Accent : Muted;
         }
 
         private Button CreateClockChoice(string label, ClockTool mode)
@@ -182,22 +183,21 @@ namespace Widgates
             return input;
         }
 
-        private static MenuItem CreateClockMenuItem(string name, string glyph, Action action)
+        private void ToggleClockTools()
         {
-            var icon = new Grid { Width = 24, Height = 24 };
-            icon.Children.Add(TransportIcon(glyph));
-            var item = new MenuItem { Header = icon, ToolTip = name };
-            AutomationProperties.SetName(item, name);
-            PopupTheme.DelayTooltip(item);
-            item.Click += (_, __) => action();
-            return item;
+            if (closed || SettingsOpen || Suppressed) return;
+            if (clockSetupOpen && clocks.Preview == ClockTool.None)
+            {
+                CloseClockSetup();
+                return;
+            }
+            OpenClockTools();
         }
 
         private void OpenClockTools()
         {
             if (closed || SettingsOpen || Suppressed) return;
-            applicationMenu.IsOpen = false;
-            sessions.IsDropDownOpen = false;
+            CloseSourceDrawer(false);
             clockSetupOpen = true;
             RenderClockPanel(ClockTools.GetTickCount64());
             bool wasExpanded = expanded;
@@ -215,7 +215,7 @@ namespace Widgates
             clockSetupOpen = false;
             SetClockNotice("");
             RefreshClockTools();
-            launchButton.Focus();
+            if (clockToolsButton != null) clockToolsButton.Focus();
         }
 
         private void SelectClockTool(ClockTool tool)
@@ -315,7 +315,7 @@ namespace Widgates
             compactClockTools.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             if (!visible) return;
             Grid.SetColumn(compactClockTools, playing ? 3 : 0);
-            Grid.SetColumnSpan(compactClockTools, playing ? 1 : 4);
+            Grid.SetColumnSpan(compactClockTools, playing ? 1 : 5);
             compactClockTools.Width = playing ? CompactClockIconWidth : double.NaN;
             compactClockValue.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
             var preview = clocks.Preview;

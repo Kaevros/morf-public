@@ -23,7 +23,7 @@ namespace Widgates
             try
             {
                 var radios = Children(window.Content as DependencyObject).OfType<RadioButton>().ToArray();
-                Check(radios.Length == 6 && !Children(Page(window)).OfType<ComboBox>().Any(), "Theme and surface expose six visible choices without dropdown menus");
+                Check(radios.Length == 10 && !Children(Page(window)).OfType<ComboBox>().Any(), "Theme, four surfaces and three Liquid Glass levels expose choice tiles");
                 int targetTheme = ThemePalette.Preference == ThemePreference.Light ? 2 : 1;
                 Radio(window, targetTheme == 1 ? "Tema · Açık" : "Tema · Koyu").IsChecked = true;
                 Check(theme == targetTheme, "Visual theme selection routes to the existing theme preference");

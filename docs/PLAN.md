@@ -14,6 +14,7 @@ Morf is preparing its first public preview release. The current code version is 
 - Per-user preferences, optional startup, tray actions and configurable shortcuts.
 - In-panel countdown and stopwatch, compact indicators and local paused stopwatch restoration.
 - Opt-in browser PiP development preview and matched expanded-artwork action; see [actual scope and verification](PICTURE-IN-PICTURE.md).
+- Independent Morf Taskbar Island with fullscreen work-area release, island synchronization, and native Quick Settings, Start, and Calendar panels; see [validation notes](TASKBAR-ISLAND-SYNC-VALIDATION.md).
 
 ## Release priorities
 

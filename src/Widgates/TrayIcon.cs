@@ -19,6 +19,7 @@ namespace Widgates
         private bool enabled;
         private ContextMenu menu;
         internal bool Added { get; private set; }
+        internal event Action ExplorerRestarted;
         internal TrayIcon(HwndSource source, Action show, Action settings, Action hide, Action exit, Guid? identity = null)
         {
             this.source = source; this.show = show; this.settings = settings; this.hide = hide; this.exit = exit;
@@ -47,7 +48,12 @@ namespace Widgates
         }
         private IntPtr Message(IntPtr window, int message, IntPtr wparam, IntPtr lparam, ref bool handled)
         {
-            if ((uint)message == taskbarCreated) { Added = false; if (enabled) SetEnabled(true); }
+            if ((uint)message == taskbarCreated)
+            {
+                Added = false;
+                if (enabled) SetEnabled(true);
+                if (ExplorerRestarted != null) ExplorerRestarted();
+            }
             if (message != Callback || !enabled) return IntPtr.Zero;
             int kind = (int)(lparam.ToInt64() & 0xffff);
             if (kind == 0x400 || kind == 0x401) show();

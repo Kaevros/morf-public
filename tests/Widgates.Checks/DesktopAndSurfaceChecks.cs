@@ -17,15 +17,20 @@ namespace Widgates
                 && PlatformSupport.IsSupported(new Version(10, 0, 22000))
                 && PlatformSupport.IsSupported(new Version(10, 0, 26100)),
                 "Platform gate accepts Windows 10 1809+ and Windows 11, excluding older media API baselines");
-            var preferences = new WidgetSettings { Style = SurfaceStyle.LiquidGlass, GlassStrength = 0.8, LiquidTransparency = 0.75, FollowDesktops = false, Opacity = 0.7 };
+            var preferences = new WidgetSettings { Style = SurfaceStyle.LiquidGlass, GlassStrength = 0.8, LiquidTransparency = 0.75,
+                FollowDesktops = false, Opacity = 0.7, GlassTint = "#5078ba", TaskbarReserveSpace = true, WindowsTaskbarHiddenStatus = true };
             string path = Path.Combine(output, "glass.settings");
             Check(preferences.Save(path), "Glass and desktop preferences can be saved");
             var restored = WidgetSettings.Load(path);
-            Check(restored.Style == SurfaceStyle.LiquidGlass && restored.GlassStrength == 0.8 && restored.LiquidTransparency == 0.75 && !restored.FollowDesktops,
+            Check(restored.WindowsTaskbarHiddenStatus && !restored.TaskbarIsland, "The independent Windows summary preference survives reload");
+            Check(restored.Style == SurfaceStyle.LiquidGlass && restored.GlassStrength == 0.8 && restored.LiquidTransparency == 0.75
+                && !restored.FollowDesktops && restored.GlassTint == "#5078BA" && restored.TaskbarReserveSpace,
                 "Independent Liquid Glass transparency and existing preferences survive reload");
             File.WriteAllText(path, "HideWhenIdle=False\nOpacity=0.75");
             restored = WidgetSettings.Load(path);
-            Check(restored.Style == SurfaceStyle.SoftGlass && restored.FollowDesktops && !restored.HideWhenIdle && restored.LiquidTransparency == 0.55,
+            Check(!restored.WindowsTaskbarHiddenStatus, "Older preferences leave the Windows summary off");
+            Check(restored.Style == SurfaceStyle.SoftGlass && restored.FollowDesktops && !restored.HideWhenIdle
+                && restored.LiquidTransparency == 0.55 && !restored.TaskbarReserveSpace,
                 "Older settings retain their choices and receive safe material/desktop defaults");
             var material = new MaterialSurface();
             material.Update(preferences, false);
@@ -33,8 +38,33 @@ namespace Widgates
             material.Update(preferences, false);
             Check(ReferenceEquals(background, material.Background) && background.IsFrozen,
                 "Unchanged material reuses frozen brushes without rebuilding visual effects");
-            Check(material.Edge is LinearGradientBrush && material.Edge.IsFrozen && material.Highlight is LinearGradientBrush && material.Highlight.IsFrozen,
-                "Liquid Glass uses cached optical edge and highlight brushes without an animation clock");
+            Check(material.Edge is LinearGradientBrush && material.Edge.IsFrozen
+                && material.Highlight is LinearGradientBrush && material.Highlight.IsFrozen
+                && material.InsetEdge is LinearGradientBrush && material.InsetEdge.IsFrozen,
+                "Liquid Glass uses cached optical edge, highlight and inset brushes without an animation clock");
+            var previousStyle = ThemePalette.ActiveSurfaceStyle;
+            double previousLiquid = ThemePalette.ActiveLiquidTransparency;
+            try
+            {
+                ThemePalette.ApplySurface(SurfaceStyle.LiquidGlass, MaterialSurface.TransparencyForLevel(0));
+                float clearBlur = ThemePalette.LiquidBlurIntensity;
+                byte clearPopup = ThemePalette.PopupSurface.Color.A;
+                Check(clearPopup == MaterialSurface.LiquidFillOpacity(0, ThemePalette.IsLight),
+                    "The clear Liquid Glass level synchronizes window and popup opacity");
+                ThemePalette.ApplySurface(SurfaceStyle.LiquidGlass, MaterialSurface.TransparencyForLevel(1));
+                float balancedBlur = ThemePalette.LiquidBlurIntensity;
+                byte balancedPopup = ThemePalette.PopupSurface.Color.A;
+                ThemePalette.ApplySurface(SurfaceStyle.LiquidGlass, MaterialSurface.TransparencyForLevel(2));
+                float tintedBlur = ThemePalette.LiquidBlurIntensity;
+                byte tintedPopup = ThemePalette.PopupSurface.Color.A;
+                Check(ThemePalette.IsLiquidGlass && clearBlur > 0 && clearBlur < balancedBlur && balancedBlur > 0.7 && balancedBlur < tintedBlur && tintedBlur >= 0.99f
+                    && clearPopup < balancedPopup && balancedPopup < tintedPopup && tintedPopup < 255,
+                    "Liquid Glass provides three distinct translucent levels from Saydam to Hafif Renkli");
+                ThemePalette.ApplySurface(SurfaceStyle.Solid, 0.55);
+                Check(!ThemePalette.IsLiquidGlass && ThemePalette.LiquidBlurIntensity == 0f && ThemePalette.Card.Color.A == 255 && ThemePalette.PopupSurface.Color.A == 255,
+                    "Non-liquid surface styles restore opaque secondary window and popup tokens");
+            }
+            finally { ThemePalette.ApplySurface(previousStyle, previousLiquid); }
             byte previousAlpha = ((SolidColorBrush)material.Background).Color.A;
             preferences.LiquidTransparency = 0.25;
             material.Update(preferences, false);
@@ -52,6 +82,23 @@ namespace Widgates
             material.Update(preferences, true);
             Check(material.Background.Opacity == 1 && ReferenceEquals(material.Highlight, Brushes.Transparent),
                 "High contrast removes glass highlights and forces opaque system colors");
+            preferences.Style = SurfaceStyle.Glass;
+            material.Update(preferences, false);
+            Color clearTop = ((LinearGradientBrush)material.Background).GradientStops[0].Color;
+            preferences.Style = SurfaceStyle.SoftGlass;
+            material.Update(preferences, false);
+            var soft = (LinearGradientBrush)material.Background;
+            Check(soft.IsFrozen && soft.GradientStops[0].Color != clearTop, "Cam and Yumuşak cam produce distinct cached gradients");
+            preferences.GlassTint = "#BA6786";
+            material.Update(preferences, false);
+            Check(((LinearGradientBrush)material.Background).GradientStops[1].Color != soft.GradientStops[1].Color,
+                "Changing a tint changes the non-liquid surface gradient");
+            preferences.Style = SurfaceStyle.LiquidGlass;
+            material.Update(preferences, false);
+            Brush liquidBackground = material.Background;
+            preferences.GlassTint = "#52846C";
+            material.Update(preferences, false);
+            Check(ReferenceEquals(liquidBackground, material.Background), "Tint neither recolors nor rebuilds Liquid Glass");
 
             var owner = new IntPtr(10);
             var foreground = new IntPtr(20);

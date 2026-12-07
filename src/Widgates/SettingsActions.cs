@@ -6,6 +6,8 @@ namespace Widgates
     {
         internal Action<bool> Apply;
         internal Func<ThemePreference, bool> SelectTheme;
+        internal Func<bool, string> ConfigureTaskbarIsland;
+        internal Func<bool> SyncTaskbarPins;
         internal Func<bool, bool> ConfigureStartup;
         internal Func<bool, System.Threading.Tasks.Task<bool>> ConfigureStartupAsync;
         internal Action Exit;

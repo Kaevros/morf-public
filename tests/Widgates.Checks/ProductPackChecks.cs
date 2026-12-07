@@ -105,7 +105,7 @@ namespace Widgates
                     "Mixer refresh preserves slider identity, keyboard focus and horizontal position");
             }
             finally { window.Close(); mirror.Dispose(); }
-            if (visualOnly) { await PlayerVisualAsync(output); await SettingsVisualAsync(output); return; }
+            if (visualOnly) { await PlayerVisualAsync(output); await SettingsVisualAsync(output); QuickSettingsVisual(output); return; }
             var prefs = new WidgetSettings { WindowsNotifications = true }; int saves = 0;
             var choices = new[] { new SourceChoice { Id = "Chat.Test!App", Name = "Sohbet" }, new SourceChoice { Id = "Music.Test!App", Name = "Müzik" } };
             var dialog = new SettingsWindow(prefs, new SettingsActions { Apply = _ => saves++, NotificationSources = () => choices, MediaSources = () => choices,
@@ -171,11 +171,21 @@ namespace Widgates
             try
             {
                 widget.IsHitTestVisible = false; widget.Show(); await Task.Delay(300);
-                ((MediaController)field("media")).Dispose();
+                var media = (MediaController)field("media");
+                media.Dispose();
+                typeof(MediaController).GetProperty("Title", Private).SetValue(media, "Evening focus", null);
                 ((PanelState)field("panelState")).Persistent = true;
                 call("SetExpanded", new object[] { true });
                 ((TextBlock)field("mediaTitle")).Text = "Evening focus";
                 ((TextBlock)field("mediaArtist")).Text = "Morf demo";
+                ((TextBlock)field("sourceButtonLabel")).Text = "Örnek kaynak";
+                var sourceIcon = (Grid)field("sourceButtonIcon");
+                sourceIcon.Children.Clear();
+                sourceIcon.Children.Add(new Image { Source = BrandAssets.HeaderLogo });
+                var artwork = (Image)field("expandedCoverImage");
+                artwork.Source = BrandAssets.WindowIcon;
+                artwork.Visibility = Visibility.Visible;
+                ((FrameworkElement)field("expandedMusicFallback")).Visibility = Visibility.Collapsed;
                 ((StackPanel)field("applicationPanel")).Visibility = Visibility.Collapsed;
                 var controls = (Grid)field("playbackControls"); controls.Visibility = Visibility.Visible;
                 ((StackPanel)field("timelinePanel")).Visibility = Visibility.Visible;
@@ -191,10 +201,12 @@ namespace Widgates
                     typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, theme); ThemePalette.Refresh();
                     await Task.Delay(80);
                     call("UpdateState", new object[] { false }); widget.UpdateLayout();
-                    double volumeTop = volume.TranslatePoint(new Point(), shell).Y;
-                    double controlsBottom = controls.TranslatePoint(new Point(0, controls.ActualHeight), shell).Y;
-                    Check(volumeTop >= controlsBottom && volumeTop + volume.ActualHeight <= shell.ActualHeight,
-                        theme + " player keeps volume below transport controls within the panel");
+                    var volumeOrigin = volume.TranslatePoint(new Point(), shell);
+                    var controlsOrigin = controls.TranslatePoint(new Point(), shell);
+                    bool separated = shell.ActualWidth >= 320 ? volumeOrigin.X + volume.ActualWidth <= controlsOrigin.X + 1
+                        : controlsOrigin.Y + controls.ActualHeight <= volumeOrigin.Y + 1;
+                    Check(separated && volume.ActualWidth > 0 && volumeOrigin.Y + volume.ActualHeight <= shell.ActualHeight + 1,
+                        theme + " player keeps volume and playback controls separated in the available layout");
                     Check(!Descendants(shell).OfType<ComboBox>().Any(x => AutomationProperties.GetName(x) == "Ses hedefi")
                         && !Descendants(shell).OfType<Button>().Any(x => x.Content as string == "Mikser"),
                         theme + " player removes the inline target picker and duplicate mixer button");
@@ -212,13 +224,44 @@ namespace Widgates
             var window = new SettingsWindow(settings, new SettingsActions { Apply = _ => { }, SelectTheme = _ => true, ConfigureStartup = _ => true });
             try
             {
-                window.Show(); window.Width = 840; window.Height = 620; window.SelectPage(0);
+                window.Show(); window.Width = 840; window.Height = 660; window.SelectPage(0);
                 foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark })
                 {
                     typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, theme);
-                    ThemePalette.Refresh(); window.SelectPage(0); await Task.Delay(80);
+                    ThemePalette.Refresh(); ThemePalette.NotifySurfaceChanged(); window.SelectPage(0); await Task.Delay(80);
                     Render(window, Path.Combine(output, "settings-" + theme + ".png"));
+                    if (theme == ThemePreference.Dark)
+                    {
+                        settings.TaskbarIsland = true;
+                        window.SelectPage(7);
+                        Render(window, Path.Combine(output, "taskbar-settings-Dark.png"));
+                    }
                 }
+            }
+            finally { window.Close(); }
+        }
+
+        private static void QuickSettingsVisual(string output)
+        {
+            var window = new TaskbarQuickSettingsWindow(() => new TaskbarIslandWindow.SystemPowerStatus
+                { BatteryLifePercent = 76, ACLineStatus = 0 }, () => { })
+                { Width = 552, ShowActivated = false, IsHitTestVisible = false };
+            try
+            {
+                var panel = typeof(TaskbarQuickSettingsWindow);
+                window.ApplySurface(new WidgetSettings());
+                panel.GetMethod("ArrangeTiles", Private).Invoke(window, new object[] { 4 });
+                foreach (var name in new[] { "bluetoothState", "airplaneState", "saverState", "nightLightState", "hotspotState", "nearShareState", "captionsState" })
+                    ((TextBlock)panel.GetField(name, Private).GetValue(window)).Text = "Kapalı";
+                ((TextBlock)panel.GetField("wifiState", Private).GetValue(window)).Text = "Açık";
+                ((TextBlock)panel.GetField("projectState", Private).GetValue(window)).Text = "Tek ekran";
+                panel.GetMethod("SetTileActive", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null,
+                    new[] { panel.GetField("wifiTile", Private).GetValue(window), (object)true });
+                window.Show();
+                window.UpdatePower();
+                panel.GetMethod("ApplyVolume", Private).Invoke(window, new object[] { new VolumeState { Available = true, Level = 0.35f }, 0 });
+                panel.GetMethod("ApplyBrightness", Private).Invoke(window, new object[] { 58, 0, false });
+                Render(window, Path.Combine(output, "quick-settings-Dark.png"));
             }
             finally { window.Close(); }
         }

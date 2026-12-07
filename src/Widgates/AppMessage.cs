@@ -13,6 +13,7 @@ namespace Widgates
         internal const string WhatsAppCurrentBetaId = "5319275A.51895FA4EA97F_cv1g1gvanyjgm!App";
         internal string Key, Sender, Body;
         internal string AppId, AppName;
+        internal Windows.ApplicationModel.AppDisplayInfo DisplayInfo;
         internal DateTimeOffset Created;
         internal bool Sample;
         internal string MediaTrackIdentity;

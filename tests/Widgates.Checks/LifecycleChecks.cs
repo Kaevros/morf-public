@@ -173,8 +173,14 @@ namespace Widgates
                     var playerContent = (StackPanel)typeof(IslandWindow).GetField("panel", Private).GetValue(small);
                     viewport.ScrollToVerticalOffset(play.TranslatePoint(new Point(), playerContent).Y); root.UpdateLayout();
                     var point = play.TranslatePoint(new Point(play.ActualWidth / 2, play.ActualHeight), root);
-                    Check(Math.Abs(point.X - width / 2) < 1 && point.Y >= 0 && point.Y <= 280 && viewport.ScrollableHeight > 0,
-                        "Constrained shelf panel keeps playback centered and reachable through native scrolling at " + width + " DIP");
+                    var volume = (Border)typeof(IslandWindow).GetField("volumePanel", Private).GetValue(small);
+                    var volumeLeft = volume.TranslatePoint(new Point(0, volume.ActualHeight), root);
+                    var volumeRight = volume.TranslatePoint(new Point(volume.ActualWidth, volume.ActualHeight), root);
+                    bool horizontalOk = width < 320
+                        ? Math.Abs(point.X - width / 2) < 1
+                        : volumeLeft.X >= 0 && volumeRight.X < point.X && point.X > width / 2 && point.X < width;
+                    Check(horizontalOk && point.Y >= 0 && point.Y <= 280 && viewport.ScrollableHeight > 0,
+                        "Constrained shelf panel keeps playback reachable through native scrolling at " + width + " DIP");
                 }
             }
             finally { small.Close(); }

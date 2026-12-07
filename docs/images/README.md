@@ -16,5 +16,7 @@ Copy the matching PNGs into this directory:
 | `player-island-Light.png` | `player-light.png` |
 | `mixer-Dark.png` | `mixer-dark.png` |
 | `settings-Light.png` | `settings-light.png` |
+| `taskbar-settings-Dark.png` | `taskbar-settings-dark.png` |
+| `quick-settings-Dark.png` | `quick-settings-dark.png` |
 
-This mode opens temporary windows and does not start audio capture or write real audio levels. Inspect each image before replacing a published screenshot.
+This mode renders temporary windows with sample track, application, brightness and battery values. Inspect each image before publishing it.

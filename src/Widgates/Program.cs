@@ -55,7 +55,12 @@ namespace Widgates
                 SingleInstanceActivation activation = null;
                 try { activation = new SingleInstanceActivation(() => { if (!application.Dispatcher.HasShutdownStarted) application.Dispatcher.BeginInvoke(new Action(window.OpenFromShell)); }); }
                 catch (Exception) { }
-                try { application.Run(window); } finally { if (activation != null) activation.Dispose(); }
+                try { application.Run(window); }
+                finally
+                {
+                    TaskbarAutoHideSession.Recover();
+                    if (activation != null) activation.Dispose();
+                }
             }
         }
     }

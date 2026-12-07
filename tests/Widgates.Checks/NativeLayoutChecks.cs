@@ -107,10 +107,10 @@ namespace Widgates
                     typeof(IslandWindow).GetMethod("SetExpanded", Private).Invoke(widget, new object[] { true });
                     await Task.Delay(400);
                     Verify(widget, placement.Edge, "Manual " + preference + " expanded");
-                    var launcher = (Button)typeof(IslandWindow).GetField("launchButton", Private).GetValue(widget);
-                    launcher.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    var sourceTrigger = (Button)typeof(IslandWindow).GetField("sourceButton", Private).GetValue(widget);
+                    sourceTrigger.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                     await Task.Delay(80);
-                    Verify(widget, placement.Edge, "Manual " + preference + " with application launcher");
+                    Verify(widget, placement.Edge, "Manual " + preference + " with inline source drawer");
                     typeof(IslandWindow).GetMethod("SetExpanded", Private).Invoke(widget, new object[] { false });
                     settings.AutoHide = true;
                     typeof(IslandWindow).GetMethod("ApplySettings", Private).Invoke(widget, new object[] { false });

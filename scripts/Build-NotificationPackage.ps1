@@ -74,7 +74,7 @@ try {
    <uap5:StartupTask TaskId="MorfStartup" Enabled="false" DisplayName="Morf" />
   </uap5:Extension></Extensions>
  </Application></Applications>
- <Capabilities><rescap:Capability Name="runFullTrust" /><rescap:Capability Name="unvirtualizedResources" /><uap3:Capability Name="userNotificationListener" /></Capabilities>
+ <Capabilities><rescap:Capability Name="runFullTrust" /><rescap:Capability Name="unvirtualizedResources" /><uap:Capability Name="userAccountInformation" /><uap3:Capability Name="userNotificationListener" /></Capabilities>
 </Package>
 "@ | Set-Content -LiteralPath (Join-Path $notificationStage 'AppxManifest.xml') -Encoding UTF8
     $notificationFiles = @(Get-ChildItem -LiteralPath $notificationStage -File -Recurse | ForEach-Object { $_.FullName.Substring($notificationStage.Length + 1).Replace('\','/') } | Sort-Object)

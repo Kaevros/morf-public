@@ -41,8 +41,28 @@ namespace Widgates
         internal event Action DisplayGeometryChanged;
         internal event Action DesktopChanged;
         internal event Action<string> MediaHotkeyPressed;
+        internal event Action SettingsHotkeyPressed, TaskbarHotkeyPressed;
+        private bool trackFullscreen;
         internal bool FollowDesktops { get; set; }
-        internal bool TrackFullscreen { get; set; }
+        internal bool BottomBarActive { get; set; }
+        internal bool TrackFullscreen
+        {
+            get { return trackFullscreen; }
+            set
+            {
+                if (trackFullscreen == value) return;
+                trackFullscreen = value;
+                if (!value)
+                {
+                    if (fullscreen)
+                    {
+                        fullscreen = false;
+                        if (FullscreenChanged != null) FullscreenChanged();
+                    }
+                }
+                else QueueRefresh();
+            }
+        }
         internal bool OnCurrentDesktop { get { return onCurrentDesktop; } }
         internal DockPreference Preference { get; set; }
         internal DockEdge Edge { get; private set; }
@@ -72,8 +92,8 @@ namespace Widgates
             this.window = window;
             this.source = source;
             gameActive = GameDetection.IsGame(GetForegroundWindow());
-            TrackFullscreen = trackFullscreen;
-            fullscreen = TrackFullscreen && IsFullscreen(GetForegroundWindow());
+            this.trackFullscreen = trackFullscreen;
+            fullscreen = this.trackFullscreen && IsFullscreen(GetForegroundWindow());
             FollowDesktops = true;
             taskbarCreated = RegisterWindowMessage("TaskbarCreated");
             source.AddHook(WindowMessage);
@@ -101,7 +121,7 @@ namespace Widgates
                 return;
 
             WatchTaskbar();
-            var edge = DockLayout.Resolve(Preference, GetTaskbarEdge(monitor));
+            var edge = DockLayout.Resolve(Preference, BottomBarActive ? TaskbarEdge.Bottom : GetTaskbarEdge(monitor));
             if (edge != Edge)
             {
                 Edge = edge;
@@ -265,16 +285,43 @@ namespace Widgates
                 case "Shell_SecondaryTrayWnd":
                     return false;
             }
+            if (TaskbarNativeShell.IsTaskViewWindow(foreground)) return false;
 
             const int caption = 0x00C00000;
-            if (IsZoomed(foreground) && (GetWindowLong(foreground, -16) & caption) == caption)
-                return false;
+            bool isZoomed = IsZoomed(foreground);
+            bool hasCaption = (GetWindowLong(foreground, -16) & caption) == caption;
             Rect frame;
             if (DwmGetWindowAttribute(foreground, 9, out frame, Marshal.SizeOf(typeof(Rect))) == 0)
                 bounds = frame;
 
-            return bounds.Left <= monitor.Bounds.Left + 1 && bounds.Top <= monitor.Bounds.Top + 1
-                && bounds.Right >= monitor.Bounds.Right - 1 && bounds.Bottom >= monitor.Bounds.Bottom - 1;
+            int notificationState;
+            bool shellFullscreen = SHQueryUserNotificationState(out notificationState) >= 0
+                && (notificationState == 2 || notificationState == 3);
+
+            return IsFullscreenBounds(
+                new System.Windows.Rect(bounds.Left, bounds.Top, Math.Max(0, bounds.Right - bounds.Left), Math.Max(0, bounds.Bottom - bounds.Top)),
+                new System.Windows.Rect(monitor.Bounds.Left, monitor.Bounds.Top, Math.Max(0, monitor.Bounds.Right - monitor.Bounds.Left), Math.Max(0, monitor.Bounds.Bottom - monitor.Bounds.Top)),
+                new System.Windows.Rect(monitor.Work.Left, monitor.Work.Top, Math.Max(0, monitor.Work.Right - monitor.Work.Left), Math.Max(0, monitor.Work.Bottom - monitor.Work.Top)),
+                isZoomed, hasCaption, shellFullscreen);
+        }
+
+        internal static bool IsFullscreenBounds(System.Windows.Rect windowBounds, System.Windows.Rect monitorBounds,
+            System.Windows.Rect monitorWork, bool isZoomed, bool hasCaption, bool shellReportsFullscreen)
+        {
+            if (monitorBounds.Width <= 0 || monitorBounds.Height <= 0) return false;
+            bool coversMonitor = windowBounds.Left <= monitorBounds.Left + 1
+                && windowBounds.Top <= monitorBounds.Top + 1
+                && windowBounds.Right >= monitorBounds.Right - 1
+                && windowBounds.Bottom >= monitorBounds.Bottom - 1;
+            if (!coversMonitor) return false;
+            if (shellReportsFullscreen) return true;
+            bool workMatchesBounds = Math.Abs(monitorWork.Left - monitorBounds.Left) <= 2
+                && Math.Abs(monitorWork.Top - monitorBounds.Top) <= 2
+                && Math.Abs(monitorWork.Right - monitorBounds.Right) <= 2
+                && Math.Abs(monitorWork.Bottom - monitorBounds.Bottom) <= 2;
+            // A normal maximized window can cover the full monitor only when no work area is reserved.
+            if (workMatchesBounds && isZoomed && hasCaption) return false;
+            return true;
         }
 
         private void OnDesktopEvent(IntPtr hook, uint kind, IntPtr hwnd, int objectId, int childId, uint thread, uint time)
@@ -289,7 +336,7 @@ namespace Widgates
                 QueueRefresh();
         }
 
-        private void QueueRefresh() { if (!disposed) refresh.Start(); }
+        private void QueueRefresh() { if (!disposed && refresh != null) refresh.Start(); }
 
         private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wparam, IntPtr lparam, ref bool handled)
         {
@@ -302,14 +349,13 @@ namespace Widgates
                     InvalidateDisplayGeometry();
                     break;
                 case 0x0312: // WM_HOTKEY
-                    if (wparam.ToInt32() >= 1 && wparam.ToInt32() <= 4)
-                    {
-                        handled = true;
-                        if (wparam.ToInt32() == 1 && HotkeyPressed != null)
-                            HotkeyPressed();
-                        else if (wparam.ToInt32() != 1 && MediaHotkeyPressed != null)
-                            MediaHotkeyPressed(new[] { "", "play", "previous", "next" }[wparam.ToInt32() - 1]);
-                    }
+                    int key = wparam.ToInt32();
+                    if (key < 1 || key > HotkeySet.Titles.Length) break;
+                    handled = true;
+                    if (key == 1) { if (HotkeyPressed != null) HotkeyPressed(); }
+                    else if (key == 5) { if (SettingsHotkeyPressed != null) SettingsHotkeyPressed(); }
+                    else if (key == 6) { if (TaskbarHotkeyPressed != null) TaskbarHotkeyPressed(); }
+                    else if (MediaHotkeyPressed != null) MediaHotkeyPressed(new[] { "play", "previous", "next" }[key - 2]);
                     break;
             }
             return IntPtr.Zero;
@@ -408,6 +454,7 @@ namespace Widgates
         [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventCallback callback, uint process, uint thread, uint flags);
         [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
         [DllImport("shell32.dll")] private static extern UIntPtr SHAppBarMessage(uint message, ref AppBarData data);
+        [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string title);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);
         [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] private static extern int DwmGetCloaked(IntPtr hwnd, uint attribute, out uint value, int size);

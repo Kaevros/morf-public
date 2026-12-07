@@ -62,9 +62,21 @@ namespace Widgates
             row.Children.Add(previous); row.Children.Add(backward); row.Children.Add(play); row.Children.Add(forward); row.Children.Add(next); row.Children.Add(mute); row.Children.Add(back); row.Children.Add(close);
             time = new TextBlock { Foreground = ink, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) };
             panel.Children.Add(progress); panel.Children.Add(row); panel.Children.Add(time);
-            bar = new Border { Child = panel, Padding = new Thickness(8, 5, 8, 6), CornerRadius = new CornerRadius(13), Background = new SolidColorBrush(Color.FromArgb(245, 26, 27, 31)) };
+            var barRim = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            barRim.GradientStops.Add(new GradientStop(Color.FromArgb(92, 255, 255, 255), 0));
+            barRim.GradientStops.Add(new GradientStop(Color.FromArgb(24, 255, 255, 255), 0.5));
+            barRim.GradientStops.Add(new GradientStop(Color.FromArgb(62, 255, 255, 255), 1));
+            barRim.Freeze();
+            var barLayers = new Grid();
+            panel.Margin = new Thickness(10, 6, 10, 7);
+            barLayers.Children.Add(panel);
+            var barRimImage = new RimOverlayImage();
+            barLayers.Children.Add(barRimImage);
+            bar = new Border { Child = barLayers, CornerRadius = new CornerRadius(18), BorderBrush = barRim, BorderThickness = new Thickness(1), ClipToBounds = true, Background = new SolidColorBrush(Color.FromArgb(132, 26, 26, 30)) };
+            bar.SizeChanged += (_, __) => LiquidGlassRim.Update(barRimImage, bar.ActualWidth, bar.ActualHeight, bar.CornerRadius, true, !closing && ThemePalette.IsLiquidGlass);
             AutomationProperties.SetAutomationId(bar, "morf-native-pip-controls");
             controls = new Popup { Child = bar, AllowsTransparency = true, StaysOpen = true, PlacementTarget = surface, Placement = PlacementMode.Custom };
+            GlassBackdrop.AttachPopup(controls, bar, () => !closing && ThemePalette.IsLiquidGlass);
             controls.CustomPopupPlacementCallback = (size, target, offset) => new[] { new CustomPopupPlacement(new Point(Math.Max(8, (target.Width - size.Width) / 2), Math.Max(4, target.Height - size.Height - 12)), PopupPrimaryAxis.None) };
             hide = new DispatcherTimer(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(hideMilliseconds) };
             hide.Tick += (_, __) => { hide.Stop(); if (!scrubbing && !bar.IsMouseCaptureWithin) HideControls(); };
@@ -126,9 +138,9 @@ namespace Widgates
             var button = new Button { Content = glyph, Width = 29, Height = 29, Padding = new Thickness(5), Margin = new Thickness(1), Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = label };
             AutomationProperties.SetName(button, label);
             var template = new ControlTemplate(typeof(Button));
-            var border = new FrameworkElementFactory(typeof(Border)); border.SetValue(Border.CornerRadiusProperty, new CornerRadius(8)); border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+            var border = new FrameworkElementFactory(typeof(Border)); border.SetValue(Border.CornerRadiusProperty, new CornerRadius(14)); border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
             var presenter = new FrameworkElementFactory(typeof(ContentPresenter)); presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center); presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center); border.AppendChild(presenter); template.VisualTree = border;
-            var hover = new Trigger { Property = IsMouseOverProperty, Value = true }; hover.Setters.Add(new Setter(BackgroundProperty, new SolidColorBrush(Color.FromRgb(62, 63, 69)))); template.Triggers.Add(hover); button.Template = template;
+            var hover = new Trigger { Property = IsMouseOverProperty, Value = true }; hover.Setters.Add(new Setter(BackgroundProperty, new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)))); template.Triggers.Add(hover); button.Template = template;
             button.Click += async (_, __) => { RestartHide(); try { await action(); } catch (Exception) { time.Text = "Kaynak sekmeyi kontrol edin"; } };
             return button;
         }

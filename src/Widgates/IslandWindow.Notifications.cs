@@ -14,8 +14,9 @@ namespace Widgates
 {
     internal sealed partial class IslandWindow
     {
-        private const double NotificationIconSize = 40;
-        private const double NotificationIconGap = 12;
+        private const double NotificationIconSize = 34;
+        private const double NotificationIconGap = 11;
+        private const double NotificationAppLineHeight = 14;
         private const double NotificationTitleLineHeight = 18;
         private const double NotificationBodyLineHeight = 16;
         private AppNotificationListener appNotifications;
@@ -24,8 +25,10 @@ namespace Widgates
         private AppMessagePeek messages;
         private AppMessage pendingNotification;
         private Grid messageView;
-        private Button messageOpen;
-        private TextBlock messageSender, messageBody;
+        private Button messageOpen, messageDismiss;
+        private TextBlock messageAppName, messageSender, messageBody;
+        private Border messageProgressFill;
+        private ScaleTransform messageProgressScale;
         private Image messageAppIcon;
         private FrameworkElement messageIconFallback;
         private string renderedIconApp;
@@ -47,7 +50,7 @@ namespace Widgates
         private bool MessageContextAllowed
         {
             get { return !closed && mixerWindow == null && IsVisible && !temporaryHide.Active && !Suppressed && !draggingOut && !isDragOver
-                && !scrubbing && !trackSwipe.Active && !sessions.IsDropDownOpen && !applicationMenu.IsOpen
+                && !scrubbing && !trackSwipe.Active && !sourceDrawerOpen
                 && (placement == null || (placement.OnCurrentDesktop && !(settings.HideInFullscreen && !placement.RuleShown && placement.Fullscreen)))
                 && (power == null || power.State.RenderAllowed) && (!settings.RespectQuietState || NotificationPolicy.AllowsPeek()); }
         }
@@ -63,39 +66,49 @@ namespace Widgates
                 if (closed) return;
                 if (messages.Active) peek.Cancel(false);
                 UpdateState(true);
-                if (messages.Active && IsPointerOverIsland) messages.Hold();
+                if (messages.Active && IsPointerOverIsland) { messages.Hold(); PauseNotificationProgress(); }
                 if (!messages.Active && !pinned && !IsPointerOverIsland) collapse.Start();
             };
             messageView = new Grid { Visibility = Visibility.Collapsed, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5) };
             var content = new Grid(); content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); content.ColumnDefinitions.Add(new ColumnDefinition());
             content.RenderTransform = notificationTranslation;
-            var icon = new Grid { Width = NotificationIconSize, Height = NotificationIconSize, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, NotificationIconGap, 0) };
-            messageIconFallback = SourceIcon(null, "M 4 11 L 4 6 A 4 4 0 0 1 12 6 L 12 11 L 14 13 L 2 13 Z M 6 15 L 10 15", 24);
-            messageAppIcon = new Image { Width = 40, Height = 40, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+            var icon = new Grid { Width = NotificationIconSize, Height = NotificationIconSize, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, NotificationIconGap, 0) };
+            messageIconFallback = SourceIcon(null, "M 4 11 L 4 6 A 4 4 0 0 1 12 6 L 12 11 L 14 13 L 2 13 Z M 6 15 L 10 15", 22);
+            messageAppIcon = new Image { Width = NotificationIconSize, Height = NotificationIconSize, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
             RenderOptions.SetBitmapScalingMode(messageAppIcon, BitmapScalingMode.HighQuality); RoundImage(messageAppIcon, 8);
             icon.Children.Add(messageIconFallback); icon.Children.Add(messageAppIcon); content.Children.Add(icon);
             var labels = new Grid { VerticalAlignment = VerticalAlignment.Center };
             labels.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            labels.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             labels.RowDefinitions.Add(new RowDefinition());
+            messageAppName = Label("", 10, Muted, true);
+            messageAppName.Opacity = 0.78;
+            messageAppName.LineHeight = NotificationAppLineHeight;
+            messageAppName.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            messageAppName.Margin = new Thickness(0, 0, 20, 1);
+            messageAppName.Visibility = Visibility.Collapsed;
             messageSender = Label("", 13, ThemePalette.Text, true);
             messageSender.TextWrapping = TextWrapping.Wrap;
             messageSender.LineHeight = NotificationTitleLineHeight;
             messageSender.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            messageSender.Margin = new Thickness(0, 0, 20, 0);
             messageBody = Label("", 11, Muted); messageBody.TextWrapping = TextWrapping.Wrap; messageBody.TextTrimming = TextTrimming.None;
             messageBody.LineHeight = NotificationBodyLineHeight;
             messageBody.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
             // Give text runs a new brush on palette changes so their cached glyphs also refresh.
+            messageAppName.SetBinding(TextBlock.ForegroundProperty, new Binding("Color") { Source = Muted, Converter = NotificationTextBrush.Instance });
             messageSender.SetBinding(TextBlock.ForegroundProperty, new Binding("Color") { Source = ThemePalette.Text, Converter = NotificationTextBrush.Instance });
             messageBody.SetBinding(TextBlock.ForegroundProperty, new Binding("Color") { Source = Muted, Converter = NotificationTextBrush.Instance });
-            labels.Children.Add(messageSender);
+            Grid.SetRow(messageAppName, 0); labels.Children.Add(messageAppName);
+            Grid.SetRow(messageSender, 1); labels.Children.Add(messageSender);
             messageScroll = new ScrollViewer { Content = messageBody, Margin = new Thickness(0, 2, 0, 0),
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             AutomationProperties.SetName(messageScroll, "Bildirim içeriği");
-            Grid.SetRow(messageScroll, 1); labels.Children.Add(messageScroll);
+            Grid.SetRow(messageScroll, 2); labels.Children.Add(messageScroll);
             Grid.SetColumn(labels, 1); content.Children.Add(labels);
             // A single interactive surface: no nested button background, hover card or tooltip.
             messageOpen = new Button { Content = content, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-                Padding = new Thickness(16, 12, 16, 12), Cursor = System.Windows.Input.Cursors.Hand,
+                Padding = new Thickness(14, 11, 14, 12), Cursor = System.Windows.Input.Cursors.Hand,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center, FocusVisualStyle = null };
             var buttonTemplate = new ControlTemplate(typeof(Button));
             var hitArea = new FrameworkElementFactory(typeof(Grid)); hitArea.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
@@ -110,7 +123,7 @@ namespace Widgates
             {
                 if (!notificationDragStart.HasValue || e.LeftButton != MouseButtonState.Pressed || !messages.Active || messages.Current.Key != notificationDragKey) return;
                 var delta = e.GetPosition(this) - notificationDragStart.Value;
-                if (!notificationDragging && Math.Abs(delta.X) >= 8 && Math.Abs(delta.X) > Math.Abs(delta.Y)) { notificationDragging = true; messages.Hold(); messageOpen.CaptureMouse(); }
+                if (!notificationDragging && Math.Abs(delta.X) >= 8 && Math.Abs(delta.X) > Math.Abs(delta.Y)) { notificationDragging = true; messages.Hold(); PauseNotificationProgress(); messageOpen.CaptureMouse(); }
                 if (notificationDragging) { notificationTranslation.X = delta.X; e.Handled = true; }
             };
             messageOpen.PreviewMouseLeftButtonUp += (_, e) =>
@@ -121,14 +134,92 @@ namespace Widgates
                 if (!dragged) return;
                 e.Handled = true; messageOpen.ReleaseMouseCapture();
                 if (messages.Active && messages.Current.Key == notificationDragKey && Math.Abs(distance) >= 52) DismissNotificationSwipe(distance);
-                else { notificationTranslation.X = 0; if (messages.Active && !IsPointerOverIsland) messages.Release(); }
+                else { notificationTranslation.X = 0; if (messages.Active && !IsPointerOverIsland) { messages.Release(); ResumeNotificationProgress(); } }
             };
-            messageOpen.LostMouseCapture += (_, __) => { if (notificationDragging) { notificationDragging = false; notificationDragStart = null; notificationTranslation.X = 0; if (messages.Active && !IsPointerOverIsland) messages.Release(); } };
+            messageOpen.LostMouseCapture += (_, __) => { if (notificationDragging) { notificationDragging = false; notificationDragStart = null; notificationTranslation.X = 0; if (messages.Active && !IsPointerOverIsland) { messages.Release(); ResumeNotificationProgress(); } } };
             messageOpen.IsKeyboardFocusWithinChanged += (_, __) =>
             {
                 if (messages.Active && !expanded) shell.BorderBrush = NotificationOutline;
             };
             messageView.Children.Add(messageOpen);
+
+            var dismissGlyph = TransportIcon("M 4 4 L 12 12 M 12 4 L 4 12");
+            dismissGlyph.Width = dismissGlyph.Height = 9;
+            messageDismiss = CreateCustomButton(dismissGlyph, () => { if (messages.Active) messages.Expire(); },
+                "Bildirimi kapat", "Bildirimi kapat", 22, 22, subtle: true);
+            messageDismiss.HorizontalAlignment = HorizontalAlignment.Right;
+            messageDismiss.VerticalAlignment = VerticalAlignment.Top;
+            messageDismiss.Margin = new Thickness(0, 6, 7, 0);
+            messageDismiss.Opacity = 0;
+            messageDismiss.IsHitTestVisible = false;
+            messageDismiss.IsKeyboardFocusWithinChanged += (_, __) => UpdateNotificationDismissVisibility();
+            messageView.MouseEnter += (_, __) => UpdateNotificationDismissVisibility();
+            messageView.MouseLeave += (_, __) => UpdateNotificationDismissVisibility();
+            messageView.Children.Add(messageDismiss);
+
+            messageProgressScale = new ScaleTransform(1, 1);
+            messageProgressFill = new Border
+            {
+                Height = 2,
+                CornerRadius = new CornerRadius(1),
+                Background = Accent,
+                Opacity = 0.52,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(18, 0, 18, 2),
+                RenderTransformOrigin = new Point(0, 0.5),
+                RenderTransform = messageProgressScale,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            messageView.Children.Add(messageProgressFill);
+        }
+        private void UpdateNotificationDismissVisibility()
+        {
+            if (messageDismiss == null) return;
+            bool show = messages.Active && (messageView.IsMouseOver || messageDismiss.IsKeyboardFocusWithin);
+            messageDismiss.Opacity = show ? 0.85 : 0;
+            messageDismiss.IsHitTestVisible = show;
+        }
+        private void StartNotificationProgress()
+        {
+            if (messageProgressFill == null || messageProgressScale == null) return;
+            messageProgressScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            bool allow = messages.Active && SystemParameters.ClientAreaAnimation && !LightMode && (power == null || power.State.RenderAllowed) && messages.TotalDuration > TimeSpan.Zero;
+            if (!allow)
+            {
+                messageProgressFill.Visibility = Visibility.Collapsed;
+                messageProgressScale.ScaleX = 1;
+                return;
+            }
+            messageProgressFill.Visibility = Visibility.Visible;
+            double fraction = Math.Max(0, Math.Min(1, messages.RemainingDuration.TotalMilliseconds / messages.TotalDuration.TotalMilliseconds));
+            messageProgressScale.ScaleX = fraction;
+            if (messages.Held || messages.RemainingDuration <= TimeSpan.Zero) return;
+            var anim = new DoubleAnimation(fraction, 0, messages.RemainingDuration) { FillBehavior = FillBehavior.HoldEnd };
+            Timeline.SetDesiredFrameRate(anim, 24);
+            messageProgressScale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        }
+        private void PauseNotificationProgress()
+        {
+            if (messageProgressFill == null || messageProgressScale == null || !messages.Active || messages.TotalDuration <= TimeSpan.Zero) return;
+            double fraction = Math.Max(0, Math.Min(1, messages.RemainingDuration.TotalMilliseconds / messages.TotalDuration.TotalMilliseconds));
+            messageProgressScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            messageProgressScale.ScaleX = fraction;
+        }
+        private void ResumeNotificationProgress()
+        {
+            if (!messages.Active) return;
+            StartNotificationProgress();
+        }
+        private void StopNotificationProgress()
+        {
+            if (messageProgressScale != null)
+            {
+                messageProgressScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                messageProgressScale.ScaleX = 1;
+            }
+            if (messageProgressFill != null) messageProgressFill.Visibility = Visibility.Collapsed;
         }
         private bool RenderNotificationContent()
         {
@@ -153,6 +244,10 @@ namespace Widgates
                 messageSender.Text = media.Title;
                 messageBody.Text = MediaNotification.Detail(media.Artist, media.Album);
             }
+            bool showAppLabel = showContent && !mediaContent && !string.IsNullOrWhiteSpace(messages.Current.AppName)
+                && !string.Equals(messages.Current.AppName.Trim(), (messageSender.Text ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+            messageAppName.Text = showAppLabel ? messages.Current.AppName.Trim() : "";
+            messageAppName.Visibility = showAppLabel ? Visibility.Visible : Visibility.Collapsed;
             if (!string.IsNullOrEmpty(notificationActionNotice)) messageBody.Text = notificationActionNotice;
             messageScroll.Visibility = string.IsNullOrWhiteSpace(messageBody.Text) ? Visibility.Collapsed : Visibility.Visible;
             AutomationProperties.SetName(messageOpen, messages.Current.Sample ? "Örnek bildirimi kapat" : appName + " · " + messageSender.Text);
@@ -161,12 +256,14 @@ namespace Widgates
             Task iconUpdate = UpdateNotificationIconAsync(messages.Current.AppId, mediaContent ? media.Thumbnail : null, showContent);
             messageOpen.IsHitTestVisible = true;
             messageView.Visibility = Visibility.Visible; messageView.IsHitTestVisible = true;
+            UpdateNotificationDismissVisibility();
+            if (fresh) StartNotificationProgress();
             return fresh;
         }
 
         private Brush NotificationOutline
         {
-            get { return messageOpen.IsKeyboardFocusWithin ? Accent : SystemParameters.HighContrast ? material.Edge : Brushes.Transparent; }
+            get { return messageOpen.IsKeyboardFocusWithin ? Accent : (SystemParameters.HighContrast || settings.Style == SurfaceStyle.LiquidGlass) ? material.Edge : Brushes.Transparent; }
         }
 
         private double MeasureNotificationHeight(double width, double heightLimit)
@@ -177,12 +274,20 @@ namespace Widgates
             // Allow for physical-pixel rounding in the shell and the adjoining columns.
             double textWidth = Math.Max(1, Math.Floor(width - margin.Left - margin.Right - padding.Left - padding.Right - NotificationIconSize - NotificationIconGap) - 1);
             var availableText = new Size(textWidth, double.PositiveInfinity);
+            var availableTopText = new Size(Math.Max(1, textWidth - 20), double.PositiveInfinity);
+            bool hasAppLabel = messageAppName.Visibility == Visibility.Visible;
+            double appHeight = 0;
+            if (hasAppLabel)
+            {
+                messageAppName.Measure(availableTopText);
+                appHeight = NotificationAppLineHeight + messageAppName.Margin.Bottom;
+            }
             bool hasBody = messageScroll.Visibility == Visibility.Visible;
             double bodyGap = hasBody ? messageScroll.Margin.Top : 0;
-            double textLimit = Math.Max(0, heightLimit - verticalInsets);
+            double textLimit = Math.Max(0, heightLimit - verticalInsets - appHeight);
             double titleLimit = Math.Max(0, textLimit - (hasBody ? NotificationBodyLineHeight + bodyGap : 0));
             messageSender.MaxHeight = Math.Min(4, Math.Floor(titleLimit / NotificationTitleLineHeight)) * NotificationTitleLineHeight;
-            messageSender.Measure(availableText);
+            messageSender.Measure(availableTopText);
             double titleHeight = messageSender.DesiredSize.Height;
             double bodyLimit = Math.Max(0, textLimit - titleHeight - bodyGap);
             double bodyHeight = 0;
@@ -199,7 +304,7 @@ namespace Widgates
             messageView.InvalidateMeasure();
             messageView.Measure(new Size(width, double.PositiveInfinity));
             double contentHeight = hasBody ? Math.Min(messageScroll.MaxHeight, bodyHeight) : 0;
-            double fittedHeight = verticalInsets + Math.Max(NotificationIconSize, titleHeight + bodyGap + contentHeight);
+            double fittedHeight = verticalInsets + Math.Max(NotificationIconSize, appHeight + titleHeight + bodyGap + contentHeight);
             return Math.Min(heightLimit, Math.Ceiling(Math.Max(fittedHeight, messageView.DesiredSize.Height)));
         }
 
@@ -225,19 +330,30 @@ namespace Widgates
             messageView.Margin = new Thickness(0);
             bool motion = animate && SystemParameters.ClientAreaAnimation && !LightMode && (power == null || power.State.RenderAllowed);
             Size available = placement == null ? new Size(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height) : placement.AvailableSize;
+            messageAppName.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             messageSender.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             messageBody.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double contentWidth = Math.Max(messageSender.DesiredSize.Width, messageBody.DesiredSize.Width);
+            double topWidth = Math.Max(messageAppName.Visibility == Visibility.Visible ? messageAppName.DesiredSize.Width + 20 : 0, messageSender.DesiredSize.Width + 20);
+            double contentWidth = Math.Max(topWidth, messageBody.DesiredSize.Width);
             double horizontalInsets = messageOpen.Padding.Left + messageOpen.Padding.Right + NotificationIconSize + NotificationIconGap + 4;
-            double width = Math.Min(Math.Min(available.Width, HostWidth), Math.Max(180, Math.Min(380, Math.Ceiling(contentWidth + horizontalInsets))));
+            double width = Math.Min(Math.Min(available.Width, HostWidth), Math.Max(190, Math.Min(380, Math.Ceiling(contentWidth + horizontalInsets))));
             double gap = Math.Min(8, Math.Max(0, available.Height - 64));
             double maxHeight = Math.Max(1, Math.Min(320, available.Height - gap));
             double height = Math.Min(maxHeight, MeasureNotificationHeight(Math.Max(1, width - 2), Math.Max(1, maxHeight - 2)) + 2);
             SetNotificationInset(dockEdge == DockEdge.Top ? new Thickness(0, gap, 0, 0) : new Thickness(0, 0, 0, gap), motion);
+            bool liquidBanner = settings.Style == SurfaceStyle.LiquidGlass && !SystemParameters.HighContrast;
             shell.Background = material.Background; shell.BorderBrush = NotificationOutline; shell.Opacity = 1;
-            shell.CornerRadius = new CornerRadius(height <= 76 ? height / 2 : 24); sheen.CornerRadius = shell.CornerRadius;
+            shell.CornerRadius = new CornerRadius(Math.Min(22, height / 2));
+            var bannerInset = InsetCornerRadius(shell.CornerRadius, 1);
+            bevel.CornerRadius = bannerInset; sheen.CornerRadius = bannerInset;
             shell.BorderThickness = new Thickness(1);
-            sheen.Background = Brushes.Transparent; sheen.Visibility = Visibility.Collapsed;
+            bevel.BorderBrush = liquidBanner ? material.BevelGlow : Brushes.Transparent;
+            bevel.BorderThickness = new Thickness(liquidBanner ? 3.5 : 0);
+            bevel.Visibility = liquidBanner ? Visibility.Visible : Visibility.Collapsed;
+            sheen.Background = liquidBanner ? material.Highlight : Brushes.Transparent;
+            sheen.BorderBrush = liquidBanner ? material.InnerRim : Brushes.Transparent;
+            sheen.BorderThickness = new Thickness(liquidBanner ? 1 : 0);
+            sheen.Visibility = liquidBanner ? Visibility.Visible : Visibility.Collapsed;
             shell.ToolTip = null; AutomationProperties.SetName(shell, (messages.Current.AppName ?? "Uygulama") + " bildirimi");
             compact.BeginAnimation(UIElement.OpacityProperty, null); panel.BeginAnimation(UIElement.OpacityProperty, null);
             compact.Opacity = panel.Opacity = 0; compact.IsHitTestVisible = expandedLayout.IsHitTestVisible = false;
@@ -247,6 +363,8 @@ namespace Widgates
             // Reveal at the final size so intermediate widths cannot wrap and clip text.
             shell.BeginAnimation(FrameworkElement.WidthProperty, null); shell.BeginAnimation(FrameworkElement.HeightProperty, null);
             shell.Width = width; shell.Height = height;
+            UpdateRimOverlay(width, height, shell.CornerRadius);
+            if (backdrop != null) backdrop.Refresh(true);
             if (!motion)
             {
                 messageView.BeginAnimation(UIElement.OpacityProperty, null); messageView.Opacity = 1;
@@ -291,10 +409,13 @@ namespace Widgates
         }
         private void ClearNotificationContent()
         {
+            StopNotificationProgress();
             notificationDragStart = null; notificationDragging = false; notificationTranslation.BeginAnimation(TranslateTransform.XProperty, null); notificationTranslation.X = 0;
             renderedMessage = renderedIconApp = notificationActionNotice = null;
             notificationIconRevision++;
-            messageSender.Text = messageBody.Text = "";
+            messageAppName.Text = messageSender.Text = messageBody.Text = "";
+            messageAppName.Visibility = Visibility.Collapsed;
+            UpdateNotificationDismissVisibility();
             AutomationProperties.SetHelpText(messageOpen, "");
             messageAppIcon.Source = null; messageAppIcon.Visibility = Visibility.Collapsed; messageIconFallback.Visibility = Visibility.Visible;
         }
@@ -342,6 +463,7 @@ namespace Widgates
             try
             {
                 messages.Hold();
+                PauseNotificationProgress();
                 string result = await applicationLauncher.OpenNotificationAppAsync(messages.Current.AppId, messages.Current.AppName);
                 if (!closed)
                 {
@@ -353,7 +475,7 @@ namespace Widgates
                     }
                 }
             }
-            finally { openingMessage = false; if (!closed && messages.Active && !IsPointerOverIsland) messages.Release(); }
+            finally { openingMessage = false; if (!closed && messages.Active && !IsPointerOverIsland) { messages.Release(); ResumeNotificationProgress(); } }
         }
         private async Task UpdateNotificationIconAsync(string appId, ImageSource cover, bool showContent)
         {

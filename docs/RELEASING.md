@@ -27,16 +27,15 @@ Passing synthetic WPF checks does not close physical-device scenarios. Do not pu
 
 ## Current evidence
 
-Repository preparation was checked on Windows build **26300.9974**:
+The 2026-12-07 source update was checked on Windows build **26300.9974**:
 
 | Check | Result |
 | --- | --- |
 | .NET 10 Release build | Passed; 0 warnings, 0 errors |
-| .NET 10 standard checks | 395 passed |
-| Inbox build and standard checks | Passed; 395 checks |
-| Notification, expansion, floating, display, clock and lifecycle native modes | Passed separately on both runtimes; retry and full-sequence limitations in the linked report |
-| .NET WPF player/mixer visual checks | 13 passed; light/dark and narrow mixer layouts |
-| Portable archive | Four-file allowlist and embedded EXE SHA256 verified |
+| .NET 10 standard checks | 515 passed. The junction fixture was unavailable in this run. |
+| Inbox build and standard checks | Passed, including the junction fixture. 516 checks. |
+| .NET 10 native taskbar and panel checks | 41 taskbar checks and 29 panel checks passed in separate runs. |
+| .NET 10 WPF visual checks | 13 passed. Rendered the floating player, mixer, appearance, taskbar settings and Quick Settings. |
 
 README images were inspected from the actual WPF rendering with demonstration content. Local logs remain under `artifacts/`. Full live media, broad Windows/DPI coverage and physical multi-output audio remain open.
 

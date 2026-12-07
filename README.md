@@ -4,7 +4,7 @@
 
 <h1 align="center">Morf</h1>
 
-<p align="center">Media controls, application audio and a temporary file shelf for Windows.</p>
+<p align="center">A floating media island, per-app audio controls, a file shelf and an optional taskbar for Windows.</p>
 
 <p align="center">
   <a href="README.tr.md">Türkçe</a> ·
@@ -14,9 +14,9 @@
   <a href="LICENSE">MIT license</a>
 </p>
 
-Morf keeps everyday media and file actions in a small panel. Use the floating island shown below or dock it to a screen edge. Open it with your pointer or **Ctrl + Alt + M**, control the current media session, adjust application audio, or carry files between windows.
+Open Morf with **Ctrl + Alt + M** to control the current track, adjust application audio or copy local files between windows. The media island can float or dock to a screen edge. The optional **Taskbar Island** adds Start, Quick Settings, notifications and a calendar at the bottom of the screen.
 
-**Status:** `0.3.3-preview`. The first public binary release is being prepared. Signing, antivirus review and the remaining device checks are tracked in [release readiness](docs/RELEASING.md).
+**`0.3.3-preview`** · The public repository contains the source and build instructions. Binary release preparation is tracked in [release readiness](docs/RELEASING.md).
 
 ## A look at Morf
 
@@ -32,12 +32,32 @@ Morf keeps everyday media and file actions in a small panel. Use the floating is
 </table>
 
 <details>
-  <summary>Light mode and settings</summary>
+  <summary>Light theme and appearance settings</summary>
   <p><img src="docs/images/player-light.png" alt="Floating island in light mode" width="380" /></p>
   <p><img src="docs/images/settings-light.png" alt="Morf appearance settings in light mode" width="840" /></p>
 </details>
 
-Screenshots are rendered from the current Windows interface with demonstration media and audio sessions. The interface is currently in Turkish.
+The screenshots show the Turkish interface with demonstration data.
+
+## Set up the taskbar
+
+Open **Ayarlar → Görev Adası** and choose how you want the bottom edge to work.
+
+| What you want | Settings to use |
+| --- | --- |
+| Keep the native Windows taskbar and see your status when it hides | Leave **Görev Adası** off. Enable automatic hiding in Windows and turn on **Windows görev çubuğu gizliyken durum özeti** in Morf. |
+| Keep the bottom edge free when a window overlaps the Morf taskbar | Enable **Görev Adası** and choose **Akıllı gizleme**. Move the pointer to the bottom edge to reveal it. |
+| Keep maximized windows above the Morf taskbar | Enable **Görev Adası** and choose **Çubuğa yer ayır**. |
+
+The hidden status shows Wi-Fi signal or network type, time and battery. Each item adjusts its contrast to the background. It passes clicks through to the app beneath it and disappears when the taskbar returns or a full-screen app takes over.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/taskbar-settings-dark.png" alt="Taskbar Island settings with the native Windows hidden-status switch above the Morf taskbar switch" width="480" /></td>
+    <td align="center"><img src="docs/images/quick-settings-dark.png" alt="Morf Quick Settings with Wi-Fi, Bluetooth, display controls, brightness and volume" width="360" /></td>
+  </tr>
+  <tr><td align="center">Choose which taskbar to use</td><td align="center">Open Quick Settings from the taskbar</td></tr>
+</table>
 
 ## Features
 
@@ -47,7 +67,7 @@ Screenshots are rendered from the current Windows interface with demonstration m
 - **Windows notifications:** optional previews with application preferences, content visibility, readable text, swipe dismissal and source-application opening. WhatsApp chats are selected inside WhatsApp. Live notifications require the MSIX build and Windows permission.
 - **Compact views:** capsule, thin line, automatic hiding and a floating island. An idle clock appears in supported visible modes.
 - **Time tools:** countdown and stopwatch controls below the player, with a compact indicator. The stopwatch restores its saved elapsed time paused after reopening; countdowns last for the current app session.
-- **Appearance and behavior:** light/dark/system themes, surface transparency, pinning, monitor selection, application rules and reduced-motion support.
+- **Appearance and behavior:** light, dark and system themes, tintable Glass and Soft Glass, independent Liquid Glass levels, monitor selection and reduced-motion support.
 - **Media handoff:** optional pausing of other sources and guarded return to music that Morf previously paused.
 - **Browser picture-in-picture:** enable PiP in **Settings → Media and sound** and choose **Eklentiyi kur** to set up the local companion extension. Pick standard browser PiP, Morf's frameless click-to-toggle controls, or the advanced browser player. [Setup and supported flows](browser-extension/README.md)
 
@@ -95,7 +115,7 @@ See [building and packaging](docs/BUILDING.md) for checks, current-user installa
 | Collapse the panel | `Esc` |
 | Exit | Settings or the tray menu; confirmation is required |
 
-Additional media shortcuts can be configured in settings. Game and application hiding rules take priority over panel opening.
+Use **Ayarlar → Kısayollar** to assign playback, Settings and Taskbar Island shortcuts. Game and application hiding rules take priority over panel opening.
 
 ## Data and permissions
 

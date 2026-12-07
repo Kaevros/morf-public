@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
@@ -62,8 +63,29 @@ namespace Widgates
                 settings.EdgeOnly = false;
                 Invoke(widget, "ApplySettings", false);
                 var marquee = Field<MarqueeText>(widget, "compactMarquee");
-                Check(shell.Width == 180 && marquee.Width == 108 && marquee.ClipToBounds,
-                    "Long titles keep the compact panel at 180 DIP inside a clipped text viewport");
+                var equalizer = Field<CompactEqualizer>(widget, "compactEqualizer");
+                Check(shell.Width == 210 && marquee.Width == 136 && marquee.ClipToBounds && marquee.OpacityMask != null,
+                    "Long titles keep the compact panel at 210 DIP inside a clipped fade viewport");
+                Check(equalizer.Visibility == Visibility.Visible && !equalizer.Running,
+                    "Compact equalizer is shown for media tracks and stays idle when offscreen or paused");
+                Check(CompactEqualizer.NormalizePeak(0) == 0 && CompactEqualizer.NormalizePeak(float.NaN) == 0
+                    && CompactEqualizer.NormalizePeak(0.2f) < CompactEqualizer.NormalizePeak(0.7f)
+                    && CompactEqualizer.NormalizePeak(2) == 1, "Equalizer bars respond monotonically to the measured output peak");
+                var pinButton = Field<Button>(widget, "pinButton");
+                Check(pinButton.Visibility == Visibility.Collapsed, "Pin button is hidden by default");
+                settings.ShowPinButton = true;
+                Invoke(widget, "ApplySettings", false);
+                Check(pinButton.Visibility == Visibility.Visible, "Enabling ShowPinButton reveals the header pin button");
+                settings.ShowPinButton = false;
+                Invoke(widget, "ApplySettings", false);
+                Check(pinButton.Visibility == Visibility.Collapsed, "Disabling ShowPinButton hides the header pin button again");
+                var coral = System.Windows.Media.Imaging.BitmapSource.Create(8, 8, 96, 96, PixelFormats.Bgra32, null,
+                    System.Linq.Enumerable.Repeat(new byte[] { 110, 90, 240, 255 }, 64).SelectMany(b => b).ToArray(), 32);
+                var gray = System.Windows.Media.Imaging.BitmapSource.Create(8, 8, 96, 96, PixelFormats.Bgra32, null,
+                    System.Linq.Enumerable.Repeat(new byte[] { 128, 128, 128, 255 }, 64).SelectMany(b => b).ToArray(), 32);
+                var extracted = ArtworkAccent.Extract(coral, false);
+                Check(extracted.HasValue && extracted.Value.R > extracted.Value.B && !ArtworkAccent.Extract(gray, false).HasValue,
+                    "ArtworkAccent extracts vibrant hues from artwork and falls back for neutral covers");
                 Check(!marquee.Running && !Field<System.Windows.Threading.DispatcherTimer>(widget, "progress").IsEnabled,
                     "Offscreen controls have no marquee or progress clock running");
                 Check(Field<Canvas>(marquee, "strip").CacheMode == null,
@@ -71,16 +93,24 @@ namespace Widgates
                 foreach (SurfaceStyle style in Enum.GetValues(typeof(SurfaceStyle)))
                 {
                     settings.Style = style;
+                    Invoke(widget, "ApplySettings", false);
+                    var volumePanel = Field<Border>(widget, "volumePanel");
+                    var clockPanel = Field<Border>(widget, "clockPanel");
+                    Check(volumePanel.Background == Brushes.Transparent && volumePanel.BorderThickness == new Thickness(0)
+                        && clockPanel.Background == Brushes.Transparent && clockPanel.BorderThickness == new Thickness(0),
+                        style + " keeps volume and clock controls flat without card-inside-card chrome");
                     var material = new MaterialSurface(); material.Update(settings, false);
-                    Check(material.Background is SolidColorBrush && (style == SurfaceStyle.LiquidGlass
+                    bool correctFill = MaterialSurface.IsTintable(style) ? material.Background is LinearGradientBrush : material.Background is SolidColorBrush;
+                    Check(correctFill && material.Background.IsFrozen && (style == SurfaceStyle.LiquidGlass
                         ? material.Highlight is LinearGradientBrush && material.Highlight.IsFrozen
                         : ReferenceEquals(material.Highlight, Brushes.Transparent)),
                         style + " keeps its intended material without animated visual effects");
                 }
                 Invoke(widget, "UpdateVolumeDisplay", new VolumeState { Available = true, Level = 0.42f, Muted = false });
                 Check(Field<Slider>(widget, "volumeSlider").Value > 41 && Field<Slider>(widget, "volumeSlider").Value < 43
+                    && Field<TextBlock>(widget, "volumePercent").Visibility == Visibility.Collapsed
                     && Field<Button>(widget, "volumeButton").ToolTip == null,
-                    "Volume feedback uses the inline themed control instead of a covering text tooltip");
+                    "Volume feedback uses the inline themed control without percentage label or covering text tooltip");
                 typeof(MediaController).GetProperty("Title", Private).SetValue(controller, "", null);
                 Field<FileShelf>(widget, "shelf").Add(new[] { path });
                 Invoke(widget, "UpdateShelf");

@@ -17,14 +17,14 @@ namespace Widgates
         internal static async Task RunAsync(string output)
         {
             var defaults = new WidgetSettings();
-            Check(defaults.HoverDelayMs == 250 && defaults.CompactWidth == 180 && defaults.MonitorDevice == "" && defaults.Lightweight == LightweightMode.Automatic
+            Check(defaults.HoverDelayMs == 250 && defaults.CompactWidth == 210 && !defaults.ShowPinButton && defaults.MonitorDevice == "" && defaults.Lightweight == LightweightMode.Automatic
                 && defaults.PanelHotkey == "Ctrl+Alt+M" && defaults.PlayHotkey == "" && defaults.AppRules == "", "Feature defaults retain the primary display and panel shortcut with optional controls disabled");
             string path = Path.Combine(output, "feature.settings");
-            var preferences = new WidgetSettings { HoverDelayMs = 450, CompactWidth = 205, MonitorDevice = @"\\.\DISPLAY2", AppRules = "cs2.exe = gizle\nvlc.exe = göster",
+            var preferences = new WidgetSettings { HoverDelayMs = 450, CompactWidth = 205, ShowPinButton = true, MonitorDevice = @"\\.\DISPLAY2", AppRules = "cs2.exe = gizle\nvlc.exe = göster",
                 PlayHotkey = "Ctrl+Alt+P", Lightweight = LightweightMode.Always };
             preferences.Save(path); preferences.CompactWidth = 220; preferences.Save(path);
             var loaded = WidgetSettings.Load(path);
-            Check(loaded.CompactWidth == 220 && loaded.HoverDelayMs == 450 && loaded.AppRules.Contains("vlc") && loaded.PlayHotkey == "Ctrl+Alt+P"
+            Check(loaded.CompactWidth == 220 && loaded.ShowPinButton && loaded.HoverDelayMs == 450 && loaded.AppRules.Contains("vlc") && loaded.PlayHotkey == "Ctrl+Alt+P"
                 && loaded.MonitorDevice == preferences.MonitorDevice && loaded.Lightweight == LightweightMode.Always, "All feature preferences round-trip through the bounded local settings file");
             File.WriteAllText(path, "MorfSettings=2\nStartWithWindows=True\n");
             loaded = WidgetSettings.Load(path);
@@ -56,6 +56,9 @@ namespace Widgates
             Check(!keys.Apply(new[] { "Ctrl+Alt+M", "Ctrl+Alt+P", "Ctrl+Alt+X", "" }) && registry.Values[1] == "Ctrl+Alt+P" && registry.Values[2] == "Ctrl+Alt+M",
                 "A later registration failure rolls back all swapped shortcuts without collisions");
             Check(!keys.Apply(new[] { "Ctrl+Alt+P", "Ctrl+Alt+P", "", "" }), "Duplicate action shortcuts are rejected before registration");
+            Check(keys.Apply(new[] { "Ctrl+Alt+P", "Ctrl+Alt+M", "", "", "Ctrl+Alt+A", "Ctrl+Alt+K" })
+                && registry.Values[5] == "Ctrl+Alt+A" && registry.Values[6] == "Ctrl+Alt+K",
+                "Optional settings and taskbar shortcuts register alongside the original four actions");
             keys.Dispose(); Check(registry.Values.Count == 0, "Disposal unregisters only this widget's shortcuts");
 
             var primary = new DisplayMonitor { Device = "primary", Primary = true, Bounds = new Rect(0, 0, 1920, 1080), Work = new Rect(0, 0, 1920, 1040), Scale = 1 };
@@ -102,7 +105,7 @@ namespace Widgates
                     "Reset first opens confirmation and defaults Enter to cancellation");
                 Click(FindButton(dialog, "Vazgeç")); Check(resets == 0 && model.CompactWidth == 240, "Cancelling reset leaves every preference untouched");
                 Click(FindButton(dialog, "Varsayılan ayarlara döndür…")); Click(FindButton(dialog, "Evet, varsayılanlara dön"));
-                Check(resets == 1 && model.CompactWidth == 180 && model.HoverDelayMs == 250, "Only an explicit second confirmation restores defaults");
+                Check(resets == 1 && model.CompactWidth == 210 && !model.ShowPinButton && model.HoverDelayMs == 250, "Only an explicit second confirmation restores defaults");
             }
             finally { dialog.Close(); }
         }

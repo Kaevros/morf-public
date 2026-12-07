@@ -36,9 +36,15 @@ namespace Widgates
         private string renderedDevice;
         private string[] renderedChannels = new string[0];
         private readonly Dictionary<string, Action<MixerChannel>> columnUpdates = new Dictionary<string, Action<MixerChannel>>();
+        private readonly Border surface, surfaceBevel, surfaceSheen;
+        private readonly Image surfaceRim;
+        private readonly MaterialSurface windowMaterial = new MaterialSurface();
+        private readonly GlassBackdrop backdrop;
+        private readonly WidgetSettings appearance;
         internal AudioMixerWindow(AudioMirror mirror, Func<AudioDevice[]> readDevices = null, Func<string, MixerChannel[]> readChannels = null,
-            Func<MixerChannel, float?, bool?, VolumeState> useChannel = null)
+            Func<MixerChannel, float?, bool?, VolumeState> useChannel = null, WidgetSettings appearance = null)
         {
+            this.appearance = appearance;
             this.mirror = mirror; this.readDevices = readDevices ?? AudioDevices.List; this.readChannels = readChannels ?? AudioDevices.Channels; this.useChannel = useChannel ?? AudioDevices.Use;
             watchNative = readDevices == null && readChannels == null;
             Title = "Morf · Ses karıştırıcısı"; Icon = BrandAssets.WindowIcon;
@@ -46,11 +52,20 @@ namespace Widgates
             Width = Math.Min(600, Math.Max(260, SystemParameters.WorkArea.Width - 24)); SizeToContent = SizeToContent.Height;
             MaxHeight = Math.Max(180, SystemParameters.WorkArea.Height - 24); Topmost = true;
             PopupTheme.ApplyControls(Resources); PopupTheme.ApplyTooltips(Resources);
-            var surface = new Border { Background = ThemePalette.Surface, BorderBrush = ThemePalette.Stroke, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(18) };
+            surface = new Border { Background = ThemePalette.Surface, BorderBrush = ThemePalette.Stroke, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), ClipToBounds = true };
             Content = surface;
-            var body = new StackPanel();
+            var layers = new Grid(); surface.Child = layers;
+            var body = new StackPanel { Margin = new Thickness(18) };
             var viewport = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            surface.Child = viewport;
+            layers.Children.Add(viewport);
+            surfaceBevel = new Border { CornerRadius = new CornerRadius(21), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+            layers.Children.Add(surfaceBevel);
+            surfaceSheen = new Border { CornerRadius = new CornerRadius(21), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+            layers.Children.Add(surfaceSheen);
+            surfaceRim = new RimOverlayImage();
+            layers.Children.Add(surfaceRim);
+            backdrop = GlassBackdrop.Attach(this, surface, () => !disposed && ThemePalette.IsLiquidGlass);
+            surface.SizeChanged += (_, __) => UpdateSurfaceRim();
             var header = new DockPanel(); var close = Button("×", Close); close.Width = 32; AutomationProperties.SetName(close, "Ses karıştırıcısını kapat");
             DockPanel.SetDock(close, Dock.Right); header.Children.Add(close);
             var title = Text("Ses karıştırıcısı", 17, true); title.VerticalAlignment = VerticalAlignment.Center; header.Children.Add(title);
@@ -89,10 +104,57 @@ namespace Widgates
             persistence.Foreground = ThemePalette.Muted; shareContent.Children.Add(persistence);
             mirror.Changed += OnMirrorChanged;
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !devices.IsDropDownOpen) { e.Handled = true; Close(); } };
-            Loaded += async (_, __) => await RefreshAsync(true);
+            Loaded += async (_, __) => { ApplyWindowMaterial(); await RefreshAsync(true); };
             Activated += async (_, __) => { if (IsLoaded && !disposed) await RefreshAsync(true); };
-            Closed += (_, __) => { disposed = true; revision++; mirror.Changed -= OnMirrorChanged; var previous = watch; watch = null; if (previous != null) Task.Run(() => previous.Dispose()); };
+            ThemePalette.SurfaceChanged += OnPaletteSurfaceChanged;
+            Closed += (_, __) => { disposed = true; revision++; ThemePalette.SurfaceChanged -= OnPaletteSurfaceChanged; backdrop.Dispose(); mirror.Changed -= OnMirrorChanged; var previous = watch; watch = null; if (previous != null) Task.Run(() => previous.Dispose()); };
+            ApplyWindowMaterial();
             UpdateMirrorState();
+        }
+        private void OnPaletteSurfaceChanged()
+        {
+            if (!disposed && !Dispatcher.HasShutdownStarted) ApplyWindowMaterial();
+        }
+        internal void ApplyWindowMaterial()
+        {
+            if (ThemePalette.IsLiquidGlass)
+            {
+                windowMaterial.Update(new WidgetSettings { Style = ThemePalette.ActiveSurfaceStyle, LiquidTransparency = ThemePalette.ActiveLiquidTransparency }, false);
+                surface.Background = windowMaterial.Background;
+                surface.BorderBrush = windowMaterial.Edge;
+                surface.CornerRadius = new CornerRadius(22);
+                surfaceBevel.BorderBrush = windowMaterial.BevelGlow;
+                surfaceBevel.BorderThickness = new Thickness(3.5);
+                surfaceBevel.CornerRadius = new CornerRadius(21);
+                surfaceBevel.Visibility = Visibility.Visible;
+                surfaceSheen.Background = windowMaterial.Highlight;
+                surfaceSheen.BorderBrush = windowMaterial.InnerRim;
+                surfaceSheen.BorderThickness = new Thickness(1);
+                surfaceSheen.CornerRadius = new CornerRadius(21);
+                surfaceSheen.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                bool glass = appearance != null && MaterialSurface.IsTintable(appearance.Style) && !SystemParameters.HighContrast;
+                if (glass) windowMaterial.Update(appearance, false, 0.9);
+                surface.Background = glass ? windowMaterial.Background : ThemePalette.Surface;
+                surface.BorderBrush = glass ? windowMaterial.Edge : ThemePalette.Stroke;
+                surface.CornerRadius = new CornerRadius(16);
+                surfaceBevel.BorderBrush = Brushes.Transparent;
+                surfaceBevel.BorderThickness = new Thickness(0);
+                surfaceBevel.Visibility = Visibility.Collapsed;
+                surfaceSheen.Background = Brushes.Transparent;
+                surfaceSheen.BorderBrush = Brushes.Transparent;
+                surfaceSheen.BorderThickness = new Thickness(0);
+                surfaceSheen.Visibility = Visibility.Collapsed;
+            }
+            if (backdrop != null) backdrop.Refresh();
+            UpdateSurfaceRim();
+        }
+
+        private void UpdateSurfaceRim()
+        {
+            LiquidGlassRim.Update(surfaceRim, surface.ActualWidth, surface.ActualHeight, surface.CornerRadius, !ThemePalette.IsLight, !disposed && ThemePalette.IsLiquidGlass);
         }
         private static TextBlock Text(string value, double size, bool bold = false)
         {
@@ -159,7 +221,7 @@ namespace Widgates
         }
         private FrameworkElement Column(MixerChannel channel)
         {
-            var body = new StackPanel { Width = 94, Margin = new Thickness(0, 0, 10, 4) };
+            var body = new StackPanel { Width = 92, Margin = new Thickness(2, 2, 2, 2) };
             var icon = IslandWindow.SourceIcon(channel.AppId, channel.Master ? "M 1 6 L 4 6 L 8 2 L 8 14 L 4 10 L 1 10 Z M 11 5 Q 15 8 11 11" : "M 6 4 L 14 2 L 14 12 M 6 4 L 6 14 M 6 7 L 14 5 M 6 13 C 2 11 1 16 4 16 C 6 16 6 14 6 13 M 14 11 C 10 9 9 14 12 14 C 14 14 14 12 14 11", 24);
             icon.HorizontalAlignment = HorizontalAlignment.Center; icon.Margin = new Thickness(0, 4, 0, 6); body.Children.Add(icon);
             var name = Text(channel.Name, 11, true); name.TextAlignment = TextAlignment.Center; name.TextTrimming = TextTrimming.CharacterEllipsis; name.Height = 34; name.ToolTip = channel.Name; body.Children.Add(name);
@@ -194,7 +256,7 @@ namespace Widgates
             slider.PreviewKeyUp += async (_, e) => { if (e.Key == Key.Up || e.Key == Key.Down || e.Key == Key.Home || e.Key == Key.End || e.Key == Key.PageUp || e.Key == Key.PageDown) await commit((float)slider.Value / 100, slider.Value == 0); };
             slider.PreviewMouseWheel += async (_, e) => { e.Handled = true; float level = (float)Math.Max(0, Math.Min(1, slider.Value / 100 + Math.Sign(e.Delta) * 0.02)); slider.Value = level * 100; await commit(level, level == 0); };
             mute.Click += async (_, __) => await commit(null, !channel.State.Muted);
-            return new Border { Child = body, BorderBrush = ThemePalette.Stroke, BorderThickness = new Thickness(0, 0, 1, 0), Margin = new Thickness(0, 0, 8, 0) };
+            return new Border { Child = body, Background = ThemePalette.Card, BorderBrush = ThemePalette.PopupBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(5, 8, 5, 8), Margin = new Thickness(0, 0, 8, 2) };
         }
         private static string ChannelKey(MixerChannel channel) { return channel.Master ? "master" : channel.InstanceId; }
         internal static void ApplyVerticalSlider(Slider slider)

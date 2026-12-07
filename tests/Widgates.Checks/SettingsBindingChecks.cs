@@ -22,30 +22,30 @@ namespace Widgates
                 ExpandAdvanced(dialog);
                 var choices = Toggles(dialog);
                 foreach (var choice in choices) Click(choice);
-                Check(!model.EdgeOnly && !model.HideWhenIdle && !model.AutoHide && !model.OpenOnHover && !model.ScrollTitles && !model.PeekTrackChanges && !model.RespectQuietState && commits == 5,
+                Check(!model.EdgeOnly && !model.HideWhenIdle && !model.AutoHide && !model.OpenOnHover && model.ShowPinButton && !model.ScrollTitles && !model.PeekTrackChanges && !model.RespectQuietState && commits == 6,
                     "Behavior page switches update their own preferences once per click");
                 dialog.SelectPage(2);
                 ExpandAdvanced(dialog);
                 var mediaRoot = (StackPanel)typeof(SettingsWindow).GetField("page", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(dialog);
                 var expanded = Descendants(mediaRoot).OfType<Expander>().First(item => item.IsExpanded);
                 foreach (var choice in Toggles(dialog).Where(choice => !Descendants(expanded).Contains(choice))) Click(choice);
-                Check(!model.AutoPauseOthers && !model.ResumeInterrupted && !model.ShowTimeline && !model.ScrollVolume && model.PictureInPicture && commits == 10,
+                Check(!model.AutoPauseOthers && !model.ResumeInterrupted && !model.ShowTimeline && !model.ScrollVolume && model.PictureInPicture && commits == 11,
                     "Media and sound switches preserve the playback, timeline and volume bindings");
                 Check(Descendants(mediaRoot).Contains(expanded) && expanded.IsExpanded, "PiP toggle preserves the current settings page and its expanded section");
                 dialog.SelectPage(3);
                 ExpandAdvanced(dialog);
                 choices = Toggles(dialog);
                 foreach (var choice in choices.Where(choice => AutomationProperties.GetName(choice) != "Windows ile başlat")) Click(choice);
-                Check(!model.ShowTrayIcon && !model.HideInGames && model.HideInFullscreen && !model.FollowDesktops && commits == 14,
+                Check(!model.ShowTrayIcon && !model.HideInGames && model.HideInFullscreen && !model.FollowDesktops && commits == 15,
                     "System page switches preserve game, fullscreen and desktop preferences");
                 var startup = choices.Single(choice => AutomationProperties.GetName(choice) == "Windows ile başlat");
                 Click(startup);
-                Check(startup.IsChecked == false && !model.StartWithWindows && commits == 14,
+                Check(startup.IsChecked == false && !model.StartWithWindows && commits == 15,
                     "Denied startup changes restore the switch without saving an incorrect preference");
                 model.StartWithWindows = true; dialog.SelectPage(3);
                 startup = Toggles(dialog).Single(choice => AutomationProperties.GetName(choice) == "Windows ile başlat");
                 Click(startup);
-                Check(startup.IsChecked == true && model.StartWithWindows && commits == 14,
+                Check(startup.IsChecked == true && model.StartWithWindows && commits == 15,
                     "Denied startup removal preserves the previously enabled switch without saving");
             }
             finally { dialog.Close(); }
@@ -57,21 +57,48 @@ namespace Widgates
                 surfaceDialog.SelectPage(0);
                 var root = (StackPanel)typeof(SettingsWindow).GetField("page", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(surfaceDialog);
                 var controls = Descendants(root).ToArray();
-                var liquid = controls.OfType<Slider>().Single(item => AutomationProperties.GetName(item) == "Liquid Glass şeffaflığı");
+                var liquid = controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Liquid Glass seviyesi · Saydam");
+                var tinted = controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Liquid Glass seviyesi · Hafif Renkli");
                 var opacity = controls.OfType<Slider>().Single(item => AutomationProperties.GetName(item) == "Yüzey opaklığı");
-                var liquidCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(liquid));
+                var liquidCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(liquid)));
                 var opacityCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(opacity));
                 Check(liquidCard.Visibility == Visibility.Collapsed && opacityCard.Visibility == Visibility.Visible,
                     "Other surfaces show only their own opacity control");
                 controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Yüzey · Liquid Glass").IsChecked = true;
                 Check(liquidCard.Visibility == Visibility.Visible && opacityCard.Visibility == Visibility.Collapsed,
-                    "Selecting Liquid Glass reveals only its own transparency control");
-                liquid.Value = 70;
-                Check(Math.Abs(surfaceModel.LiquidTransparency - 0.7) < 0.001 && surfaceModel.Opacity == 0.8,
-                    "Liquid Glass slider changes its own saved value without changing other surfaces");
+                    "Selecting Liquid Glass reveals only its own level control");
+                liquid.IsChecked = true;
+                Check(Math.Abs(surfaceModel.LiquidTransparency - MaterialSurface.TransparencyForLevel(0)) < 0.001 && surfaceModel.Opacity == 0.8,
+                    "Saydam Liquid Glass level updates its own saved value without changing other surfaces");
+                tinted.IsChecked = true;
+                Check(Math.Abs(surfaceModel.LiquidTransparency - MaterialSurface.TransparencyForLevel(2)) < 0.001 && surfaceModel.Opacity == 0.8,
+                    "Hafif Renkli Liquid Glass level updates its own saved value without changing other surfaces");
                 controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Yüzey · Yumuşak cam").IsChecked = true;
-                Check(liquidCard.Visibility == Visibility.Collapsed && opacityCard.Visibility == Visibility.Visible && Math.Abs(liquid.Value - 70) < 0.001,
-                    "Switching away preserves the independent Liquid Glass setting");
+                Check(liquidCard.Visibility == Visibility.Collapsed && opacityCard.Visibility == Visibility.Visible && tinted.IsChecked == true,
+                    "Switching away preserves the independent Liquid Glass level");
+                var colorInput = controls.OfType<TextBox>().Single(item => AutomationProperties.GetName(item) == "Cam rengi HEX kodu");
+                colorInput.Text = "#5078ba";
+                controls.OfType<Button>().Single(button => Equals(button.Content, "Uygula")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(surfaceModel.GlassTint == "#5078BA" && tinted.IsChecked == true,
+                    "The material color editor stores a normalized tint and preserves the Liquid Glass level");
+
+                surfaceDialog.SelectPage(7);
+                var toggles = Toggles(surfaceDialog);
+                Check(AutomationProperties.GetName(toggles[0]) == "Windows görev çubuğu gizliyken durum özeti"
+                    && AutomationProperties.GetName(toggles[1]) == "Görev Adası" && toggles[0].IsChecked == false,
+                    "The Windows summary has an independent opt-in directly above the Taskbar Island switch");
+                Click(toggles[0]);
+                Check(surfaceModel.WindowsTaskbarHiddenStatus && !surfaceModel.TaskbarIsland,
+                    "Enabling the Windows summary preserves the disabled Taskbar Island preference");
+                Click(toggles[1]);
+                Check(surfaceModel.TaskbarIsland && surfaceModel.WindowsTaskbarHiddenStatus,
+                    "Switching on Taskbar Island preserves the separate Windows summary preference");
+                var modes = Descendants(root).OfType<RadioButton>().Where(item => AutomationProperties.GetName(item).StartsWith("Pencere yerleşimi")).ToArray();
+                Check(modes.Length == 2 && modes[0].IsChecked == true, "Taskbar settings expose smart hide as the default and reserve space as an option");
+                modes[1].IsChecked = true;
+                Check(surfaceModel.TaskbarReserveSpace, "Selecting reserve space updates the active taskbar preference");
+                modes[0].IsChecked = true;
+                Check(!surfaceModel.TaskbarReserveSpace, "Switching back to smart hide releases the taskbar preference");
             }
             finally { surfaceDialog.Close(); }
         }

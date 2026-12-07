@@ -55,9 +55,9 @@ namespace Widgates
                     Check(Field<Button>(widget, "shuffle").Visibility == Visibility.Collapsed && Field<Button>(widget, "repeat").Visibility == Visibility.Collapsed,
                         "Unsupported shuffle and repeat controls are hidden for the live source");
                 media.Select(null); await Task.Delay(200);
-                var picker = Field<ComboBox>(widget, "sessions");
                 if (media.Sessions.Count > 0)
                 {
+                    var picker = Field<ComboBox>(widget, "sessions");
                     Check(picker.Tag is Grid && !Descendants((Grid)picker.Tag).OfType<TextBlock>().Any()
                         && System.Windows.Automation.AutomationProperties.GetName(picker).Contains(MediaSourceNames.Friendly(media.Active.SourceAppUserModelId))
                         && (string)((ComboBoxItem)picker.Items[0]).Content == "Otomatik takip", "Source header uses an icon with an accessible app name and explicit automatic following in the menu");
@@ -76,16 +76,20 @@ namespace Widgates
                 dialog = new SettingsWindow(model, save => { if (save) saves++; }, preference =>
                 {
                     typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, preference);
-                    ThemePalette.Refresh(); return true;
+                    ThemePalette.Refresh(); ThemePalette.NotifySurfaceChanged(); return true;
                 }, value => { model.StartWithWindows = value; return true; }, () => { });
                 dialog.ShowActivated = false; dialog.IsHitTestVisible = false; dialog.Show();
+                Check(dialog.Topmost, "Settings stay in the topmost window band");
                 foreach (var preference in new[] { ThemePreference.Dark, ThemePreference.Light })
                 {
                     typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, preference);
-                    ThemePalette.Refresh(); Invoke(widget, "ApplySettings", false);
+                    ThemePalette.Refresh(); ThemePalette.NotifySurfaceChanged(); Invoke(widget, "ApplySettings", false);
                     dialog.SelectPage(0); await Task.Delay(100);
                     var surface = (Border)dialog.Content;
-                    Check(((SolidColorBrush)surface.Background).Color == ThemePalette.Surface.Color, preference + " settings use the matching opaque surface");
+                    var glass = surface.Background as LinearGradientBrush;
+                    Check(glass != null && glass.IsFrozen
+                        && (preference == ThemePreference.Light ? glass.GradientStops[1].Color.R > 170 : glass.GradientStops[1].Color.R < 90),
+                        preference + " settings use the matching Yumuşak cam surface");
                     Check(Descendants(surface).OfType<TextBlock>().Where(text => text.Text.Length > 0).All(text => ((SolidColorBrush)text.Foreground).Color == ThemePalette.Text.Color
                         || ((SolidColorBrush)text.Foreground).Color == ThemePalette.Muted.Color || ((SolidColorBrush)text.Foreground).Color == ThemePalette.DangerInk.Color), preference + " settings labels have readable theme colors");
                     Check(Descendants(surface).OfType<Image>().Any(image => ReferenceEquals(image.Source, BrandAssets.HeaderLogo)), preference + " settings contain the Morf logo");
@@ -96,7 +100,8 @@ namespace Widgates
                         if (pageIndex == 4)
                         {
                             var inputs = Descendants(surface).OfType<TextBox>().ToArray();
-                            Check(inputs.Length == 4 && inputs.All(input => input.IsReadOnly), preference + " shortcuts expose four key-capture fields");
+                            Check(inputs.Length == HotkeySet.Titles.Length && inputs.All(input => input.IsReadOnly),
+                                preference + " shortcuts expose all six key-capture fields");
                             inputs[1].RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(dialog), Environment.TickCount, System.Windows.Input.Key.F6)
                                 { RoutedEvent = UIElement.PreviewKeyDownEvent });
                             Check(inputs[1].Text == "F6" && model.PlayHotkey == "", preference + " a captured shortcut stays a draft until Apply");
@@ -157,20 +162,17 @@ namespace Widgates
                     Field<Border>(widget, "volumePanel").Visibility = Visibility.Collapsed;
                     Invoke(widget, "UpdateState", false);
                     double playerHeight = Field<Border>(widget, "shell").Height;
-                    var launcher = Descendants(panel).OfType<Button>().Single(button => System.Windows.Automation.AutomationProperties.GetName(button) == "Medya uygulaması aç");
-                    launcher.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Task.Delay(50);
-                    var applicationMenu = Field<ContextMenu>(widget, "applicationMenu");
-                    Check(applicationMenu.Items.Cast<MenuItem>().All(item => item.Header is Grid && !string.IsNullOrEmpty(item.ToolTip as string))
-                        && !Descendants(applicationMenu).OfType<TextBlock>().Any(), preference + " application hub uses named icon actions without text tiles or nested cards");
-                    Check(applicationMenu.IsOpen && applicationMenu.Items.Count == 4 && Field<Border>(widget, "shell").Height == playerHeight,
-                        preference + " launcher opens three apps and the internal clock controls without resizing the player");
+                    var sourceTrigger = Field<Button>(widget, "sourceButton");
+                    sourceTrigger.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Task.Delay(50);
+                    var sourceDrawer = Field<StackPanel>(widget, "sourceDrawer");
+                    Check(sourceDrawer.Visibility == Visibility.Visible && Field<Border>(widget, "shell").Height > playerHeight,
+                        preference + " inline source drawer expands inside the panel without overlapping track artwork");
                     Capture(Field<Border>(widget, "shell"), Path.Combine(output, "launcher-" + preference + ".png"));
-                    Capture(applicationMenu, Path.Combine(output, "launcher-menu-" + preference + ".png"));
-                    launcher.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                    Check(!applicationMenu.IsOpen, preference + " launcher toggles closed");
-                    launcher.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    sourceTrigger.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Check(sourceDrawer.Visibility == Visibility.Collapsed, preference + " inline source drawer toggles closed");
+                    sourceTrigger.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     Invoke(widget, "SetExpanded", false);
-                    Check(!applicationMenu.IsOpen, preference + " collapsing the owner also dismisses its application menu");
+                    Check(sourceDrawer.Visibility == Visibility.Collapsed, preference + " collapsing the owner also dismisses its inline source drawer");
                 }
                 dialog.Close(); dialog = null;
                 Invoke(widget, "OpenSettings"); await Task.Delay(100);

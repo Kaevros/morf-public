@@ -125,7 +125,7 @@ namespace Widgates
             Brush normalBg = accent ? ThemePalette.PlaySurface : (subtle ? Brushes.Transparent : ThemePalette.Button);
             Brush hoverBg = accent ? ThemePalette.AccentHover : ThemePalette.Hover;
             Brush pressedBg = accent ? ThemePalette.AccentHover : ThemePalette.Pressed;
-            Brush normalBorder = Brushes.Transparent;
+            Brush normalBorder = subtle || accent ? Brushes.Transparent : ThemePalette.Stroke;
             Brush hoverBorder = subtle || accent ? Brushes.Transparent : ThemePalette.StrokeHover;
 
             var template = new ControlTemplate(typeof(Button));
@@ -134,7 +134,7 @@ namespace Widgates
             borderFactory.SetValue(Border.BackgroundProperty, normalBg);
             borderFactory.SetValue(Border.BorderBrushProperty, normalBorder);
             borderFactory.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(accent ? 22 : 12));
+            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(accent ? 22 : 14));
 
             var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
             presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);

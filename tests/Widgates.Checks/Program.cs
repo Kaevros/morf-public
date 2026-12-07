@@ -26,6 +26,8 @@ namespace Widgates
             bool measurePlayer = args.Length > 0 && args[0] == "--measure-player";
             bool measureExpandedSteady = args.Length > 0 && args[0] == "--measure-expanded-steady";
             bool nativeLayout = args.Length > 0 && args[0] == "--native-layout";
+            bool nativeTaskbar = args.Length > 0 && args[0] == "--native-taskbar";
+            bool nativeTaskbarPanels = args.Length > 0 && args[0] == "--native-taskbar-panels";
             bool nativePip = args.Length > 0 && args[0] == "--native-pip";
             bool nativeMenu = args.Length > 0 && (args[0] == "--native-menu" || args[0] == "--native-settings");
             bool nativeMedia = args.Length > 0 && args[0] == "--native-media";
@@ -43,7 +45,7 @@ namespace Widgates
             bool nativeProductPack = args.Length > 0 && args[0] == "--native-product-pack";
             bool nativeMixerVisual = args.Length > 0 && args[0] == "--native-mixer-visual";
             bool liveSeek = args.Length > 0 && args[0] == "--live-spotify-seek";
-            output = Path.GetFullPath(nativePip || measure || measureArtwork || measurePlayer || measureExpandedSteady || nativeLayout || nativeMenu || nativeMedia || nativeLifecycle || nativeNotifications || nativeExpansion || nativeFloating || nativeDrawer || nativeClock || nativeDisplay || nativeRefreshVolume || nativeWindowsNotifications || nativeProductPack || nativeMixerVisual || liveSeek ? (args.Length > 1 ? args[1] : "artifacts/window-checks")
+            output = Path.GetFullPath(nativePip || measure || measureArtwork || measurePlayer || measureExpandedSteady || nativeLayout || nativeTaskbar || nativeTaskbarPanels || nativeMenu || nativeMedia || nativeLifecycle || nativeNotifications || nativeExpansion || nativeFloating || nativeDrawer || nativeClock || nativeDisplay || nativeRefreshVolume || nativeWindowsNotifications || nativeProductPack || nativeMixerVisual || liveSeek ? (args.Length > 1 ? args[1] : "artifacts/window-checks")
                 : nativeNotificationOpen || nativeWhatsApp ? (args.Length > 1 ? args[1] : "artifacts/notification-activation") : args.Length == 0 ? "artifacts/ux-checks" : args[0]);
             Directory.CreateDirectory(output);
             int exitCode = 0;
@@ -73,6 +75,8 @@ namespace Widgates
                     else if (measurePlayer) await PerformanceChecks.RunPlayerAsync(output);
                     else if (measure) await PerformanceChecks.RunAsync(output);
                     else if (nativeLayout) await NativeLayoutChecks.RunAsync(output);
+                    else if (nativeTaskbar) await TaskbarIslandChecks.RunNativeAsync(output);
+                    else if (nativeTaskbarPanels) await TaskbarIslandChecks.RunPanelsAsync(output);
                     else if (nativeMenu) await NativeMenuChecks.RunAsync(output);
                     else await RunAsync();
                 }
@@ -228,6 +232,7 @@ namespace Widgates
                     "Shelf add and remove preserve original files and folders");
                 RunSecurityChecks(photo, document);
                 RunDockingChecks(document);
+                TaskbarIslandChecks.Run();
                 await DesktopAndSurfaceChecks.RunAsync(output);
                 await MediaIntegrationChecks.RunAsync(output);
                 await PlayerVolumeChecks.RunAsync();
@@ -409,12 +414,18 @@ namespace Widgates
             SetTheme(ThemePreference.Dark);
             Render(window, "sample-media-dark");
             var preferences = Field<WidgetSettings>(window, "settings");
-            foreach (var style in new[] { SurfaceStyle.Solid, SurfaceStyle.SoftGlass, SurfaceStyle.LiquidGlass })
+            foreach (var style in new[] { SurfaceStyle.Solid, SurfaceStyle.Glass, SurfaceStyle.SoftGlass, SurfaceStyle.LiquidGlass })
             {
                 preferences.Style = style;
                 Invoke(window, "ApplySettings", false);
                 Render(window, "surface-" + style + "-dark");
             }
+            preferences.Style = SurfaceStyle.Glass;
+            preferences.GlassTint = "#5078BA";
+            Invoke(window, "ApplySettings", false);
+            Render(window, "surface-Glass-ocean-dark");
+            preferences.GlassTint = "";
+            preferences.Style = SurfaceStyle.LiquidGlass;
             SetTheme(ThemePreference.Light);
             Invoke(window, "ApplySettings", false);
             Render(window, "surface-LiquidGlass-light");

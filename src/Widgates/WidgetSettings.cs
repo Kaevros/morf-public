@@ -19,9 +19,20 @@ namespace Widgates
         internal bool HideInFullscreen { get; set; }
         internal double Opacity { get; set; }
         internal double LiquidTransparency { get; set; }
+        internal bool TaskbarIsland { get; set; }
+        internal bool TaskbarReserveSpace { get; set; }
+        internal bool TaskbarHiddenStatus { get; set; }
+        internal bool WindowsTaskbarHiddenStatus { get; set; }
+        internal bool TaskbarUseNativeFlyouts { get; set; }
+        internal bool TaskbarShowSearch { get; set; }
+        internal bool TaskbarShowTaskView { get; set; }
+        internal bool TaskbarShowTrayOverflow { get; set; }
+        internal bool TaskbarShowQuickSettings { get; set; }
+        internal bool TaskbarShowClock { get; set; }
         internal DockPreference Dock { get; set; }
         internal SurfaceStyle Style { get; set; }
         internal double GlassStrength { get; set; }
+        internal string GlassTint { get; set; }
         internal bool FollowDesktops { get; set; }
         internal bool AutoPauseOthers { get; set; }
         internal bool ScrollVolume { get; set; }
@@ -39,6 +50,7 @@ namespace Widgates
         internal bool PeekTrackChanges { get; set; }
         internal bool ResumeInterrupted { get; set; }
         internal bool ShowTrayIcon { get; set; }
+        internal bool ShowPinButton { get; set; }
         internal bool ScrollVolumeOnWholeIsland { get; set; }
         internal bool RespectQuietState { get; set; }
         internal int PeekSeconds { get; set; }
@@ -63,7 +75,9 @@ namespace Widgates
         internal string PreviousHotkey { get; set; }
         internal string NextHotkey { get; set; }
         internal LightweightMode Lightweight { get; set; }
-        internal string[] Hotkeys { get { return new[] { PanelHotkey, PlayHotkey, PreviousHotkey, NextHotkey }; } }
+        internal string SettingsHotkey { get; set; }
+        internal string TaskbarHotkey { get; set; }
+        internal string[] Hotkeys { get { return new[] { PanelHotkey, PlayHotkey, PreviousHotkey, NextHotkey, SettingsHotkey ?? "", TaskbarHotkey ?? "" }; } }
         internal static string DefaultPath
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Morf", "widget.settings"); }
@@ -82,12 +96,16 @@ namespace Widgates
             ScrollTitles = ShowTimeline = true;
             PeekTrackChanges = ResumeInterrupted = true;
             ShowTrayIcon = ScrollVolumeOnWholeIsland = RespectQuietState = true; PeekSeconds = 4;
-            HoverDelayMs = 250; CompactWidth = 180;
+            ShowPinButton = false;
+            HoverDelayMs = 250; CompactWidth = 210;
             NotificationContent = true; NotificationSeconds = 5;
             NotificationRules = MediaRules = "";
             MonitorDevice = AppRules = PlayHotkey = PreviousHotkey = NextHotkey = "";
             PanelHotkey = "Ctrl+Alt+M";
+            TaskbarHiddenStatus = true;
             PictureInPictureSeekSeconds = 10;
+            TaskbarUseNativeFlyouts = false;
+            TaskbarShowSearch = TaskbarShowTaskView = TaskbarShowTrayOverflow = TaskbarShowQuickSettings = TaskbarShowClock = true;
         }
 
         internal static WidgetSettings Load(string path)
@@ -138,6 +156,7 @@ namespace Widgates
                         else if (key == "PeekTrackChanges" && bool.TryParse(value, out enabled)) settings.PeekTrackChanges = enabled;
                         else if (key == "ResumeInterrupted" && bool.TryParse(value, out enabled)) settings.ResumeInterrupted = enabled;
                         else if (key == "ShowTrayIcon" && bool.TryParse(value, out enabled)) settings.ShowTrayIcon = enabled;
+                        else if (key == "ShowPinButton" && bool.TryParse(value, out enabled)) settings.ShowPinButton = enabled;
                         else if (key == "ScrollVolumeOnWholeIsland" && bool.TryParse(value, out enabled)) settings.ScrollVolumeOnWholeIsland = enabled;
                         else if (key == "RespectQuietState" && bool.TryParse(value, out enabled)) settings.RespectQuietState = enabled;
                         else if (key == "PeekSeconds" && int.TryParse(value, out integer)) settings.PeekSeconds = integer == 2 || integer == 6 ? integer : 4;
@@ -148,7 +167,7 @@ namespace Widgates
                         else if (key == "NotificationRules") settings.NotificationRules = SourceRules.Parse(value).Text;
                         else if (key == "MediaRules") settings.MediaRules = SourceRules.Parse(value).Text;
                         else if (key == "HoverDelayMs" && int.TryParse(value, out integer)) settings.HoverDelayMs = Math.Max(0, Math.Min(1000, integer));
-                        else if (key == "CompactWidth" && int.TryParse(value, out integer)) settings.CompactWidth = Math.Max(150, Math.Min(260, integer));
+                        else if (key == "CompactWidth" && int.TryParse(value, out integer)) settings.CompactWidth = Math.Max(150, Math.Min(280, integer));
                         else if (key == "MonitorDevice" && value.Length <= 64 && !value.AnyControl()) settings.MonitorDevice = value;
                         else if (key == "AppRules" && ApplicationRules.TryParse(value, out rules)) settings.AppRules = rules.Text;
                         else if (key == "Lightweight" && Enum.TryParse(value, out mode) && Enum.IsDefined(typeof(LightweightMode), mode)) settings.Lightweight = mode;
@@ -156,12 +175,25 @@ namespace Widgates
                         else if (key == "PlayHotkey" && HotkeyBinding.TryParse(value, out binding)) settings.PlayHotkey = binding.Text;
                         else if (key == "PreviousHotkey" && HotkeyBinding.TryParse(value, out binding)) settings.PreviousHotkey = binding.Text;
                         else if (key == "NextHotkey" && HotkeyBinding.TryParse(value, out binding)) settings.NextHotkey = binding.Text;
+                        else if (key == "SettingsHotkey" && HotkeyBinding.TryParse(value, out binding)) settings.SettingsHotkey = binding.Text;
+                        else if (key == "TaskbarHotkey" && HotkeyBinding.TryParse(value, out binding)) settings.TaskbarHotkey = binding.Text;
                         else if (key == "Opacity" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out opacity)
                             && !double.IsNaN(opacity) && !double.IsInfinity(opacity)) settings.Opacity = ClampOpacity(opacity);
                         else if (key == "LiquidTransparency" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out opacity)
                             && !double.IsNaN(opacity) && !double.IsInfinity(opacity)) settings.LiquidTransparency = ClampLiquidTransparency(opacity);
+                        else if (key == "TaskbarIsland" && bool.TryParse(value, out enabled)) settings.TaskbarIsland = enabled;
+                        else if (key == "TaskbarReserveSpace" && bool.TryParse(value, out enabled)) settings.TaskbarReserveSpace = enabled;
+                        else if (key == "TaskbarHiddenStatus" && bool.TryParse(value, out enabled)) settings.TaskbarHiddenStatus = enabled;
+                        else if (key == "WindowsTaskbarHiddenStatus" && bool.TryParse(value, out enabled)) settings.WindowsTaskbarHiddenStatus = enabled;
+                        else if (key == "TaskbarUseNativeFlyouts" && bool.TryParse(value, out enabled)) settings.TaskbarUseNativeFlyouts = enabled;
+                        else if (key == "TaskbarShowSearch" && bool.TryParse(value, out enabled)) settings.TaskbarShowSearch = enabled;
+                        else if (key == "TaskbarShowTaskView" && bool.TryParse(value, out enabled)) settings.TaskbarShowTaskView = enabled;
+                        else if (key == "TaskbarShowTrayOverflow" && bool.TryParse(value, out enabled)) settings.TaskbarShowTrayOverflow = enabled;
+                        else if (key == "TaskbarShowQuickSettings" && bool.TryParse(value, out enabled)) settings.TaskbarShowQuickSettings = enabled;
+                        else if (key == "TaskbarShowClock" && bool.TryParse(value, out enabled)) settings.TaskbarShowClock = enabled;
                         else if (key == "Dock" && Enum.TryParse(value, out dock) && Enum.IsDefined(typeof(DockPreference), dock)) settings.Dock = dock;
                         else if (key == "Style" && Enum.TryParse(value, out style) && Enum.IsDefined(typeof(SurfaceStyle), style)) settings.Style = style;
+                        else if (key == "GlassTint") settings.GlassTint = NormalizeGlassTint(value);
                         else if (key == "GlassStrength" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out opacity)
                             && !double.IsNaN(opacity) && !double.IsInfinity(opacity)) settings.GlassStrength = ClampStrength(opacity);
                     }
@@ -185,7 +217,18 @@ namespace Widgates
                     "OpenOnHover=" + OpenOnHover, "HideInFullscreen=" + HideInFullscreen,
                     "Opacity=" + ClampOpacity(Opacity).ToString("0.00", CultureInfo.InvariantCulture), "Dock=" + Dock,
                     "LiquidTransparency=" + ClampLiquidTransparency(LiquidTransparency).ToString("0.00", CultureInfo.InvariantCulture),
+                    "TaskbarIsland=" + TaskbarIsland,
+                    "TaskbarReserveSpace=" + TaskbarReserveSpace,
+                    "TaskbarHiddenStatus=" + TaskbarHiddenStatus,
+                    "WindowsTaskbarHiddenStatus=" + WindowsTaskbarHiddenStatus,
+                    "TaskbarUseNativeFlyouts=" + TaskbarUseNativeFlyouts,
+                    "TaskbarShowSearch=" + TaskbarShowSearch,
+                    "TaskbarShowTaskView=" + TaskbarShowTaskView,
+                    "TaskbarShowTrayOverflow=" + TaskbarShowTrayOverflow,
+                    "TaskbarShowQuickSettings=" + TaskbarShowQuickSettings,
+                    "TaskbarShowClock=" + TaskbarShowClock,
                     "Style=" + Style, "GlassStrength=" + ClampStrength(GlassStrength).ToString("0.00", CultureInfo.InvariantCulture),
+                    "GlassTint=" + NormalizeGlassTint(GlassTint),
                     "FollowDesktops=" + FollowDesktops, "AutoPauseOthers=" + AutoPauseOthers,
                     "ScrollVolume=" + ScrollVolume, "PlayerVolume=" + PlayerVolume, "HideInGames=" + HideInGames,
                     "PictureInPicture=" + PictureInPicture, "PictureInPictureAdvanced=" + (PictureInPictureMode == PipMode.Advanced),
@@ -194,14 +237,15 @@ namespace Widgates
                     "StartWithWindows=" + StartWithWindows, "StartupConfigured=" + StartupConfigured,
                     "EdgeOnly=" + EdgeOnly, "FloatingIsland=" + FloatingIsland, "ScrollTitles=" + ScrollTitles, "ShowTimeline=" + ShowTimeline,
                     "PeekTrackChanges=" + PeekTrackChanges, "ResumeInterrupted=" + ResumeInterrupted,
-                    "ShowTrayIcon=" + ShowTrayIcon, "ScrollVolumeOnWholeIsland=" + ScrollVolumeOnWholeIsland,
+                    "ShowTrayIcon=" + ShowTrayIcon, "ShowPinButton=" + ShowPinButton, "ScrollVolumeOnWholeIsland=" + ScrollVolumeOnWholeIsland,
                     "RespectQuietState=" + RespectQuietState, "PeekSeconds=" + (PeekSeconds == 2 || PeekSeconds == 6 ? PeekSeconds : 4),
                     "WindowsNotifications=" + WindowsNotifications, "NotificationContent=" + NotificationContent,
                     "NotificationSeconds=" + (NotificationSeconds == 3 || NotificationSeconds == 8 ? NotificationSeconds : 5),
                     "NotificationRules=" + SourceRules.Parse(NotificationRules).Text, "MediaRules=" + SourceRules.Parse(MediaRules).Text,
-                    "HoverDelayMs=" + Math.Max(0, Math.Min(1000, HoverDelayMs)), "CompactWidth=" + Math.Max(150, Math.Min(260, CompactWidth)),
+                    "HoverDelayMs=" + Math.Max(0, Math.Min(1000, HoverDelayMs)), "CompactWidth=" + Math.Max(150, Math.Min(280, CompactWidth)),
                     "MonitorDevice=" + MonitorDevice, "AppRules=" + (AppRules ?? "").Replace("\n", ";"), "Lightweight=" + Lightweight,
-                    "PanelHotkey=" + PanelHotkey, "PlayHotkey=" + PlayHotkey, "PreviousHotkey=" + PreviousHotkey, "NextHotkey=" + NextHotkey, "End=Morf" }) + "\n");
+                    "PanelHotkey=" + PanelHotkey, "PlayHotkey=" + PlayHotkey, "PreviousHotkey=" + PreviousHotkey, "NextHotkey=" + NextHotkey,
+                    "SettingsHotkey=" + SettingsHotkey, "TaskbarHotkey=" + TaskbarHotkey, "End=Morf" }) + "\n");
             }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
@@ -215,7 +259,7 @@ namespace Widgates
 
         internal static double ClampLiquidTransparency(double value)
         {
-            return double.IsNaN(value) || double.IsInfinity(value) ? 0.55 : Math.Max(0, Math.Min(0.9, value));
+            return double.IsNaN(value) || double.IsInfinity(value) ? 0.55 : Math.Max(0, Math.Min(1, value));
         }
 
         internal WidgetSettings Clone() { var copy = new WidgetSettings(); copy.CopyFrom(this); return copy; }
@@ -228,6 +272,16 @@ namespace Widgates
         internal static double ClampStrength(double value)
         {
             return double.IsNaN(value) || double.IsInfinity(value) ? 0.6 : Math.Max(0, Math.Min(1, value));
+        }
+
+        internal static string NormalizeGlassTint(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return "";
+            value = value.Trim();
+            if (value[0] == '#') value = value.Substring(1);
+            uint rgb;
+            return value.Length == 6 && uint.TryParse(value, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rgb)
+                ? "#" + rgb.ToString("X6", CultureInfo.InvariantCulture) : "";
         }
     }
 }

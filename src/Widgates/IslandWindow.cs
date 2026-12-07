@@ -35,7 +35,9 @@ namespace Widgates
         private readonly FileShelf shelf = new FileShelf();
         private readonly WidgetSettings settings;
         private readonly MaterialSurface material = new MaterialSurface();
-        private readonly Border sheen;
+        private readonly Border bevel, sheen;
+        private readonly Image rimOverlay;
+        private readonly GlassBackdrop backdrop;
         private static readonly Brush EdgeHitArea = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
         private readonly MediaController media;
         private readonly DispatcherTimer collapse;
@@ -57,6 +59,10 @@ namespace Widgates
         private readonly TextBlock compactTitle, compactCount;
         private readonly TextBlock compactArtist;
         private readonly MarqueeText compactMarquee;
+        private readonly CompactEqualizer compactEqualizer;
+        private ImageSource equalizerAccentSource;
+        private bool equalizerAccentLight;
+        private Brush equalizerAccentBrush;
 
         private readonly Border expandedCoverBorder;
         private readonly Image expandedCoverImage;
@@ -69,14 +75,20 @@ namespace Widgates
         private readonly Button mediaApplicationButton;
         private readonly StackPanel primaryControls, extraControls;
         private readonly TextBlock repeatBadge, volumePercent, elapsedLabel, durationLabel;
-        private readonly Border volumePanel;
+        private readonly Border volumePanel, volumeDivider;
         private readonly StackPanel timelinePanel;
         private readonly StackPanel applicationPanel;
-        private readonly Grid playbackControls;
+        private readonly Grid playbackControls, controlsRow;
         private readonly StackPanel playerFooter;
         private readonly MediaAppLauncher applicationLauncher = new MediaAppLauncher();
-        private readonly ContextMenu applicationMenu;
-        private readonly Button launchButton;
+        private readonly Button clockToolsButton;
+        private readonly System.Windows.Shapes.Path clockToolsIcon;
+        private readonly Button sourceButton;
+        private readonly Grid sourceButtonIcon;
+        private readonly TextBlock sourceButtonLabel;
+        private readonly StackPanel sourceDrawer, sourceSessionList;
+        private readonly DockPanel sourceLauncherRow;
+        private bool sourceDrawerOpen;
         private readonly TrackSwipe trackSwipe = new TrackSwipe();
         private Session swipeSession;
         private string swipeTrack;
@@ -95,7 +107,6 @@ namespace Widgates
         private int pendingVolumeDelta;
         private bool changingVolume;
         private readonly System.Windows.Shapes.Path playIcon;
-        private readonly ComboBox sessions;
         private readonly Border shelfDropBorder;
         private readonly StackPanel shelfSection;
         private readonly Border dropHint;
@@ -107,7 +118,7 @@ namespace Widgates
         private readonly PanelState panelState = new PanelState();
         private bool expanded { get { return panelState.Expanded; } set { panelState.Expanded = value; } }
         private bool pinned { get { return panelState.Latched; } set { panelState.Latched = value; } }
-        private bool draggingOut, syncingSessions, isDragOver, closed;
+        private bool draggingOut, isDragOver, closed;
         private readonly Button pinButton;
         private Point? dragStart;
         private int dragVersion;
@@ -176,7 +187,7 @@ namespace Widgates
             collapse.Tick += (_, __) =>
             {
                 collapse.Stop();
-                if (!IsPointerOverIsland && !pinned && !draggingOut && !sessions.IsDropDownOpen && !applicationMenu.IsOpen && !trackSwipe.Active && !messages.Active && !isDragOver)
+                if (!IsPointerOverIsland && !pinned && !draggingOut && !sourceDrawerOpen && !trackSwipe.Active && !messages.Active && !isDragOver)
                     SetExpanded(false);
             };
 
@@ -185,12 +196,13 @@ namespace Widgates
             {
                 Height = 36,
                 VerticalAlignment = VerticalAlignment.Top,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
             compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Dot / Cover
-            compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Title
+            compact.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Title
             compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Badge / Count
             compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Clock tools
+            compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Audio equalizer
 
             // Dot / Cover container
             compactMarkContainer = new Grid
@@ -248,9 +260,9 @@ namespace Widgates
             Grid.SetColumn(compactMarkContainer, 0);
             compact.Children.Add(compactMarkContainer);
 
-            compactMarquee = new MarqueeText(108) { Margin = new Thickness(0, 0, 9, 0) };
+            compactMarquee = new MarqueeText(130) { Margin = new Thickness(0, 0, 4, 0), HorizontalAlignment = HorizontalAlignment.Left };
             compactTitle = compactMarquee.Primary;
-            var compactDetails = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var compactDetails = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
             compactDetails.Children.Add(compactMarquee);
             compactArtist = Label("", 11, Muted); compactArtist.TextTrimming = TextTrimming.CharacterEllipsis;
             compactArtist.Visibility = Visibility.Collapsed; compactDetails.Children.Add(compactArtist);
@@ -258,7 +270,7 @@ namespace Widgates
 
             compactCount = Label("", 11, Muted, true);
             compactCount.VerticalAlignment = VerticalAlignment.Center;
-            compactCount.Margin = new Thickness(0, 0, 8, 0);
+            compactCount.Margin = new Thickness(0, 0, 6, 0);
             compactCount.Visibility = Visibility.Collapsed;
             Grid.SetColumn(compactCount, 2);
             compact.Children.Add(compactCount);
@@ -267,9 +279,17 @@ namespace Widgates
             compactClock.HorizontalAlignment = HorizontalAlignment.Center;
             compactClock.VerticalAlignment = VerticalAlignment.Center;
             compactClock.IsHitTestVisible = false;
-            Grid.SetColumnSpan(compactClock, 3);
+            Grid.SetColumnSpan(compactClock, 5);
             compact.Children.Add(compactClock);
             InitializeCompactClockTools();
+
+            compactEqualizer = new CompactEqualizer
+            {
+                Margin = new Thickness(6, 0, 12, 0),
+                Visibility = Visibility.Collapsed
+            };
+            Grid.SetColumn(compactEqualizer, 4);
+            compact.Children.Add(compactEqualizer);
 
             // Expanded player.
             panel = new StackPanel
@@ -277,19 +297,20 @@ namespace Widgates
                 Visibility = Visibility.Collapsed,
                 Opacity = 0,
                 RenderTransform = new TranslateTransform(),
-                Margin = new Thickness(20, 14, 20, 14)
+                Margin = new Thickness(18, 12, 18, 14)
             };
 
             // Header
-            var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 14) };
+            var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 10) };
             var settingsButton = CreateIconButton(Geometry.Parse("M 10 2 L 14 2 L 14.6 5 L 16.4 6 L 19.2 5 L 21.2 8.4 L 19 10.4 L 19 13.6 L 21.2 15.6 L 19.2 19 L 16.4 18 L 14.6 19 L 14 22 L 10 22 L 9.4 19 L 7.6 18 L 4.8 19 L 2.8 15.6 L 5 13.6 L 5 10.4 L 2.8 8.4 L 4.8 5 L 7.6 6 L 9.4 5 Z M 15.5 12 A 3.5 3.5 0 1 1 8.5 12 A 3.5 3.5 0 1 1 15.5 12 Z"),
-                16, ThemePalette.Text, OpenSettings, "Ayarlar", "Ayarları aç", 26, 24, true);
+                15, ThemePalette.Text, OpenSettings, "Ayarlar", "Ayarları aç", 30, 30, true);
             var settingsGlyph = (System.Windows.Shapes.Path)settingsButton.Content;
             settingsGlyph.Fill = Brushes.Transparent; settingsGlyph.StrokeLineJoin = PenLineJoin.Round;
             DockPanel.SetDock(settingsButton, Dock.Right);
             header.Children.Add(settingsButton);
             pinButton = CreateIconButton(Geometry.Parse("M 5 2 L 11 2 L 10 7 L 13 10 L 9 10 L 8 15 L 7 10 L 3 10 L 6 7 Z"),
-                14, Muted, TogglePersistent, "Paneli sabitle", "Paneli sabitle", 26, 24, true);
+                13, Muted, TogglePersistent, "Paneli sabitle", "Paneli sabitle", 30, 30, true);
+            pinButton.Visibility = Visibility.Collapsed;
             DockPanel.SetDock(pinButton, Dock.Right); header.Children.Add(pinButton);
             var volumeGlyph = new System.Windows.Shapes.Path
             {
@@ -297,66 +318,63 @@ namespace Widgates
                 Stroke = Muted, StrokeThickness = 1.4, Width = 14, Height = 14, Stretch = Stretch.Uniform
             };
             volumeButton = CreateCustomButton(volumeGlyph, OpenAudioMixer,
-                null, "Ses karıştırıcısını aç · Uygulama sesleri ve ses çıkışları", 28, 28, subtle: true);
+                null, "Ses karıştırıcısını aç · Uygulama sesleri ve ses çıkışları", 30, 30, subtle: true);
             DockPanel.SetDock(volumeButton, Dock.Right);
             header.Children.Add(volumeButton);
-            applicationMenu = new ContextMenu { FontFamily = FontFamily, FontSize = 12, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-            PopupTheme.ApplyMenu(applicationMenu);
-            PopupTheme.ApplyTooltips(applicationMenu.Resources);
-            var applicationStrip = new FrameworkElementFactory(typeof(StackPanel));
-            applicationStrip.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
-            applicationMenu.ItemsPanel = new ItemsPanelTemplate(applicationStrip);
+            clockToolsIcon = TransportIcon(CountdownGlyph);
+            clockToolsIcon.Width = clockToolsIcon.Height = 14;
+            clockToolsButton = CreateCustomButton(clockToolsIcon, ToggleClockTools,
+                "Geri sayım ve kronometre", "Geri sayım ve kronometre", 30, 30, subtle: true);
+            DockPanel.SetDock(clockToolsButton, Dock.Right);
+            header.Children.Add(clockToolsButton);
+
+            // Unified source & media app trigger (opens inline drawer, never overlaps artwork)
+            sourceButtonIcon = new Grid { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
+            sourceButtonIcon.Children.Add(SourceIcon(""));
+            sourceButtonLabel = Label("Kaynaklar", 12, ThemePalette.Text, true);
+            sourceButtonLabel.MaxWidth = 160;
+            var sourceTriggerContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            sourceTriggerContent.Children.Add(sourceButtonIcon);
+            sourceTriggerContent.Children.Add(sourceButtonLabel);
+            sourceButton = CreateCustomButton(sourceTriggerContent, ToggleSourceDrawer, "Medya kaynakları ve uygulamalar", "Medya kaynağı seç", double.NaN, 30, subtle: true);
+            sourceButton.Padding = new Thickness(6, 0, 8, 0);
+            sourceButton.Margin = new Thickness(-6, 0, 6, 0);
+            sourceButton.HorizontalAlignment = HorizontalAlignment.Left;
+            sourceButton.HorizontalContentAlignment = HorizontalAlignment.Left;
+            header.Children.Add(sourceButton);
+            panel.Children.Add(header);
+
+            // Inline source & media launcher drawer (flat, zero card-in-card, zero overlap)
+            sourceDrawer = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 10) };
+            sourceSessionList = new StackPanel();
+            sourceDrawer.Children.Add(sourceSessionList);
+            sourceDrawer.Children.Add(new Border { Height = 1, Background = Stroke, Opacity = 0.45, Margin = new Thickness(0, 6, 0, 6) });
+            sourceLauncherRow = new DockPanel { LastChildFill = true };
+            var launcherStrip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             foreach (MediaApplication application in Enum.GetValues(typeof(MediaApplication)))
             {
                 MediaApplication selected = application;
-                var item = new MenuItem { Header = ApplicationIcon(selected), ToolTip = MediaAppLauncher.Name(selected) + " aç" };
-                AutomationProperties.SetName(item, MediaAppLauncher.Name(selected) + " aç");
-                PopupTheme.DelayTooltip(item);
-                item.Click += async (_, __) => await OpenMediaApplicationAsync(selected);
-                applicationMenu.Items.Add(item);
+                var appBtn = CreateCustomButton(ApplicationIcon(selected, 20), async () => await OpenMediaApplicationAsync(selected),
+                    MediaAppLauncher.Name(selected) + " aç", MediaAppLauncher.Name(selected) + " aç", 34, 30, subtle: true);
+                appBtn.Margin = new Thickness(2, 0, 2, 0);
+                launcherStrip.Children.Add(appBtn);
             }
-            applicationMenu.Items.Add(CreateClockMenuItem("Geri sayım ve kronometre", CountdownGlyph, OpenClockTools));
-            applicationMenu.Opened += (_, __) => { collapse.Stop(); sessions.IsDropDownOpen = false; };
-            applicationMenu.Closed += (_, __) => { if (!closed) collapse.Start(); };
-            launchButton = CreateIconButton(Geometry.Parse("M 2 2 L 6 2 L 6 6 L 2 6 Z M 10 2 L 14 2 L 14 6 L 10 6 Z M 2 10 L 6 10 L 6 14 L 2 14 Z M 10 10 L 14 10 L 14 14 L 10 14 Z"),
-                14, Muted, () => { applicationMenu.PlacementTarget = launchButton; applicationMenu.IsOpen = !applicationMenu.IsOpen; }, "Medya uygulaması aç", "Medya uygulaması aç", 28, 28, true);
-            DockPanel.SetDock(launchButton, Dock.Right); header.Children.Add(launchButton);
-            foreach (var button in new[] { settingsButton, pinButton, volumeButton, launchButton })
-                button.Width = button.Height = 32;
+            DockPanel.SetDock(launcherStrip, Dock.Right);
+            sourceLauncherRow.Children.Add(launcherStrip);
+            var launcherHeading = Label("Uygulama aç", 11, Muted);
+            launcherHeading.Margin = new Thickness(4, 0, 8, 0);
+            sourceLauncherRow.Children.Add(launcherHeading);
+            sourceDrawer.Children.Add(sourceLauncherRow);
+            sourceDrawer.Children.Add(new Border { Height = 1, Background = Stroke, Opacity = 0.55, Margin = new Thickness(0, 8, 0, 0) });
+            panel.Children.Add(sourceDrawer);
 
-            // Media session picker
-            sessions = new ComboBox
-            {
-                Margin = new Thickness(-7, 0, 6, 0),
-                MinHeight = 32,
-                MaxWidth = 230,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Background = Brushes.Transparent,
-                Foreground = Muted,
-                BorderBrush = Stroke,
-                BorderThickness = new Thickness(1),
-                FontSize = 12,
-                ToolTip = "Medya kaynağı seçimi"
-            };
-            AutomationProperties.SetName(sessions, "Medya kaynağı");
-            StyleSessionPicker(sessions, true);
-            sessions.SelectionChanged += (_, __) =>
-            {
-                if (!syncingSessions)
-                    media.Select(sessions.SelectedIndex > 0 ? (Session)((ComboBoxItem)sessions.SelectedItem).Tag : null);
-            };
-            sessions.DropDownOpened += (_, __) => { collapse.Stop(); applicationMenu.IsOpen = false; };
-            sessions.DropDownClosed += (_, __) => { UpdateSourcePicker(); collapse.Start(); };
-            sessions.PreviewMouseWheel += (_, e) => { if (!sessions.IsDropDownOpen) e.Handled = true; };
-            header.Children.Add(sessions);
-            panel.Children.Add(header);
             panel.Children.Add(playerContent);
 
             // Now playing card
             var mediaCard = new Border
             {
                 Background = Brushes.Transparent,
-                Margin = new Thickness(0, 0, 0, 14)
+                Margin = new Thickness(0, 0, 0, 10)
             };
             var mediaCardGrid = new Grid();
             mediaCardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -364,8 +382,8 @@ namespace Widgates
 
             expandedCoverBorder = new Border
             {
-                Width = 64,
-                Height = 64,
+                Width = 60,
+                Height = 60,
                 CornerRadius = new CornerRadius(14),
                 ClipToBounds = true,
                 Background = ShelfBg
@@ -375,8 +393,8 @@ namespace Widgates
             {
                 Data = Geometry.Parse("M 15 3 L 15 13 A 4 4 0 1 1 11 9 L 11 5 L 6 6 L 6 15 A 4 4 0 1 1 2 11 L 2 3 Z"),
                 Fill = Muted,
-                Width = 26,
-                Height = 26,
+                Width = 24,
+                Height = 24,
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -390,15 +408,15 @@ namespace Widgates
             Grid.SetColumn(expandedCoverBorder, 0);
             mediaCardGrid.Children.Add(expandedCoverBorder);
 
-            var mediaDetails = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            mediaTitle = Label("Medya bekleniyor", 16, ThemePalette.Text, true);
-            mediaTitle.MaxWidth = 235;
-            mediaArtist = Label("Hazır", 13, Muted);
-            mediaArtist.MaxWidth = 235;
-            mediaArtist.Margin = new Thickness(0, 4, 0, 0);
+            var mediaDetails = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            mediaTitle = Label("Medya bekleniyor", 15, ThemePalette.Text, true);
+            mediaTitle.MaxWidth = 260;
+            mediaArtist = Label("Hazır", 12.5, Muted);
+            mediaArtist.MaxWidth = 260;
+            mediaArtist.Margin = new Thickness(0, 3, 0, 0);
             mediaNotice = Label("", 11, Muted);
             mediaNotice.Visibility = Visibility.Collapsed;
-            mediaNotice.MaxWidth = 235;
+            mediaNotice.MaxWidth = 260;
             mediaNotice.Margin = new Thickness(0, 2, 0, 0);
             mediaDetails.Children.Add(mediaTitle);
             mediaDetails.Children.Add(mediaArtist);
@@ -427,20 +445,20 @@ namespace Widgates
             mediaCard.Child = mediaApplicationButton;
             playerContent.Children.Add(mediaCard);
 
-            applicationPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+            applicationPanel = new StackPanel { Margin = new Thickness(0, 2, 0, 8) };
             var applicationRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             foreach (MediaApplication application in Enum.GetValues(typeof(MediaApplication)))
             {
                 MediaApplication selected = application;
-                var button = CreateCustomButton(ApplicationIcon(selected), async () => await OpenMediaApplicationAsync(selected), MediaAppLauncher.Name(selected) + " aç",
-                    MediaAppLauncher.Name(selected) + " aç", 44, 40, subtle: true);
-                button.Margin = new Thickness(6, 0, 6, 0);
+                var button = CreateCustomButton(ApplicationIcon(selected, 22), async () => await OpenMediaApplicationAsync(selected), MediaAppLauncher.Name(selected) + " aç",
+                    MediaAppLauncher.Name(selected) + " aç", 42, 36, subtle: true);
+                button.Margin = new Thickness(5, 0, 5, 0);
                 applicationRow.Children.Add(button);
             }
             applicationPanel.Children.Add(applicationRow); playerContent.Children.Add(applicationPanel);
 
-            timelinePanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(2, 0, 2, 10) };
-            seekSlider = new Slider { Minimum = 0, Maximum = 1, Height = 28, IsMoveToPointEnabled = true,
+            timelinePanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 4) };
+            seekSlider = new Slider { Minimum = 0, Maximum = 1, Height = 26, IsMoveToPointEnabled = true,
                 SmallChange = 5, LargeChange = 10, ToolTip = "İstenen konuma git" };
             PopupTheme.ApplySlider(seekSlider);
             AutomationProperties.SetName(seekSlider, "Oynatma konumu");
@@ -462,31 +480,28 @@ namespace Widgates
             timelinePanel.Children.Add(timeLabels);
             playerContent.Children.Add(timelinePanel);
 
-            // Playback controls row
+            // Compact bottom controls: playback + flat volume on one row (reference-inspired)
             var controls = playbackControls = new Grid
             {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Margin = new Thickness(0, 0, 0, 2)
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center
             };
-            controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             previous = CreateIconButton(
                 Geometry.Parse("M 5 5 L 7 5 L 7 15 L 5 15 Z M 17 5 L 8 10 L 17 15 Z"),
-                18,
+                15,
                 ThemePalette.Text,
                 async () => await media.CommandAsync("previous"),
                 "Önceki parça",
                 "Önceki parça",
-                48,
-                44,
+                34,
+                34,
                 true);
             playIcon = new System.Windows.Shapes.Path
             {
                 Data = Geometry.Parse("M 0 0 L 12 8 L 0 16 Z"),
                 Fill = ThemePalette.PlayInk,
-                Width = 12,
-                Height = 16,
+                Width = 11,
+                Height = 14,
                 Stretch = Stretch.Uniform,
                 RenderTransform = new TranslateTransform(1, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -497,51 +512,60 @@ namespace Widgates
                 async () => await media.CommandAsync("play"),
                 "Oynat / Duraklat",
                 "Oynat veya Duraklat",
-                44,
-                44,
+                40,
+                40,
                 accent: true);
             next = CreateIconButton(
                 Geometry.Parse("M 15 5 L 17 5 L 17 15 L 15 15 Z M 5 5 L 14 10 L 5 15 Z"),
-                18,
+                15,
                 ThemePalette.Text,
                 async () => await media.CommandAsync("next"),
                 "Sonraki parça",
                 "Sonraki parça",
-                48,
-                44,
+                34,
+                34,
                 true);
             retry = CreateTextButton("Yeniden Bağlan", async () => await media.ConnectAsync(), "Windows medyasına yeniden bağlan", "Yeniden Bağlan");
             retry.Visibility = Visibility.Collapsed;
 
             shuffleIcon = TransportIcon("M 1 3 L 4 3 C 8 3 8 13 12 13 L 15 13 M 12 10 L 15 13 L 12 16 M 1 13 L 4 13 C 8 13 8 3 12 3 L 15 3 M 12 0 L 15 3 L 12 6");
-            shuffle = CreateCustomButton(shuffleIcon, async () => await media.CommandAsync("shuffle"), "Karıştır", "Karıştırmayı değiştir", 30, 36, subtle: true);
+            shuffleIcon.Width = shuffleIcon.Height = 13;
+            shuffle = CreateCustomButton(shuffleIcon, async () => await media.CommandAsync("shuffle"), "Karıştır", "Karıştırmayı değiştir", 28, 26, subtle: true);
             repeatIcon = TransportIcon("M 2 7 L 2 5 Q 2 2 5 2 L 14 2 M 11 0 L 14 2 L 11 4 M 14 9 L 14 11 Q 14 14 11 14 L 2 14 M 5 12 L 2 14 L 5 16");
-            repeatBadge = Label("1", 8, Accent, true);
+            repeatIcon.Width = repeatIcon.Height = 13;
+            repeatBadge = Label("1", 7.5, Accent, true);
             repeatBadge.HorizontalAlignment = HorizontalAlignment.Center;
             repeatBadge.Visibility = Visibility.Collapsed;
             var repeatContent = new Grid(); repeatContent.Children.Add(repeatIcon); repeatContent.Children.Add(repeatBadge);
-            repeat = CreateCustomButton(repeatContent, async () => await media.CommandAsync("repeat"), "Tekrarlama", "Tekrarlama modunu değiştir", 30, 36, subtle: true);
-            restart = CreateCustomButton(TransportIcon("M 3 5 A 6 6 0 1 1 2 11 M 3 1 L 3 5 L 7 5"),
-                async () => await media.CommandAsync("restart"), "Baştan oynat", "İçeriği baştan oynat", 30, 36, subtle: true);
-            controls.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            controls.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            primaryControls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            repeat = CreateCustomButton(repeatContent, async () => await media.CommandAsync("repeat"), "Tekrarlama", "Tekrarlama modunu değiştir", 28, 26, subtle: true);
+            var restartIcon = TransportIcon("M 3 5 A 6 6 0 1 1 2 11 M 3 1 L 3 5 L 7 5");
+            restartIcon.Width = restartIcon.Height = 13;
+            restart = CreateCustomButton(restartIcon,
+                async () => await media.CommandAsync("restart"), "Baştan oynat", "İçeriği baştan oynat", 28, 26, subtle: true);
+
+            primaryControls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             primaryControls.Children.Add(previous); primaryControls.Children.Add(play); primaryControls.Children.Add(next);
-            Grid.SetColumn(primaryControls, 1); controls.Children.Add(primaryControls);
-            shuffle.HorizontalAlignment = HorizontalAlignment.Left;
-            shuffle.VerticalAlignment = VerticalAlignment.Center;
-            controls.Children.Add(shuffle);
-            extraControls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            extraControls.Children.Add(repeat); extraControls.Children.Add(restart);
-            Grid.SetColumn(extraControls, 2); controls.Children.Add(extraControls);
+            controls.Children.Add(primaryControls);
+
+            extraControls = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            extraControls.Children.Add(shuffle); extraControls.Children.Add(repeat); extraControls.Children.Add(restart);
             foreach (var control in new UIElement[] { previous, play, next, shuffle, repeat, restart, seekSlider })
                 ToolTipService.SetIsEnabled(control, false);
+
             var volumeControls = new DockPanel { LastChildFill = true };
             muteGlyph = TransportIcon("M 1 6 L 4 6 L 8 2 L 8 14 L 4 10 L 1 10 Z M 11 5 Q 15 8 11 11");
-            muteButton = CreateCustomButton(muteGlyph, async () => await UseVolumeAsync(volume => volume.ToggleMuteAsync()),
-                "Sesi kapat veya aç", "Windows sesini sessize al veya aç", 28, 26, subtle: true);
+            muteGlyph.Width = muteGlyph.Height = 14;
+            muteButton = CreateCustomButton(muteGlyph, async () => await UseVolumeAsync(volume => volume.ToggleMuteAsync(), notifyTaskbar: true),
+                "Sesi kapat veya aç", "Windows sesini sessize al veya aç", 26, 26, subtle: true);
             DockPanel.SetDock(muteButton, Dock.Left); volumeControls.Children.Add(muteButton);
-            volumePercent = Label("—", 11, Muted); volumePercent.Width = 40; volumePercent.TextAlignment = TextAlignment.Right;
+            volumePercent = Label("—", 11, Muted); volumePercent.Visibility = Visibility.Collapsed;
             DockPanel.SetDock(volumePercent, Dock.Right); volumeControls.Children.Add(volumePercent);
             volumeSlider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 2, LargeChange = 10, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
             PopupTheme.ApplySlider(volumeSlider);
@@ -556,10 +580,18 @@ namespace Widgates
             volumeTargetLabel = Label("Sistem sesi", 10, Muted); volumeTargetLabel.TextWrapping = TextWrapping.Wrap; volumeTargetLabel.Visibility = Visibility.Collapsed;
             volumeTargetLabel.Margin = new Thickness(0, 4, 0, 0);
             volumeContent.Children.Add(volumeControls); volumeContent.Children.Add(volumeTargetLabel);
-            volumePanel = new Border { Child = volumeContent, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-                Padding = new Thickness(0, 5, 0, 5), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+            volumePanel = new Border { Child = volumeContent, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0),
+                Padding = new Thickness(0), Margin = new Thickness(0), Visibility = Visibility.Collapsed };
             volumePanel.MouseEnter += async (_, __) => await UseVolumeAsync(volume => volume.ReadAsync());
             volumePanel.GotKeyboardFocus += async (_, __) => await UseVolumeAsync(volume => volume.ReadAsync());
+            volumeDivider = new Border { Height = 1, Background = Stroke, Opacity = 0.5, Margin = new Thickness(0, 4, 0, 8), Visibility = Visibility.Collapsed };
+            controlsRow = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
+            controlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            controlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            controlsRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            controlsRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            controlsRow.Children.Add(playbackControls);
+            controlsRow.Children.Add(volumePanel);
             retry.HorizontalAlignment = HorizontalAlignment.Center;
             retry.Margin = new Thickness(0, 8, 0, 0);
             playerContent.Children.Add(retry);
@@ -653,8 +685,10 @@ namespace Widgates
             expandedLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             panelViewport = new ScrollViewer { Content = panel, BorderThickness = new Thickness(0), Padding = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             expandedLayout.Children.Add(panelViewport);
-            playerFooter = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-            playerFooter.Children.Add(playbackControls); playerFooter.Children.Add(volumePanel);
+            playerFooter = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+            playerFooter.Children.Add(volumeDivider);
+            playerFooter.Children.Add(controlsRow);
+            playerFooter.Children.Add(extraControls);
             clockPanel = CreateClockPanel();
             RenderClockPanel(ClockTools.GetTickCount64());
             playerFooter.Children.Add(clockPanel);
@@ -664,8 +698,15 @@ namespace Widgates
             BindingOperations.SetBinding(expandedLayout, UIElement.OpacityProperty, new Binding("Opacity") { Source = panel });
             shellGrid.Children.Add(expandedLayout);
             InitializeNotifications(); shellGrid.Children.Add(messageView);
+            bevel = new Border { IsHitTestVisible = false };
+            Grid.SetRowSpan(bevel, 2);
+            shellGrid.Children.Add(bevel);
             sheen = new Border { IsHitTestVisible = false };
+            Grid.SetRowSpan(sheen, 2);
             shellGrid.Children.Add(sheen);
+            rimOverlay = new RimOverlayImage();
+            Grid.SetRowSpan(rimOverlay, 2);
+            shellGrid.Children.Add(rimOverlay);
 
             shell = new Border
             {
@@ -682,6 +723,8 @@ namespace Widgates
                 Height = 36,
                 ClipToBounds = true
             };
+            backdrop = GlassBackdrop.Attach(this, shell, () => !closed && settings.Style == SurfaceStyle.LiquidGlass && !HiddenAtRest && !SystemParameters.HighContrast);
+            shell.SizeChanged += (_, __) => UpdateRimOverlay();
             topHoverGap = new Border
             {
                 // A layered window needs nonzero alpha to receive pointer events in the gap.
@@ -716,9 +759,10 @@ namespace Widgates
             {
                 peek.Release();
                 messages.Release();
+                ResumeNotificationProgress();
                 hover.Cancel();
                 if (Mouse.LeftButton == MouseButtonState.Released) CancelTrackSwipe();
-                if (expanded && !pinned && !draggingOut && !sessions.IsDropDownOpen && !applicationMenu.IsOpen && !trackSwipe.Active && !messages.Active && !isDragOver)
+                if (expanded && !pinned && !draggingOut && !sourceDrawerOpen && !trackSwipe.Active && !messages.Active && !isDragOver)
                     collapse.Start();
             };
 
@@ -726,7 +770,7 @@ namespace Widgates
             {
                 if (closed) return;
                 CancelTrackSwipe();
-                if (pinned && !panelState.Persistent && !draggingOut && !sessions.IsDropDownOpen && !applicationMenu.IsOpen)
+                if (pinned && !panelState.Persistent && !draggingOut)
                     ClosePanel();
             };
             PreviewKeyDown += (_, e) =>
@@ -737,16 +781,35 @@ namespace Widgates
                 {
                     CancelTrackSwipe(); mediaApplicationButton.ReleaseMouseCapture(); e.Handled = true;
                 }
-                else if (e.Key == Key.Escape && !sessions.IsDropDownOpen && !applicationMenu.IsOpen)
+                else if (e.Key == Key.Escape && sourceDrawerOpen)
+                {
+                    CloseSourceDrawer(true);
+                    sourceButton.Focus();
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Escape)
                 {
                     ClosePanel();
                     e.Handled = true;
                 }
             };
 
-            shell.ContextMenuOpening += (_, e) => { if (!(e.Source is TextBox)) { e.Handled = true; OpenSettings(); } };
-            IsVisibleChanged += (_, __) => { if (!IsVisible) { applicationMenu.IsOpen = false; CancelTrackSwipe(); if (mixerWindow != null) mixerWindow.Close(); } };
-            shell.MouseRightButtonUp += (_, e) => { if (!clockPanel.IsMouseOver) { e.Handled = true; OpenSettings(); } };
+            shell.ContextMenuOpening += (_, e) =>
+            {
+                if (messages.Active && (!expanded || messageView.IsMouseOver)) { e.Handled = true; return; }
+                if (!(e.Source is TextBox)) { e.Handled = true; OpenSettings(); }
+            };
+            IsVisibleChanged += (_, __) => { if (!IsVisible) { CloseSourceDrawer(false); CancelTrackSwipe(); if (mixerWindow != null) mixerWindow.Close(); } };
+            shell.MouseRightButtonUp += (_, e) =>
+            {
+                if (messages.Active && (!expanded || messageView.IsMouseOver))
+                {
+                    e.Handled = true;
+                    messages.Expire();
+                    return;
+                }
+                if (!clockPanel.IsMouseOver) { e.Handled = true; OpenSettings(); }
+            };
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
             SystemEvents.TimeChanged += OnClockTimeChanged;
             SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
@@ -758,21 +821,23 @@ namespace Widgates
                 InitializePlacement();
                 if (placement != null)
                     placement.Reposition();
+                QueueTaskbarIslandStartup();
                 UpdateVisibility();
                 await media.ConnectAsync();
             };
             Closing += (_, e) =>
             {
                 if (shellServices && !exitConfirmed) { e.Cancel = true; Dispatcher.BeginInvoke(new Action(RequestExit)); return; }
-                SaveStopwatch(ClockTools.GetTickCount64());
                 closed = true;
+                ShutdownTaskbarIsland();
+                SaveStopwatch(ClockTools.GetTickCount64());
                 if (nativePip != null) nativePip.Dispose();
                 if (pictureInPicture != null) pictureInPicture.Dispose();
                 pipPlacement.Track(null);
                 if (mixerWindow != null) mixerWindow.Close(); audioMirror.Dispose();
                 if (bannerRouting != null) bannerRouting.Dispose();
                 appNotifications.Dispose(); messages.Dispose();
-                applicationMenu.IsOpen = false; CancelTrackSwipe();
+                CloseSourceDrawer(false); CancelTrackSwipe();
                 temporaryHide.Dispose(); if (tray != null) tray.Dispose();
                 CloseSettings();
                 SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
@@ -784,9 +849,12 @@ namespace Widgates
                 clockToolsTick.Stop();
                 hover.Dispose(); sleep.Dispose(); peek.Dispose(); if (power != null) power.Dispose();
                 compactMarquee.SetActive(false);
+                compactEqualizer.Stop();
                 media.Dispose();
                 if (placement != null)
                     placement.Dispose();
+                if (backdrop != null)
+                    backdrop.Dispose();
             };
 
             media.Changed += UpdateMedia;
@@ -815,19 +883,22 @@ namespace Widgates
                 ShowSettingsNotice("");
                 return;
             }
-            placement = new DesktopPlacement(this, source, settings.HideInFullscreen);
+            placement = new DesktopPlacement(this, source, settings.HideInFullscreen || settings.TaskbarIsland || settings.WindowsTaskbarHiddenStatus);
             placement.Preference = settings.Dock;
+            placement.BottomBarActive = settings.TaskbarIsland;
             placement.FollowDesktops = settings.FollowDesktops;
             placement.MonitorDevice = settings.MonitorDevice;
             placement.ConfigureRules(settings.AppRules);
             placement.ConfigureHotkeys(settings.Hotkeys);
             placement.MediaHotkeyPressed += async command => await media.CommandAsync(command);
+            placement.SettingsHotkeyPressed += OpenSettings;
+            placement.TaskbarHotkeyPressed += () => { if (taskbarIsland != null) taskbarIsland.RevealFromShortcut(); };
             power = new PowerStateMonitor(source);
             power.Changed += () =>
             {
                 if (closed) return;
                 if (!power.State.RenderAllowed) { media.CancelAutomaticReturn(); peek.Cancel(false); UpdateCompactContent(); if (mixerWindow != null) mixerWindow.Close(); }
-                sleep.CheckDue(); UpdateState(false);
+                sleep.CheckDue(); UpdateState(false); UpdateTaskbarIslandVisibility();
             };
             placement.HotkeyPressed += async () =>
             {
@@ -843,6 +914,7 @@ namespace Widgates
                 finally { restoringDesktop = false; }
             };
             placement.FullscreenChanged += UpdateVisibility;
+            placement.FullscreenChanged += UpdateTaskbarIslandVisibility;
             placement.DesktopChanged += OnDesktopChanged;
             placement.DockChanged += () =>
             {
@@ -861,10 +933,11 @@ namespace Widgates
         private void OnDisplayGeometryChanged()
         {
             if (closed) return;
-            hover.Cancel(); sessions.IsDropDownOpen = false; applicationMenu.IsOpen = false;
+            hover.Cancel(); CloseSourceDrawer(false);
             Width = Math.Min(HostWidth, placement.AvailableSize.Width);
             SizeToContent = SizeToContent.Height;
             UpdateState(false); InvalidateMeasure(); UpdateLayout();
+            if (taskbarIsland != null) taskbarIsland.RefreshGeometry();
         }
 
         private void TogglePinned()
@@ -881,7 +954,7 @@ namespace Widgates
             UpdateVisibility();
             SetExpanded(true);
             Activate();
-            sessions.Focus();
+            sourceButton.Focus();
         }
 
         private void ClosePanel()
@@ -889,6 +962,7 @@ namespace Widgates
             messages.Cancel(false);
             peek.Cancel();
             hover.Cancel();
+            CloseSourceDrawer(false);
             pinned = false;
             panelState.Persistent = false; RefreshPin();
             SetExpanded(false);
@@ -908,7 +982,7 @@ namespace Widgates
                 peek.Cancel(false); UpdateCompactContent(); UpdateState(false);
                 pinned = false;
                 collapse.Stop();
-                sessions.IsDropDownOpen = false;
+                CloseSourceDrawer(false);
                 if (!placement.OwnForeground) CloseSettings();
                 SetExpanded(false);
                 Hide();
@@ -927,6 +1001,7 @@ namespace Widgates
                 placement.Reposition();
             }
             placement.EnsureTopmost();
+            if (backdrop != null) backdrop.Refresh(true);
         }
 
         private void OnDesktopChanged()
@@ -936,7 +1011,7 @@ namespace Widgates
             peek.Cancel(false); UpdateCompactContent(); UpdateState(false);
             pinned = false;
             collapse.Stop();
-            sessions.IsDropDownOpen = false;
+            CloseSourceDrawer(false);
             CloseSettings();
             if (!draggingOut)
             {
@@ -944,6 +1019,8 @@ namespace Widgates
                 SetExpanded(false);
             }
             UpdateVisibility();
+            if (backdrop != null) backdrop.ReassertDesktop();
+            if (taskbarIsland != null) taskbarIsland.OnDesktopChanged();
         }
 
         private void SetExpanded(bool value)
@@ -961,7 +1038,7 @@ namespace Widgates
             volumePanel.Visibility = value && settings.ScrollVolume ? Visibility.Visible : Visibility.Collapsed;
             if (!value)
             {
-                applicationMenu.IsOpen = false;
+                CloseSourceDrawer(false);
                 volumePanel.Visibility = Visibility.Collapsed;
                 scrubbing = false;
                 seekSession = null;
@@ -1000,7 +1077,7 @@ namespace Widgates
         private void OnShellMouseEnter()
         {
             collapse.Stop();
-            if (messages.Active) { messages.Hold(); return; }
+            if (messages.Active) { messages.Hold(); PauseNotificationProgress(); return; }
             if (peek.Active) { peek.Hold(); return; }
             if (!expanded && panelState.CanHover(Suppressed, temporaryHide.Active) && (settings.OpenOnHover || settings.EdgeOnly)) hover.Request(settings.HoverDelayMs);
         }
@@ -1029,8 +1106,8 @@ namespace Widgates
             if (messages.Active && !expanded) { ReleaseExpansionLayout(); RenderNotification(animate); return; }
             double inlineHeight = messages.Active ? RenderInlineNotification() : 0;
             if (!messages.Active) HideNotificationView(animate);
-            shell.BorderThickness = hidden ? new Thickness(0) : FloatingMode ? new Thickness(SystemParameters.HighContrast || settings.Style == SurfaceStyle.LiquidGlass ? 1 : 0) : DockLayout.Outline(dockEdge);
-            if (!expanded) { applicationMenu.IsOpen = false; CancelTrackSwipe(); }
+            shell.BorderThickness = hidden ? new Thickness(0) : FloatingMode ? new Thickness(settings.Style != SurfaceStyle.Solid || SystemParameters.HighContrast ? 1 : 0) : DockLayout.Outline(dockEdge);
+            if (!expanded) { CloseSourceDrawer(false); CancelTrackSwipe(); }
             double targetWidth;
             double targetHeight;
             CornerRadius targetRadius;
@@ -1067,11 +1144,24 @@ namespace Widgates
                 targetRadius = FloatingMode ? new CornerRadius(targetHeight / 2) : DockLayout.Corners(dockEdge, 18);
             }
 
+            bool liquidShell = settings.Style == SurfaceStyle.LiquidGlass && !SystemParameters.HighContrast;
             shell.Background = hidden ? (SystemParameters.HighContrast ? SystemColors.WindowTextBrush : settings.EdgeOnly ? Muted : EdgeHitArea) : material.Background;
             shell.BorderBrush = hidden ? Brushes.Transparent : (isDragOver ? Accent : material.Edge);
             shell.Opacity = hidden && settings.EdgeOnly && !SystemParameters.HighContrast ? 0.5 : 1;
+            bevel.BorderBrush = liquidShell ? material.BevelGlow : Brushes.Transparent;
+            bevel.BorderThickness = !liquidShell ? new Thickness(0) : FloatingMode ? new Thickness(3.5)
+                : new Thickness(3.5, dockEdge == DockEdge.Top ? 0 : 3.5, 3.5, dockEdge == DockEdge.Bottom ? 0 : 3.5);
+            bevel.Visibility = hidden || !liquidShell ? Visibility.Collapsed : Visibility.Visible;
             sheen.Background = material.Highlight;
+            sheen.BorderBrush = liquidShell ? material.InnerRim : Brushes.Transparent;
+            sheen.BorderThickness = new Thickness(liquidShell ? 1 : 0);
             sheen.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
+            volumePanel.Background = Brushes.Transparent;
+            volumePanel.BorderBrush = Brushes.Transparent;
+            volumePanel.BorderThickness = new Thickness(0);
+            volumePanel.CornerRadius = new CornerRadius(0);
+            volumePanel.Padding = new Thickness(0);
+            if (volumeDivider != null) volumeDivider.Background = Stroke;
             shell.ToolTip = hidden ? "Tıklayın veya " + settings.PanelHotkey + " ile açın" : null;
             AutomationProperties.SetName(shell, hidden ? "Morf'u aç" : "Morf paneli");
             if (hidden)
@@ -1080,7 +1170,10 @@ namespace Widgates
                 targetHeight = settings.EdgeOnly ? 3 : 4;
                 targetRadius = new CornerRadius(0);
             }
-            sheen.CornerRadius = targetRadius;
+            var insetRadius = InsetCornerRadius(targetRadius, 1);
+            bevel.CornerRadius = insetRadius;
+            sheen.CornerRadius = insetRadius;
+            UpdateRimOverlay(targetWidth, targetHeight, targetRadius);
 
             bool opening = expanded && !stateExpanded;
             bool unchanged = stateWidth == targetWidth && stateHeight == targetHeight && stateExpanded == expanded;
@@ -1106,11 +1199,12 @@ namespace Widgates
                 compact.Visibility = expanded || hidden ? Visibility.Collapsed : Visibility.Visible;
                 panel.Opacity = expanded ? 1 : 0;
                 panel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+                if (backdrop != null) backdrop.Refresh();
                 return;
             }
 
             shell.CornerRadius = targetRadius;
-            if (unchanged) return;
+            if (unchanged) { if (backdrop != null) backdrop.Refresh(); return; }
 
             var duration = TimeSpan.FromMilliseconds(220);
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -1207,51 +1301,99 @@ namespace Widgates
             expandedLayout.VerticalAlignment = VerticalAlignment.Stretch;
         }
 
-        private void UpdateSourcePicker()
+        private void ToggleSourceDrawer()
         {
-            // Keep an open list stable under metadata/session event bursts.
-            if (closed || sessions.IsDropDownOpen) return;
-            syncingSessions = true;
-            if (!ReferenceEquals(sessionSnapshot, media.Sessions))
+            if (closed || !expanded) return;
+            if (sourceDrawerOpen) { CloseSourceDrawer(true); return; }
+            sourceDrawerOpen = true;
+            RebuildSourceDrawerItems();
+            sourceDrawer.Visibility = Visibility.Visible;
+            collapse.Stop();
+            panel.UpdateLayout();
+            UpdateState(true);
+        }
+
+        private void CloseSourceDrawer(bool updateLayout)
+        {
+            if (!sourceDrawerOpen && sourceDrawer.Visibility == Visibility.Collapsed) return;
+            sourceDrawerOpen = false;
+            sourceDrawer.Visibility = Visibility.Collapsed;
+            if (updateLayout && expanded && !closed)
             {
-                sessions.Items.Clear();
-                sessions.Items.Add(new ComboBoxItem { Content = "Otomatik takip", ToolTip = "Yeni çalmaya başlayan kaynağı otomatik izle" });
-                PopupTheme.DelayTooltip((ComboBoxItem)sessions.Items[0]);
-                foreach (var session in media.Sessions)
-                    sessions.Items.Add(new ComboBoxItem { Content = MediaSourceNames.Friendly(session.SourceAppUserModelId), Tag = session });
-                sessionSnapshot = media.Sessions;
+                panel.UpdateLayout();
+                UpdateState(true);
             }
-            foreach (var item in sessions.Items.Cast<ComboBoxItem>().Where(choice => choice.Tag is Session))
+        }
+
+        private void RebuildSourceDrawerItems()
+        {
+            sourceSessionList.Children.Clear();
+            bool autoSelected = !media.HasPreference;
+            sourceSessionList.Children.Add(CreateSourceChoiceRow("Otomatik takip", "Yeni çalmaya başlayan kaynağı otomatik izle", autoSelected, () =>
             {
-                var session = (Session)item.Tag;
+                media.Select(null);
+                CloseSourceDrawer(true);
+            }));
+            foreach (var session in media.Sessions)
+            {
+                var captured = session;
                 string name = MediaSourceNames.Friendly(session.SourceAppUserModelId);
                 var sameName = media.Sessions.Where(sourceSession => MediaSourceNames.Friendly(sourceSession.SourceAppUserModelId) == name).ToArray();
                 if (sameName.Length > 1) name += " · " + (Array.IndexOf(sameName, session) + 1);
-                item.Content = name + (media.IsSessionPlaying(session) ? " · Çalıyor" : "");
-                item.ToolTip = item.Content + " · Bu kaynağı sabit tut";
-                PopupTheme.DelayTooltip(item);
+                string label = name + (media.IsSessionPlaying(session) ? " · Çalıyor" : "");
+                bool selected = media.HasPreference && Equals(session, media.Active);
+                sourceSessionList.Children.Add(CreateSourceChoiceRow(label, label + " · Bu kaynağı sabit tut", selected, () =>
+                {
+                    media.Select(captured);
+                    CloseSourceDrawer(true);
+                }));
             }
-            sessions.SelectedIndex = 0;
-            if (media.HasPreference)
+        }
+
+        private Button CreateSourceChoiceRow(string title, string tooltip, bool selected, Action action)
+        {
+            var row = new DockPanel { LastChildFill = true };
+            var dot = new Ellipse
             {
-                var item = sessions.Items.Cast<ComboBoxItem>().FirstOrDefault(choice => Equals(choice.Tag, media.Active));
-                if (item != null)
-                    sessions.SelectedItem = item;
-            }
-            syncingSessions = false;
-            sessions.IsEnabled = media.Sessions.Count > 0;
-            sessions.Visibility = media.Sessions.Count > 0 ? Visibility.Visible : Visibility.Hidden;
+                Width = 6,
+                Height = 6,
+                Fill = selected ? Accent : Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            DockPanel.SetDock(dot, Dock.Left);
+            row.Children.Add(dot);
+            var text = Label(title, 12, selected ? ThemePalette.Text : Muted, selected);
+            row.Children.Add(text);
+            var button = CreateCustomButton(row, action, tooltip, title, double.NaN, 30, subtle: true);
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Padding = new Thickness(6, 0, 8, 0);
+            button.Margin = new Thickness(0, 1, 0, 1);
+            return button;
+        }
+
+        private void UpdateSourcePicker()
+        {
+            if (closed) return;
+            if (!ReferenceEquals(sessionSnapshot, media.Sessions))
+                sessionSnapshot = media.Sessions;
+            if (sourceDrawerOpen) RebuildSourceDrawerItems();
             string identity = media.Active == null ? "" : media.Active.SourceAppUserModelId;
             if (sourceIconIdentity != identity)
             {
                 sourceIconIdentity = identity;
+                sourceButtonIcon.Children.Clear();
                 MediaApplication known;
-                sessions.Tag = MediaAppLauncher.TryIdentify(identity, out known) ? ApplicationIcon(known, 18) : SourceIcon(identity);
+                sourceButtonIcon.Children.Add(MediaAppLauncher.TryIdentify(identity, out known) ? ApplicationIcon(known, 18) : SourceIcon(identity));
             }
-            string sourceName = media.Active == null ? "Medya kaynağı" : MediaSourceNames.Friendly(identity);
-            sessions.ToolTip = sourceName + (media.HasPreference ? " · Kaynak sabit" : " · Otomatik takip");
-            AutomationProperties.SetName(sessions, sourceName + " · Medya kaynağı seç");
-            AutomationProperties.SetHelpText(sessions, (string)sessions.ToolTip);
+            string sourceName = media.Active == null ? "Kaynaklar" : MediaSourceNames.Friendly(identity);
+            sourceButtonLabel.Text = sourceName;
+            sourceButton.ToolTip = media.Active == null
+                ? "Medya kaynakları ve uygulamalar"
+                : sourceName + (media.HasPreference ? " · Kaynak sabit" : " · Otomatik takip");
+            AutomationProperties.SetName(sourceButton, sourceName + " · Medya kaynağı seç");
+            AutomationProperties.SetHelpText(sourceButton, (string)sourceButton.ToolTip);
         }
 
         private void UpdateMedia()
@@ -1273,7 +1415,7 @@ namespace Widgates
             UpdatePictureInPictureAction();
             mediaTitle.Text = hasTrack ? media.Title : (isPlaying ? "Oynatılıyor" : "Medya bekleniyor");
             string detail = string.IsNullOrWhiteSpace(media.Artist) ? source : media.Artist;
-            mediaArtist.Text = string.IsNullOrWhiteSpace(detail) ? "Bir müzik uygulamasında oynatmayı başlatın" : detail;
+            mediaArtist.Text = string.IsNullOrWhiteSpace(detail) ? "Bir uygulama seçin veya oynatmayı başlatın" : detail;
             mediaArtist.TextWrapping = string.IsNullOrWhiteSpace(detail) ? TextWrapping.Wrap : TextWrapping.NoWrap;
             mediaNotice.Visibility = Visibility.Collapsed;
             mediaNotice.Text = string.IsNullOrWhiteSpace(media.Notice) ? "" : media.Notice;
@@ -1321,6 +1463,8 @@ namespace Widgates
                 ? "Tekrarlama kapalı · tek parçayı tekrarla" : repeatMode == Windows.Media.MediaPlaybackAutoRepeatMode.Track ? "Tek parça tekrarı · listeyi tekrarla" : "Liste tekrarı · kapat";
             restart.IsEnabled = !media.Busy && capabilities != null && capabilities.IsPlaybackPositionEnabled && media.Timeline != null && media.Timeline.Seekable;
             restart.Visibility = capabilities != null && capabilities.IsPlaybackPositionEnabled && media.Timeline != null && media.Timeline.Seekable ? Visibility.Visible : Visibility.Collapsed;
+            bool hasExtraControls = shuffle.Visibility == Visibility.Visible || repeat.Visibility == Visibility.Visible || restart.Visibility == Visibility.Visible;
+            extraControls.Visibility = hasExtraControls ? Visibility.Visible : Visibility.Collapsed;
             if (scrubbing && !Equals(seekSession, media.Active)) { scrubbing = false; seekSession = null; }
             UpdateTimelineDisplay();
             UpdateApplicationPanel();
@@ -1335,20 +1479,44 @@ namespace Widgates
             bool empty = media.Active == null && string.IsNullOrWhiteSpace(media.Title);
             applicationPanel.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             playbackControls.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+            if (empty) extraControls.Visibility = Visibility.Collapsed;
         }
         private async System.Threading.Tasks.Task OpenMediaApplicationAsync(MediaApplication application)
         {
             if (closed) return;
             if (!applicationPanel.IsEnabled) return;
-            applicationMenu.IsOpen = false;
+            CloseSourceDrawer(false);
             applicationPanel.IsEnabled = false;
-            launchButton.IsEnabled = false;
+            sourceLauncherRow.IsEnabled = false;
             try
             {
                 string message = await applicationLauncher.OpenAsync(application);
                 if (!closed) { ShowSettingsNotice(message); UpdateState(false); }
             }
-            finally { if (!closed) { applicationPanel.IsEnabled = true; launchButton.IsEnabled = true; } }
+            finally { if (!closed) { applicationPanel.IsEnabled = true; sourceLauncherRow.IsEnabled = true; } }
+        }
+
+        private void UpdateEqualizerColor()
+        {
+            ImageSource thumb = media.Thumbnail;
+            bool light = ThemePalette.IsLight;
+            if (!ReferenceEquals(equalizerAccentSource, thumb) || equalizerAccentLight != light || equalizerAccentBrush == null)
+            {
+                equalizerAccentSource = thumb;
+                equalizerAccentLight = light;
+                Color? extracted = SystemParameters.HighContrast ? null : ArtworkAccent.Extract(thumb, light);
+                if (extracted.HasValue)
+                {
+                    var brush = new SolidColorBrush(extracted.Value);
+                    brush.Freeze();
+                    equalizerAccentBrush = brush;
+                }
+                else
+                {
+                    equalizerAccentBrush = ThemePalette.Accent;
+                }
+            }
+            compactEqualizer.SetBrush(equalizerAccentBrush);
         }
 
         private void UpdateCompactContent() { RenderCompactContent(media.IsPlaying); }
@@ -1366,7 +1534,9 @@ namespace Widgates
             double width = peek.Active ? Math.Max(240, settings.CompactWidth) : settings.CompactWidth;
             compact.Height = peek.Active ? 48 : 36;
             double clockWidth = showClockTools && playing ? CompactClockIconWidth : 0;
-            compactMarquee.Width = hasMedia ? width - (showShelf ? 88 : 72) - clockWidth : showShelf ? 62 : 0;
+            double eqWidth = hasMedia ? 31 : 0;
+            double shelfWidth = hasMedia && showShelf ? 28 : 0;
+            compactMarquee.SetViewportWidth(hasMedia ? Math.Max(40, width - 43 - eqWidth - shelfWidth - clockWidth) : showShelf ? 62 : 0);
             compactMarquee.Visibility = hasMedia || showShelf ? Visibility.Visible : Visibility.Collapsed;
             compactArtist.Text = peek.Active ? MediaNotification.Detail(media.Artist, media.Album)
                 : string.IsNullOrWhiteSpace(media.Artist) ? "" : media.Artist;
@@ -1380,6 +1550,8 @@ namespace Widgates
             compactCoverBorder.Visibility = hasMedia && media.Thumbnail != null ? Visibility.Visible : Visibility.Collapsed;
             compactMusicFallback.Visibility = hasMedia && media.Thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
             compactDot.Visibility = hasMedia ? Visibility.Collapsed : Visibility.Visible;
+            compactEqualizer.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
+            if (hasMedia) UpdateEqualizerColor();
             ConfigureCompactClockTools(showClockTools, playing);
         }
 
@@ -1594,13 +1766,16 @@ namespace Widgates
             var toggleTemplate = new ControlTemplate(typeof(System.Windows.Controls.Primitives.ToggleButton));
             var toggleBorder = new FrameworkElementFactory(typeof(Border));
             toggleBorder.Name = "SourceSurface";
-            toggleBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-            toggleBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+            toggleBorder.SetValue(Border.BackgroundProperty, sourceHeader ? (object)Brushes.Transparent : ThemePalette.Button);
+            toggleBorder.SetValue(Border.BorderBrushProperty, sourceHeader ? (object)Brushes.Transparent : ThemePalette.Stroke);
+            toggleBorder.SetValue(Border.BorderThicknessProperty, new Thickness(sourceHeader ? 0 : 1));
+            toggleBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(sourceHeader ? 8 : 11));
             toggleTemplate.VisualTree = toggleBorder;
             foreach (var property in new[] { UIElement.IsMouseOverProperty, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty })
             {
                 var hover = new Trigger { Property = property, Value = true };
                 hover.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Hover, "SourceSurface"));
+                if (!sourceHeader) hover.Setters.Add(new Setter(Border.BorderBrushProperty, ThemePalette.StrokeHover, "SourceSurface"));
                 toggleTemplate.Triggers.Add(hover);
             }
             toggle.SetValue(Control.TemplateProperty, toggleTemplate);
@@ -1640,11 +1815,11 @@ namespace Widgates
             }
             popup.SetValue(System.Windows.Controls.Primitives.Popup.IsOpenProperty, new TemplateBindingExtension(ComboBox.IsDropDownOpenProperty));
             var popupBorder = new FrameworkElementFactory(typeof(Border));
-            popupBorder.SetValue(Border.BackgroundProperty, CardBg);
-            popupBorder.SetValue(Border.BorderBrushProperty, Stroke);
+            popupBorder.SetValue(Border.BackgroundProperty, ThemePalette.PopupCard);
+            popupBorder.SetValue(Border.BorderBrushProperty, ThemePalette.PopupBorder);
             popupBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            popupBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
-            popupBorder.SetValue(Border.PaddingProperty, new Thickness(4));
+            popupBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
+            popupBorder.SetValue(Border.PaddingProperty, new Thickness(5));
             if (sourceHeader) popupBorder.SetValue(FrameworkElement.WidthProperty, 220.0);
             else popupBorder.SetValue(FrameworkElement.MinWidthProperty, new TemplateBindingExtension(FrameworkElement.ActualWidthProperty));
             var scroll = new FrameworkElementFactory(typeof(ScrollViewer));
@@ -1660,6 +1835,19 @@ namespace Widgates
             focus.Setters.Add(new Setter(UIElement.OpacityProperty, 0.85));
             template.Triggers.Add(focus);
             picker.Template = template;
+            GlassBackdrop pickerBackdrop = null;
+            picker.DropDownOpened += (_, __) =>
+            {
+                if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; }
+                if (!ThemePalette.IsLiquidGlass) return;
+                var pop = picker.Template.FindName("PART_Popup", picker) as System.Windows.Controls.Primitives.Popup;
+                var surface = pop == null ? null : pop.Child as Border;
+                var src = surface == null ? null : PresentationSource.FromVisual(surface) as HwndSource;
+                if (surface == null || src == null || src.Handle == IntPtr.Zero) return;
+                pickerBackdrop = GlassBackdrop.AttachPopupSurface(src, surface, () => ThemePalette.IsLiquidGlass);
+            };
+            picker.DropDownClosed += (_, __) => { if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; } };
+            picker.Unloaded += (_, __) => { if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; } };
 
             var itemStyle = new Style(typeof(ComboBoxItem));
             itemStyle.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 34.0));
@@ -1669,8 +1857,8 @@ namespace Widgates
             var itemBorder = new FrameworkElementFactory(typeof(Border));
             itemBorder.Name = "Choice";
             itemBorder.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-            itemBorder.SetValue(Border.BackgroundProperty, CardBg);
-            itemBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            itemBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            itemBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
             itemBorder.SetValue(UIElement.ClipToBoundsProperty, true);
             if (sourceHeader)
             {
@@ -1775,7 +1963,8 @@ namespace Widgates
             finally { openingSettings = false; }
             if (closed) return;
             var window = new SettingsWindow(settings, new SettingsActions { Apply = ApplySettings, SelectTheme = SelectTheme,
-                ConfigureStartupAsync = ConfigureStartupAsync, Exit = () => { exitConfirmed = true; Close(); }, RefreshApplication = RefreshApplicationAsync, ShelfCount = () => shelf.Paths.Count,
+                ConfigureStartupAsync = ConfigureStartupAsync, ConfigureTaskbarIsland = ConfigureTaskbarIsland, SyncTaskbarPins = SyncTaskbarPins,
+                Exit = () => { exitConfirmed = true; Close(); }, RefreshApplication = RefreshApplicationAsync, ShelfCount = () => shelf.Paths.Count,
                 MotionAllowed = () => !LightMode && (power == null || power.State.RenderAllowed),
                 HideTemporarily = HideTemporarily, ConfigureHotkeys = ConfigureHotkeys, ResetAsync = ResetDefaultsAsync,
                 Diagnostics = Diagnostics, CopyDiagnostics = CopyDiagnostics, StartSleep = minutes => sleep.Start(minutes), CancelSleep = () => sleep.Cancel(),
@@ -1832,8 +2021,10 @@ namespace Widgates
         {
             if (placement == null) { ShowSettingsNotice("Kısayollar pencere hazır olduğunda değiştirilebilir."); return false; }
             if (!placement.ConfigureHotkeys(values)) { ShowSettingsNotice(placement.HotkeyFailure); return false; }
-            var parsed = new HotkeyBinding[4]; for (int i = 0; i < 4; i++) HotkeyBinding.TryParse(values[i], out parsed[i]);
+            var parsed = new HotkeyBinding[HotkeySet.Titles.Length];
+            for (int i = 0; i < parsed.Length; i++) HotkeyBinding.TryParse(i < values.Length ? values[i] : "", out parsed[i]);
             settings.PanelHotkey = parsed[0].Text; settings.PlayHotkey = parsed[1].Text; settings.PreviousHotkey = parsed[2].Text; settings.NextHotkey = parsed[3].Text;
+            settings.SettingsHotkey = parsed[4].Text; settings.TaskbarHotkey = parsed[5].Text;
             shortcutWarning = ""; SaveSettings(); return true;
         }
 
@@ -1846,12 +2037,14 @@ namespace Widgates
                 if (placement != null) placement.ConfigureHotkeys(previous.Hotkeys);
                 ShowStartupFailure(); return false;
             }
+            bool taskbarRestored = CloseTaskbarIsland();
             settings.CopyFrom(defaults); sleep.Cancel(); audioMirror.Stop(); shortcutWarning = "";
             media.CancelAutomaticReturn(); peek.Cancel(false);
             bool themeSaved = ThemePalette.Select(ThemePreference.System);
             bool preferencesSaved = settings.Save(WidgetSettings.DefaultPath);
             ApplySettings(false);
-            ShowSettingsNotice(themeSaved && preferencesSaved ? "Varsayılan ayarlar uygulandı. Geçici dosya rafı korundu." : "Varsayılanlar bu oturumda uygulandı; bazı tercihler kaydedilemedi.");
+            ShowSettingsNotice(!taskbarRestored ? TaskbarIslandFeature.RestoreNotice : themeSaved && preferencesSaved
+                ? "Varsayılan ayarlar uygulandı. Geçici dosya rafı korundu." : "Varsayılanlar bu oturumda uygulandı; bazı tercihler kaydedilemedi.");
             return true;
         }
 
@@ -1898,6 +2091,26 @@ namespace Widgates
             catch (System.Runtime.InteropServices.ExternalException) { ShowSettingsNotice("Pano meşgul; yeniden deneyebilirsiniz."); }
         }
 
+        internal static CornerRadius InsetCornerRadius(CornerRadius radius, double inset)
+        {
+            return new CornerRadius(
+                radius.TopLeft > inset ? radius.TopLeft - inset : 0,
+                radius.TopRight > inset ? radius.TopRight - inset : 0,
+                radius.BottomRight > inset ? radius.BottomRight - inset : 0,
+                radius.BottomLeft > inset ? radius.BottomLeft - inset : 0);
+        }
+
+        private void UpdateRimOverlay()
+        {
+            UpdateRimOverlay(shell.ActualWidth, shell.ActualHeight, shell.CornerRadius);
+        }
+
+        private void UpdateRimOverlay(double width, double height, CornerRadius radius)
+        {
+            bool active = !closed && !HiddenAtRest && settings.Style == SurfaceStyle.LiquidGlass && !SystemParameters.HighContrast;
+            LiquidGlassRim.Update(rimOverlay, width, height, radius, !ThemePalette.IsLight, active);
+        }
+
         private void ApplySettings(bool save)
         {
             if (closed) { if (save) SaveSettings(); return; }
@@ -1916,6 +2129,12 @@ namespace Widgates
             appNotifications.Configure(settings.WindowsNotifications);
             if (tray != null) tray.SetEnabled(settings.ShowTrayIcon);
             if (!settings.PeekTrackChanges) peek.Cancel(false);
+            pinButton.Visibility = settings.ShowPinButton ? Visibility.Visible : Visibility.Collapsed;
+            if (!settings.ShowPinButton && panelState.Persistent)
+            {
+                panelState.Persistent = false;
+                RefreshPin();
+            }
             UpdateCompactContent();
             volumeButton.Visibility = Visibility.Visible;
             SynchronizeVolumeTarget();
@@ -1924,14 +2143,17 @@ namespace Widgates
             settings.Opacity = WidgetSettings.ClampOpacity(settings.Opacity);
             settings.LiquidTransparency = WidgetSettings.ClampLiquidTransparency(settings.LiquidTransparency);
             settings.GlassStrength = WidgetSettings.ClampStrength(settings.GlassStrength);
+            ThemePalette.ApplySurface(settings.Style, settings.LiquidTransparency);
+            UpdateEqualizerColor();
             settings.HoverDelayMs = Math.Max(0, Math.Min(1000, settings.HoverDelayMs));
-            settings.CompactWidth = Math.Max(150, Math.Min(260, settings.CompactWidth));
+            settings.CompactWidth = Math.Max(150, Math.Min(280, settings.CompactWidth));
             hover.Cancel();
             if (placement != null)
             {
                 placement.Preference = settings.Dock;
+                placement.BottomBarActive = settings.TaskbarIsland;
                 placement.FollowDesktops = settings.FollowDesktops;
-                placement.TrackFullscreen = settings.HideInFullscreen;
+                placement.TrackFullscreen = settings.HideInFullscreen || settings.TaskbarIsland || settings.WindowsTaskbarHiddenStatus;
                 placement.MonitorDevice = settings.MonitorDevice;
                 placement.ConfigureRules(settings.AppRules);
                 placement.Reposition();
@@ -1939,6 +2161,8 @@ namespace Widgates
             else dockEdge = DockLayout.Resolve(settings.Dock, TaskbarEdge.Bottom);
             UpdateState(false);
             UpdateVisibility();
+            ApplyTaskbarIsland();
+            if (mixerWindow != null && MaterialSurface.IsTintable(settings.Style)) mixerWindow.ApplyWindowMaterial();
             if (save) SaveSettings();
         }
 
@@ -1978,6 +2202,7 @@ namespace Widgates
             }
             compactMarquee.SetActive(visible && !messages.Active && !LightMode && !expanded && !HiddenAtRest && settings.ScrollTitles && media.IsPlaying);
             bool compactVisible = visible && !messages.Active && !expanded && !HiddenAtRest;
+            compactEqualizer.SetState(media.IsPlaying, compactVisible && SystemParameters.ClientAreaAnimation, LightMode);
             UpdateClockTools(visible, compactVisible);
             UpdateIdleClock(compactVisible);
             bool ticking = visible && expanded && settings.ShowTimeline && media.IsPlaying
@@ -2053,7 +2278,7 @@ namespace Widgates
             if (clockPanel.IsMouseOver) return;
             if (!settings.ScrollVolumeOnWholeIsland && !volumeButton.IsMouseOver && !volumePanel.IsMouseOver) return;
             if (panelViewport.ScrollableHeight > 0 && panelViewport.IsMouseOver && !volumeButton.IsMouseOver && !volumePanel.IsMouseOver) return;
-            if (!settings.ScrollVolume || sessions.IsDropDownOpen || files.IsMouseOver || sessions.IsMouseOver || seekSlider.IsMouseOver || e.Delta == 0) return;
+            if (!settings.ScrollVolume || sourceDrawerOpen || files.IsMouseOver || sourceButton.IsMouseOver || seekSlider.IsMouseOver || e.Delta == 0) return;
             e.Handled = true;
             SynchronizeVolumeTarget();
             if (pendingVolumeTarget != CurrentVolumeTarget) pendingVolumeDelta = 0;
@@ -2068,7 +2293,7 @@ namespace Widgates
                     int delta = pendingVolumeDelta;
                     string target = pendingVolumeTarget;
                     pendingVolumeDelta = 0;
-                    await UseVolumeAsync(volume => volume.AdjustAsync(delta), target);
+                    await UseVolumeAsync(volume => volume.AdjustAsync(delta), target, true);
                 }
             }
             finally { changingVolume = false; }
@@ -2110,6 +2335,7 @@ namespace Widgates
                 {
                     if (closed) return;
                     ThemePalette.Refresh();
+                    ThemePalette.NotifySurfaceChanged();
                     ApplySettings(false);
                     if (settingsWindow != null) settingsWindow.SelectPage(settingsWindow.SelectedPage);
                 }));

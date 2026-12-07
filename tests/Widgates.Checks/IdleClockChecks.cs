@@ -182,17 +182,16 @@ namespace Widgates
                 widget.UpdateLayout();
                 var shell = Field<Border>(widget, "shell");
                 var viewport = Field<ScrollViewer>(widget, "panelViewport");
-                var sessions = Field<ComboBox>(widget, "sessions");
-                var sourceVisibility = sessions.Visibility;
+                var sourceButton = Field<Button>(widget, "sourceButton");
+                var sourceVisibility = sourceButton.Visibility;
                 double playerHeight = shell.ActualHeight;
-                double headerPosition = sessions.TranslatePoint(new Point(), shell).Y;
-                var menu = Field<ContextMenu>(widget, "applicationMenu");
-                var clockItem = menu.Items.Cast<MenuItem>().Single(item => AutomationProperties.GetName(item) == "Geri sayım ve kronometre");
-                Check(menu.Items.Count == 4, "The launch menu keeps three apps and the in-panel clock tools");
-                var appItems = menu.Items.Cast<MenuItem>().Where(item => item != clockItem);
-                Check(appItems.All(item => ((Grid)item.Header).Children.OfType<Image>().Single().Source != null),
-                    "Every app shortcut has a bundled vendor icon before shell icon loading");
-                clockItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                double headerPosition = sourceButton.TranslatePoint(new Point(), shell).Y;
+                var clockToolsButton = Field<Button>(widget, "clockToolsButton");
+                var sourceLauncherRow = Field<DockPanel>(widget, "sourceLauncherRow");
+                var appButtons = sourceLauncherRow.Children.OfType<StackPanel>().Single().Children.OfType<Button>().ToArray();
+                Check(appButtons.Length == 3 && appButtons.All(b => ((Grid)b.Content).Children.OfType<Image>().Single().Source != null),
+                    "Every app shortcut in the inline source drawer has a bundled vendor icon before shell icon loading");
+                Click(clockToolsButton);
                 await Task.Delay(250);
                 widget.UpdateLayout();
                 var clockPanel = Field<Border>(widget, "clockPanel");
@@ -202,13 +201,13 @@ namespace Widgates
                 var reset = Field<Button>(widget, "clockReset");
                 var clockModel = Field<ClockTools>(widget, "clocks");
                 Check(clockPanel.IsVisible && Field<StackPanel>(widget, "playerContent").IsVisible
-                    && ((FrameworkElement)sessions.Parent).IsVisible && sessions.Visibility == sourceVisibility && volumePanel.IsVisible
+                    && ((FrameworkElement)sourceButton.Parent).IsVisible && sourceButton.Visibility == sourceVisibility && volumePanel.IsVisible
                     && clockPanel.TranslatePoint(new Point(), widget).Y >= volumePanel.TranslatePoint(new Point(0, volumePanel.ActualHeight), widget).Y
                     && clockPanel.TranslatePoint(new Point(0, clockPanel.ActualHeight), widget).Y <= widget.ActualHeight + 1
-                    && clockChooser.IsVisible && !ticker.IsEnabled, "The launch menu opens clock controls below volume while keeping the player visible");
+                    && clockChooser.IsVisible && !ticker.IsEnabled, "The header timer button opens clock controls below volume while keeping the player visible");
                 viewport.ScrollToBottom();
                 widget.UpdateLayout();
-                Check(shell.ActualHeight > playerHeight && Math.Abs(sessions.TranslatePoint(new Point(), shell).Y - headerPosition) < 1
+                Check(shell.ActualHeight > playerHeight && Math.Abs(sourceButton.TranslatePoint(new Point(), shell).Y - headerPosition) < 1
                     && viewport.ScrollableHeight == 0 && viewport.VerticalOffset == 0,
                     "Opening the clock expands the top-docked shell downwards and fits the full player without scrolling");
                 if (!SystemParameters.HighContrast)
@@ -216,13 +215,12 @@ namespace Widgates
                     double heightWithTimer = shell.ActualHeight;
                     settings.Style = SurfaceStyle.LiquidGlass; settings.LiquidTransparency = 0.8;
                     Call(widget, "ApplySettings", false);
-                    var clearFill = (SolidColorBrush)clockPanel.Background;
                     settings.LiquidTransparency = 0.55;
                     Call(widget, "ApplySettings", false); widget.UpdateLayout();
-                    Check(((SolidColorBrush)clockPanel.Background).Color.A > clearFill.Color.A
-                        && clockPanel.BorderBrush is LinearGradientBrush && Field<Border>(widget, "clockSheen").Background is LinearGradientBrush
+                    Check(clockPanel.Background == Brushes.Transparent && clockPanel.BorderThickness == new Thickness(0)
+                        && volumePanel.Background == Brushes.Transparent && volumePanel.BorderThickness == new Thickness(0)
                         && Math.Abs(shell.ActualHeight - heightWithTimer) < 1 && viewport.ScrollableHeight == 0,
-                        "Timer glass follows the appearance slider without moving controls or enabling scrolling");
+                        "Timer and volume stay flat without card-inside-card borders across glass levels");
                 }
                 Capture(widget, Path.Combine(output, "clock-tools-setup.png"));
                 var minutes = Field<TextBox>(widget, "clockMinutes");

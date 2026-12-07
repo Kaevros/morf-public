@@ -4,7 +4,7 @@
 
 <h1 align="center">Morf</h1>
 
-<p align="center">Windows için medya denetimleri, uygulama sesleri ve geçici dosya rafı.</p>
+<p align="center">Windows için dinamik medya adası, uygulama sesleri, dosya rafı ve isteğe bağlı görev çubuğu.</p>
 
 <p align="center">
   <a href="README.md">English</a> ·
@@ -14,9 +14,9 @@
   <a href="LICENSE">MIT lisansı</a>
 </p>
 
-Morf, günlük medya ve dosya işlemlerini küçük bir panelde toplar. Paneli aşağıdaki gibi dinamik ada olarak kullanabilir veya ekran kenarına yerleştirebilirsiniz. İşaretçinizle ya da **Ctrl + Alt + M** ile açıp medyayı ve uygulama seslerini yönetin. Dosyaları pencereler arasında kopyalamak için geçici rafa bırakın.
+**Ctrl + Alt + M** ile Morf’u açıp çalan parçayı yönetin, uygulama seslerini ayarlayın veya yerel dosyaları pencereler arasında kopyalayın. Medya adasını serbest konumda kullanabilir veya ekran kenarına yerleştirebilirsiniz. İsteğe bağlı **Görev Adası**, ekranın altına Başlat, Hızlı Ayarlar, bildirimler ve takvim ekler.
 
-**Durum:** `0.3.3-preview`. İlk genel ikili dağıtım hazırlanıyor. İmzalama, antivirüs incelemesi ve kalan cihaz denemeleri [yayın hazırlığında](docs/RELEASING.md) listelenir.
+**`0.3.3-preview`** · Açık depoda kaynak kod ve derleme adımları bulunur. Kurulum paketinin genel dağıtımı [yayın hazırlığında](docs/RELEASING.md) takip edilir.
 
 ## Görünüm
 
@@ -37,7 +37,27 @@ Morf, günlük medya ve dosya işlemlerini küçük bir panelde toplar. Paneli a
   <p><img src="docs/images/settings-light.png" alt="Morf görünüm ayarları" width="840" /></p>
 </details>
 
-Görüntüler mevcut Windows arayüzünden örnek medya ve ses oturumlarıyla üretilmiştir. Uygulama arayüzü Türkçedir.
+Görüntüler Türkçe Morf arayüzünü örnek verilerle gösterir.
+
+## Görev çubuğunu ayarlama
+
+**Ayarlar → Görev Adası** bölümünü açıp ekranın alt kenarını nasıl kullanmak istediğinizi seçin.
+
+| İstediğiniz davranış | Kullanılacak ayar |
+| --- | --- |
+| Windows görev çubuğunu kullanmak ve gizliyken durumu görmek | **Görev Adası** kapalı kalsın. Windows’ta görev çubuğunun otomatik gizlemesini, Morf’ta ise **Windows görev çubuğu gizliyken durum özeti** seçeneğini açın. |
+| Pencere Morf çubuğuyla çakışınca alt kenarı boş bırakmak | **Görev Adası**’nı açıp **Akıllı gizleme**’yi seçin. Çubuğu geri getirmek için fareyi ekranın alt kenarına götürün. |
+| Büyütülmüş pencerelerin Morf çubuğunun üstünde bitmesini sağlamak | **Görev Adası**’nı açıp **Çubuğa yer ayır** seçeneğini seçin. |
+
+Durum özeti, Wi-Fi çekim gücünü veya ağ türünü, saati ve pili gösterir. Her öğe rengini kendi arka planına göre ayarlar. Tıklamalar alttaki uygulamaya gider. Görev çubuğu geri geldiğinde ve bir uygulama tam ekrana geçtiğinde özet gizlenir.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/taskbar-settings-dark.png" alt="Görev Adası ayarları ve üstündeki Windows görev çubuğu durum özeti anahtarı" width="480" /></td>
+    <td align="center"><img src="docs/images/quick-settings-dark.png" alt="Wi-Fi, Bluetooth, ekran, parlaklık ve ses denetimleriyle Morf Hızlı Ayarlar paneli" width="360" /></td>
+  </tr>
+  <tr><td align="center">Görev çubuğu tercihini seçin</td><td align="center">Çubuktan Hızlı Ayarlar’ı açın</td></tr>
+</table>
 
 ## Özellikler
 
@@ -47,7 +67,7 @@ Görüntüler mevcut Windows arayüzünden örnek medya ve ses oturumlarıyla ü
 - **Windows bildirimleri:** uygulama tercihleri, içerik gizleme, okunabilir metin, kaydırarak kapatma ve kaynak uygulamayı açma. WhatsApp sohbeti uygulama içinden seçilir. Canlı bildirimler MSIX sürümü ve Windows izni gerektirir.
 - **Kapalı görünümler:** kapsül, ince çizgi, otomatik gizleme ve dinamik ada. Uygun görünür modlarda boşta saat gösterilir.
 - **Zaman araçları:** oynatıcının altında geri sayım ve kronometre denetimleri, kapalı görünümde sayaç göstergesi. Kronometre yeniden açılışta kayıtlı süresinden duraklatılmış olarak devam etmeye hazırdır; geri sayım mevcut uygulama oturumu boyunca tutulur.
-- **Görünüm ve davranış:** açık/koyu/sistem teması, yüzey saydamlığı, sabitleme, ekran seçimi, uygulama kuralları ve azaltılmış hareket desteği.
+- **Görünüm ve davranış:** açık, koyu ve sistem temaları, renklendirilebilir Cam ve Yumuşak Cam, ayrı Liquid Glass seviyeleri, ekran seçimi ve azaltılmış hareket desteği.
 - **Medya geçişi:** diğer kaynakları isteğe bağlı duraklatma ve Morf'un daha önce duraklattığı müziğe kontrollü dönüş.
 - **Tarayıcı PiP:** **Ayarlar → Medya ve ses** bölümünde PiP’yi etkinleştirin ve **Eklentiyi kur** ile yerel uzantıyı hazırlayın. Standart tarayıcı penceresi, tıklayınca denetimleri gösteren çerçevesiz pencere ve gelişmiş tarayıcı oynatıcısı arasından seçim yapabilirsiniz. [Kurulum ve desteklenen akışlar](browser-extension/README.md)
 
@@ -95,7 +115,7 @@ Kontroller, mevcut kullanıcıya kurulum ve bildirimli MSIX için [derleme belge
 | Paneli kapat | `Esc` |
 | Uygulamadan çık | Ayarlar veya bildirim alanı menüsü; onay gerekir |
 
-Ek medya kısayolları ayarlardan tanımlanabilir. Oyun ve uygulama gizleme kuralları panel açılmasına göre önceliklidir.
+**Ayarlar → Kısayollar** bölümünden oynatma denetimlerine, Ayarlar’a ve Görev Adası’na tuş atayabilirsiniz. Oyun ve uygulama gizleme kuralları panel açılmasına göre önceliklidir.
 
 ## Veriler ve izinler
 

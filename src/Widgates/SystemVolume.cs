@@ -72,7 +72,8 @@ namespace Widgates
         private object enumeratorObject;
         private IDevice device;
         private IEndpointVolume volume;
-        internal WindowsVolumeEndpoint()
+        private IAudioMeter peakMeter;
+        internal WindowsVolumeEndpoint(bool readPeak = false)
         {
             try
             {
@@ -83,8 +84,23 @@ namespace Widgates
                 object endpoint;
                 Marshal.ThrowExceptionForHR(device.Activate(ref id, 23, IntPtr.Zero, out endpoint));
                 volume = (IEndpointVolume)endpoint;
+                if (readPeak)
+                {
+                    id = typeof(IAudioMeter).GUID;
+                    Marshal.ThrowExceptionForHR(device.Activate(ref id, 23, IntPtr.Zero, out endpoint));
+                    peakMeter = (IAudioMeter)endpoint;
+                }
             }
             catch { Dispose(); throw; }
+        }
+        internal float ReadPeak()
+        {
+            bool muted;
+            Marshal.ThrowExceptionForHR(volume.GetMute(out muted));
+            if (muted) return 0;
+            float peak;
+            Marshal.ThrowExceptionForHR(peakMeter.GetPeakValue(out peak));
+            return peak;
         }
         public VolumeState Read()
         {
@@ -98,10 +114,16 @@ namespace Widgates
         public void SetMute(bool muted) { Guid context = Guid.Empty; Marshal.ThrowExceptionForHR(volume.SetMute(muted, ref context)); }
         public void Dispose()
         {
-            Release(volume); Release(device); Release(enumeratorObject);
-            volume = null; device = null; enumeratorObject = null;
+            Release(peakMeter); Release(volume); Release(device); Release(enumeratorObject);
+            peakMeter = null; volume = null; device = null; enumeratorObject = null;
         }
         private static void Release(object value) { if (value != null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value); }
+
+        [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioMeter
+        {
+            [PreserveSig] int GetPeakValue(out float value);
+        }
 
         [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IDeviceEnumerator

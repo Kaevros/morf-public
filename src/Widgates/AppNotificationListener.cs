@@ -30,6 +30,8 @@ namespace Widgates
         internal event Action<ISet<string>> Snapshot;
         internal bool Connected { get { return subscribed; } }
         internal bool ReadingReady { get; private set; }
+        private IReadOnlyList<AppMessage> centerMessages = new AppMessage[0];
+        internal IReadOnlyList<AppMessage> CenterMessages { get { return centerMessages; } }
         internal string Status { get; private set; }
         // Diagnostic metadata only: never include exception messages or notification content.
         internal string LastFailure { get; private set; }
@@ -126,6 +128,7 @@ namespace Widgates
                     var fresh = tracker.Observe(messages);
                     // Offer replacements before pruning so a coalesced conversation keeps its deadline.
                     foreach (var message in fresh) if (Received != null) Received(message);
+                    centerMessages = messages.Take(32).ToArray();
                     if (Snapshot != null) Snapshot(new HashSet<string>(messages.Select(x => x.Key), StringComparer.Ordinal));
                 } while (dirty && !disposed && version == generation);
             }
@@ -158,14 +161,19 @@ namespace Widgates
                 try
                 {
                     string appId = item.AppInfo.AppUserModelId;
-                    string appName = item.AppInfo.DisplayInfo.DisplayName;
+                    var displayInfo = item.AppInfo.DisplayInfo;
+                    string appName = displayInfo.DisplayName;
                     if (string.IsNullOrWhiteSpace(appId) || string.Equals(appId, ownAppId, StringComparison.OrdinalIgnoreCase)) continue;
                     if (SourceRules.ValidId(appId) && (sources.ContainsKey(appId) || sources.Count < 64)) sources[appId] = string.IsNullOrWhiteSpace(appName) ? appId : AppMessage.Clean(appName, 80);
                     var binding = item.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric)
                         ?? (item.Notification.Visual.Bindings != null ? item.Notification.Visual.Bindings.FirstOrDefault() : null);
                     if (binding == null) continue;
                     var message = AppMessage.Create(item.Id, item.CreationTime, binding.GetTextElements().Select(x => x.Text), appId, appName);
-                    if (message != null) messages.Add(message);
+                    if (message != null)
+                    {
+                        message.DisplayInfo = displayInfo;
+                        messages.Add(message);
+                    }
                 }
                 catch { /* A malformed or disappearing toast must not break the subscription. */ }
             }
@@ -185,6 +193,7 @@ namespace Widgates
             if (pending != null) { try { pending.Cancel(); } catch { } }
             if (subscribed) { try { listener.NotificationChanged -= OnChanged; } catch { } }
             subscribed = false; ReadingReady = false; tracker.Reset();
+            centerMessages = new AppMessage[0];
             if (Snapshot != null) Snapshot(new HashSet<string>());
         }
         private void SetStatus(string value) { Status = value; if (Changed != null) Changed(); }

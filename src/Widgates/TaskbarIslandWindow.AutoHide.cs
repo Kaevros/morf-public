@@ -1,0 +1,173 @@
+using System;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Widgates
+{
+    internal sealed partial class TaskbarIslandWindow
+    {
+        private Window revealEdge;
+        private TaskbarStatusWindow statusPeek;
+        private readonly DispatcherTimer edgeDwell = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        private readonly DispatcherTimer hideAfterLeave = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        private Rect barPixels = Rect.Empty;
+        private Rect revealPixels = Rect.Empty;
+        private bool foregroundOverlaps, revealedFromEdge;
+
+        private void InitializeAutoHide()
+        {
+            edgeDwell.Tick += (_, __) =>
+            {
+                edgeDwell.Stop();
+                if (revealEdge == null || !revealEdge.IsMouseOver || !foregroundOverlaps || InFullscreen) return;
+                revealedFromEdge = true;
+                UpdateAutoHide();
+                ScheduleEdgeHide();
+            };
+            hideAfterLeave.Tick += (_, __) =>
+            {
+                hideAfterLeave.Stop();
+                if (IsMouseOver || IsKeyboardFocusWithin || HasTaskbarPanel) return;
+                revealedFromEdge = false;
+                UpdateAutoHide();
+            };
+            MouseEnter += (_, __) => hideAfterLeave.Stop();
+            MouseLeave += (_, __) => ScheduleEdgeHide();
+            Deactivated += (_, __) => ScheduleEdgeHide();
+            startMenu.IsVisibleChanged += (_, __) => ScheduleEdgeHide();
+            calendar.IsVisibleChanged += (_, __) => ScheduleEdgeHide();
+            quickSettings.IsVisibleChanged += (_, __) => ScheduleEdgeHide();
+        }
+
+        private bool HasTaskbarPanel
+        {
+            get { return startMenu.IsVisible || calendar.IsVisible || quickSettings.IsVisible
+                || (trayPanel != null && trayPanel.IsVisible) || (menu != null && menu.IsOpen)
+                || (previewWindow != null && previewWindow.IsVisible); }
+        }
+
+        private void ScheduleEdgeHide()
+        {
+            hideAfterLeave.Stop();
+            if (!closed && foregroundOverlaps && (revealedFromEdge || IsVisible)) hideAfterLeave.Start();
+        }
+
+        private void UpdateAutoHide()
+        {
+            if (closed || tracker == null || monitor == null || InFullscreen || cloaked)
+            {
+                StopAutoHide();
+                return;
+            }
+            IntPtr foreground = TaskbarNativeShell.ForegroundWindow;
+            bool smart = currentSettings != null && !currentSettings.TaskbarReserveSpace;
+            if (!smart || !TaskbarWindows.IsOwnProcess(foreground))
+                foregroundOverlaps = smart && !showingDesktop && !KeepTaskbarDuringTaskView()
+                    && TaskbarWindows.OverlapsTaskbar(TaskbarWindows.ActiveWindow, barPixels);
+            ApplyAutoHideVisibility();
+        }
+
+        private void ApplyAutoHideVisibility()
+        {
+            if (!foregroundOverlaps)
+            {
+                revealedFromEdge = false;
+                hideAfterLeave.Stop();
+            }
+            if (foregroundOverlaps && !revealedFromEdge && !IsMouseOver && !HasTaskbarPanel)
+            {
+                if (IsVisible)
+                {
+                    CloseActionNotice();
+                    ClosePreview();
+                    clockTimer.Stop();
+                    Hide();
+                    backdrop.Refresh();
+                }
+                ShowRevealEdge();
+                UpdateHiddenStatus();
+                return;
+            }
+            if (foregroundOverlaps && IsMouseOver) revealedFromEdge = true;
+            HideRevealEdge();
+            if (statusPeek != null) statusPeek.Dismiss(animate: true);
+            if (IsVisible) return;
+            Show();
+            if (!clockTimer.IsEnabled) UpdateClockAndStatus();
+            backdrop.Refresh(true);
+        }
+
+        private void ShowRevealEdge()
+        {
+            if (barPixels.IsEmpty) return;
+            if (revealEdge == null)
+            {
+                revealEdge = new Window
+                {
+                    Title = "Morf Görev Adası Kenarı", ShowInTaskbar = false, ShowActivated = false, Topmost = true,
+                    WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true,
+                    WindowStartupLocation = WindowStartupLocation.Manual, Focusable = false,
+                    Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
+                };
+                revealEdge.MouseEnter += (_, __) => edgeDwell.Start();
+                revealEdge.MouseLeave += (_, __) => edgeDwell.Stop();
+                revealEdge.SourceInitialized += (_, __) =>
+                {
+                    IntPtr native = new WindowInteropHelper(revealEdge).Handle;
+                    const int exStyle = -20;
+                    SetWindowLong(native, exStyle, GetWindowLong(native, exStyle) | 0x08000080);
+                };
+            }
+            var bounds = new Rect(barPixels.Left, barPixels.Bottom - 2, barPixels.Width, 2);
+            bool changed = !revealEdge.IsVisible || bounds != revealPixels;
+            if (!changed) return;
+            revealEdge.Width = bounds.Width / monitor.Scale;
+            revealEdge.Height = bounds.Height / monitor.Scale;
+            revealEdge.Left = bounds.Left / monitor.Scale;
+            revealEdge.Top = bounds.Top / monitor.Scale;
+            if (!revealEdge.IsVisible) revealEdge.Show();
+            SetWindowPos(new WindowInteropHelper(revealEdge).Handle, new IntPtr(-1), (int)bounds.Left, (int)bounds.Top, (int)bounds.Width, 2, 0x0010);
+            revealPixels = bounds;
+        }
+
+        private void HideRevealEdge()
+        {
+            edgeDwell.Stop();
+            if (revealEdge != null && revealEdge.IsVisible) revealEdge.Hide();
+        }
+
+        private void StopAutoHide()
+        {
+            foregroundOverlaps = revealedFromEdge = false;
+            hideAfterLeave.Stop();
+            HideRevealEdge();
+            if (statusPeek != null) statusPeek.Dismiss();
+        }
+
+        private bool ShowHiddenStatus { get { return currentSettings != null && currentSettings.TaskbarHiddenStatus; } }
+
+        internal void RevealFromShortcut()
+        {
+            if (closed || tracker == null || InFullscreen || cloaked) return;
+            revealedFromEdge = true;
+            UpdateAutoHide();
+            if (!IsVisible) return;
+            Activate();
+            start.Focus();
+            ScheduleEdgeHide();
+        }
+
+        private void UpdateHiddenStatus()
+        {
+            if (!ShowHiddenStatus || IsVisible || !foregroundOverlaps || InFullscreen || barPixels.IsEmpty || monitor == null)
+            {
+                if (statusPeek != null) statusPeek.Dismiss();
+                return;
+            }
+            if (statusPeek == null) statusPeek = new TaskbarStatusWindow();
+            statusPeek.Present(barPixels, monitor.Scale);
+        }
+    }
+}

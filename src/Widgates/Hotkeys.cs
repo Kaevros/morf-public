@@ -37,21 +37,22 @@ namespace Widgates
 
     internal sealed class HotkeySet : IDisposable
     {
+        internal static readonly string[] Titles = { "Paneli aç / kapat", "Oynat / duraklat", "Önceki parça", "Sonraki parça", "Morf Ayarları", "Görev Adasını göster" };
         private readonly IHotkeyRegistry registry;
-        private HotkeyBinding[] current = new HotkeyBinding[4];
+        private readonly HotkeyBinding[] current = new HotkeyBinding[Titles.Length];
         internal string Failure { get; private set; }
         internal bool PanelRegistered { get { return current[0] != null && current[0].Key != 0; } }
         internal HotkeySet(IHotkeyRegistry registry) { this.registry = registry; }
         internal bool Apply(string[] texts)
         {
-            var next = new HotkeyBinding[4];
-            if (texts.Length != 4) return false;
-            for (int i = 0; i < 4; i++) if (!HotkeyBinding.TryParse(texts[i], out next[i]) || (i == 0 && next[i].Key == 0))
+            var next = new HotkeyBinding[Titles.Length];
+            if (texts.Length != 4 && texts.Length != next.Length) return false;
+            for (int i = 0; i < next.Length; i++) if (!HotkeyBinding.TryParse(i < texts.Length ? texts[i] : "", out next[i]) || (i == 0 && next[i].Key == 0))
             { Failure = "Geçersiz kısayol. Ctrl/Alt/Shift + harf, sayı veya F tuşu kullanın. Panel kısayolu boş bırakılamaz; F12 sisteme ayrılmıştır."; return false; }
             if (next.Where(item => item.Key != 0).GroupBy(item => item.Text).Any(group => group.Count() > 1))
             { Failure = "Aynı kısayol birden fazla işleme atanamaz."; return false; }
             var previous = (HotkeyBinding[])current.Clone(); var changed = new List<int>();
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < current.Length; i++)
             {
                 if (current[i] != null && current[i].Text == next[i].Text) continue;
                 changed.Add(i);
@@ -79,9 +80,9 @@ namespace Widgates
             }
             Failure = ""; return true;
         }
-        internal string Status { get { return string.Join("\n", Enumerable.Range(0, 4).Select(i => new[] { "Panel", "Oynat/duraklat", "Önceki", "Sonraki" }[i] + ": " +
+        internal string Status { get { return string.Join("\n", Enumerable.Range(0, current.Length).Select(i => Titles[i] + ": " +
             (current[i] == null ? "Kaydedilemedi" : current[i].Key == 0 ? "Kapalı" : current[i].Text))); } }
-        public void Dispose() { for (int i = 0; i < 4; i++) if (current[i] != null && current[i].Key != 0) registry.Unregister(i + 1); }
+        public void Dispose() { for (int i = 0; i < current.Length; i++) if (current[i] != null && current[i].Key != 0) registry.Unregister(i + 1); }
     }
 
     internal sealed class WindowsHotkeyRegistry : IHotkeyRegistry

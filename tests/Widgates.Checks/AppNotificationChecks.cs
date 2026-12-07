@@ -44,12 +44,11 @@ namespace Widgates
                 peek.Release(); Check(peek.ClockRunning, "Pointer departure resumes the remaining message deadline");
                 Check(Field<DispatcherTimer>(peek, "timer").Interval.TotalSeconds < 1.1, "Replacing a message does not restart the original display duration");
                 for (int i = 0; i < 6; i++) peek.Offer(new AppMessage { Key = "queued" + i, Sender = "Kişi " + i, Body = "Örnek", Created = moment }, true);
-                Check(peek.Queued == 3, "A message burst retains no more than three pending conversations");
-                moment += TimeSpan.FromSeconds(11); peek.Expire();
-                Check(!peek.Active && !peek.ClockRunning && peek.Queued == 0, "A sustained burst returns the island to music and drops stale queued messages");
+                Check(peek.Queued == 5, "A message burst retains up to five pending conversations");
+                moment += TimeSpan.FromSeconds(35); peek.Expire();
+                Check(!peek.Active && !peek.ClockRunning && peek.Queued == 0, "Stale queued messages expire cleanly and stop the timer");
                 var fresh = new AppMessage { Key = "fresh", Sender = "Kişi", Created = moment };
-                peek.Offer(fresh, true); Check(!peek.Active, "A burst cooldown prevents immediate permanent message replacement");
-                moment += TimeSpan.FromSeconds(3); fresh.Created = moment; peek.Offer(fresh, true);
+                peek.Offer(fresh, true); Check(peek.Active, "A new notification displays immediately without a silent cooldown drop");
                 peek.Retain(new HashSet<string>()); Check(!peek.Active && !peek.ClockRunning, "A notification removed by Windows also disappears from the island");
                 peek.Offer(new AppMessage { Key = "old", Sender = "Eski", Created = moment - TimeSpan.FromSeconds(12) }, true);
                 Check(!peek.Active, "Delayed notifications cannot show stale messages");
@@ -61,14 +60,13 @@ namespace Widgates
                 burst.Offer(new AppMessage { Key = "one", Sender = "Bir", Created = clock }, true);
                 burst.Offer(new AppMessage { Key = "two", Sender = "İki", Created = clock }, true);
                 clock += TimeSpan.FromSeconds(8); burst.Expire();
-                Check(burst.Active && Field<DispatcherTimer>(burst, "timer").Interval.TotalSeconds == 2,
-                    "Queued notifications share a ten-second continuous-display budget");
-                clock += TimeSpan.FromSeconds(2); burst.Expire();
-                Check(!burst.Active && !burst.ClockRunning, "The continuous-display budget always returns the island to music");
-                clock += TimeSpan.FromSeconds(3);
+                Check(burst.Active && burst.Current.Key == "two" && Field<DispatcherTimer>(burst, "timer").Interval.TotalSeconds == 8,
+                    "Queued notifications play cleanly in sequence for their configured duration");
+                clock += TimeSpan.FromSeconds(8); burst.Expire();
+                Check(!burst.Active && !burst.ClockRunning, "Finishing the queue returns the island cleanly with no idle timer");
                 burst.Offer(new AppMessage { Key = "three", Sender = "Üç", Created = clock }, true); burst.Expire();
                 burst.Offer(new AppMessage { Key = "four", Sender = "Dört", Created = clock }, true);
-                Check(!burst.Active, "An ordinary notification expiry also reserves a quiet music interval");
+                Check(burst.Active && burst.Current.Key == "four", "An immediate follow-up notification is not silently dropped after expiry");
             }
             string path = Path.Combine(output, "notification.settings");
             var settings = new WidgetSettings { WhatsAppNotifications = true, NotificationContent = false, NotificationSeconds = 8 };
@@ -165,9 +163,10 @@ namespace Widgates
                     "A transient message stays inside the expanded pinned hub with the player visible and interactive (active=" + messages.Active
                     + ", height=" + shell.ActualHeight + ", expanded=" + state.Expanded + ", persistent=" + state.Persistent + ")");
                 var messageView = Field<Grid>(widget, "messageView"); var messageButton = Field<Button>(widget, "messageOpen");
-                Check(messageView.Children.Count == 1 && messageView.Children[0] == messageButton && messageButton.ToolTip == null
-                    && !ToolTipService.GetIsEnabled(messageButton) && !VisualChildren(messageButton).OfType<Border>().Any(),
-                    "Notification uses one transparent hit target without a nested card, close button or tooltip");
+                var messageDismiss = Field<Button>(widget, "messageDismiss"); var messageProgress = Field<Border>(widget, "messageProgressFill");
+                Check(messageView.Children.Contains(messageButton) && messageView.Children.Contains(messageDismiss) && messageView.Children.Contains(messageProgress)
+                    && messageButton.ToolTip == null && !ToolTipService.GetIsEnabled(messageButton) && !VisualChildren(messageButton).OfType<Border>().Any(),
+                    "Notification uses a flat hit target without a nested card plus hover dismiss and thin duration bar");
                 Point topLeft = shell.TranslatePoint(new Point(), widget);
                 Check(Math.Abs(topLeft.Y) < 0.7 && Math.Abs(shell.ActualWidth - 380) < 0.7
                     && Math.Abs(topLeft.X + shell.ActualWidth / 2 - widget.ActualWidth / 2) < 0.7

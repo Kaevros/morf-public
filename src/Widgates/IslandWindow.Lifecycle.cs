@@ -8,11 +8,15 @@ namespace Widgates
     internal sealed partial class IslandWindow
     {
         private TrayIcon tray;
+        private TaskbarIslandFeature taskbarIsland;
         private TemporaryHide temporaryHide;
         private bool shellServices, exitConfirmed;
         internal void EnableShellServices()
         {
             shellServices = true;
+            taskbarIsland = new TaskbarIslandFeature(OpenSettings, OpenAudioMixer, appNotifications,
+                message => applicationLauncher.OpenNotificationAppAsync(message.AppId, message.AppName), media, OnTaskbarSystemVolumeChanged);
+            appNotifications.Snapshot += _ => taskbarIsland.RefreshNotifications();
             ConfigurePictureInPicture();
             bannerRouting = new NotificationBannerRouting(Dispatcher);
             bannerRouting.ConfigureRules(settings.NotificationRules);
@@ -23,8 +27,101 @@ namespace Widgates
                 var source = PresentationSource.FromVisual(this) as HwndSource;
                 if (source == null) return;
                 tray = new TrayIcon(source, OpenFromShell, OpenSettings, HideTemporarily, RequestExit);
+                tray.ExplorerRestarted += () => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(() =>
+                {
+                    if (!closed && !settings.TaskbarIsland && !TaskbarAutoHideSession.Recover())
+                        ShowSettingsNotice(TaskbarIslandFeature.RestoreNotice);
+                }));
                 tray.SetEnabled(settings.ShowTrayIcon);
+                if (!TaskbarAutoHideSession.Recover()) ShowSettingsNotice(TaskbarIslandFeature.RestoreNotice);
             };
+        }
+
+        private void QueueTaskbarIslandStartup()
+        {
+            if (!shellServices || taskbarIsland == null || (!settings.TaskbarIsland && !settings.WindowsTaskbarHiddenStatus)) return;
+            // Creating the taskbar HWND can dispatch shell messages while the main HWND is still being initialized.
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(() =>
+            {
+                if (closed) return;
+                if (!settings.TaskbarIsland)
+                {
+                    ApplyTaskbarIsland();
+                    return;
+                }
+                if (taskbarIsland.Enabled) return;
+                string notice = taskbarIsland.Configure(true, settings, CanShowTaskbarIsland, TaskbarSuppressedByFullscreenOrGame);
+                if (!string.IsNullOrEmpty(notice)) ShowSettingsNotice(notice);
+            }));
+        }
+
+        private string ConfigureTaskbarIsland(bool enabled)
+        {
+            if (closed || !shellServices || placement == null) return "Görev Adası bu oturumda kullanılamıyor.";
+            placement.TrackFullscreen = settings.HideInFullscreen || enabled || settings.WindowsTaskbarHiddenStatus;
+            placement.BottomBarActive = enabled;
+            string notice = taskbarIsland.Configure(enabled, settings, CanShowTaskbarIsland, TaskbarSuppressedByFullscreenOrGame);
+            settings.TaskbarIsland = taskbarIsland.Enabled;
+            placement.BottomBarActive = settings.TaskbarIsland;
+            ApplySettings(true);
+            if (!enabled && !string.IsNullOrEmpty(notice)) RetryTaskbarRestore();
+            return notice;
+        }
+
+        private async void RetryTaskbarRestore()
+        {
+            // Explorer can finish its work-area transition after this settings event returns.
+            foreach (int delay in new[] { 150, 400, 800 })
+            {
+                await System.Threading.Tasks.Task.Delay(delay);
+                if (closed || settings.TaskbarIsland) return;
+                if (!TaskbarAutoHideSession.Recover()) continue;
+                ShowSettingsNotice("Windows görev çubuğu geri getirildi.");
+                return;
+            }
+        }
+        private bool SyncTaskbarPins()
+        {
+            return taskbarIsland != null && taskbarIsland.SyncPins();
+        }
+        private void ApplyTaskbarIsland()
+        {
+            if (taskbarIsland == null) return;
+            taskbarIsland.ApplySurface(settings);
+            UpdateTaskbarIslandVisibility();
+        }
+        private void UpdateTaskbarIslandVisibility()
+        {
+            if (taskbarIsland != null)
+                taskbarIsland.SetAvailable(CanShowTaskbarIsland, TaskbarSuppressedByFullscreenOrGame);
+        }
+        private bool CanShowTaskbarIsland { get { return power == null || power.State.RenderAllowed; } }
+        private bool TaskbarSuppressedByFullscreenOrGame
+        {
+            get
+            {
+                return placement != null && (placement.Fullscreen || (settings.HideInGames && placement.GameActive));
+            }
+        }
+        private void OnTaskbarSystemVolumeChanged()
+        {
+            if (closed || Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(async () =>
+            {
+                if (!closed && expanded && !settings.PlayerVolume && volumePanel != null && volumePanel.IsVisible)
+                    await UseVolumeAsync(volume => volume.ReadAsync());
+            }));
+        }
+
+        private bool ShutdownTaskbarIsland()
+        {
+            return taskbarIsland == null || taskbarIsland.Close();
+        }
+
+        private bool CloseTaskbarIsland()
+        {
+            settings.TaskbarIsland = false;
+            return taskbarIsland == null || taskbarIsland.Close();
         }
         internal void OpenFromShell()
         {
@@ -46,6 +143,7 @@ namespace Widgates
             if (closed) return "Morf kapanıyor.";
             hover.Cancel(); collapse.Stop();
             OnDisplayGeometryChanged(); placement.RefreshDisplayGeometry();
+            if (taskbarIsland != null) taskbarIsland.RefreshGeometry();
             await media.RefreshConnectionAsync();
             if (closed) return "Morf kapandı.";
             await ConnectNotificationsAsync(false);
@@ -60,8 +158,41 @@ namespace Widgates
         private void ApplyPlayerWidth(double width)
         {
             bool narrow = width < 320;
-            Grid.SetColumn(primaryControls, narrow ? 0 : 1); Grid.SetColumnSpan(primaryControls, narrow ? 3 : 1);
-            Grid.SetRow(shuffle, narrow ? 1 : 0); Grid.SetRow(extraControls, narrow ? 1 : 0);
+            bool empty = media.Active == null && string.IsNullOrWhiteSpace(media.Title);
+            bool hasVolume = settings.ScrollVolume && expanded;
+            bool sideBySide = !narrow && !empty && hasVolume;
+
+            if (volumeDivider != null)
+                volumeDivider.Visibility = hasVolume && (empty || narrow) ? Visibility.Visible : Visibility.Collapsed;
+
+            if (sideBySide)
+            {
+                controlsRow.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+                controlsRow.ColumnDefinitions[1].Width = GridLength.Auto;
+                Grid.SetRow(volumePanel, 0);
+                Grid.SetColumn(volumePanel, 0);
+                Grid.SetColumnSpan(volumePanel, 1);
+                volumePanel.Margin = new Thickness(0, 0, 12, 0);
+                volumePanel.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetRow(playbackControls, 0);
+                Grid.SetColumn(playbackControls, 1);
+                Grid.SetColumnSpan(playbackControls, 1);
+                playbackControls.HorizontalAlignment = HorizontalAlignment.Right;
+            }
+            else
+            {
+                controlsRow.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+                controlsRow.ColumnDefinitions[1].Width = GridLength.Auto;
+                Grid.SetRow(playbackControls, 0);
+                Grid.SetColumn(playbackControls, 0);
+                Grid.SetColumnSpan(playbackControls, 2);
+                playbackControls.HorizontalAlignment = HorizontalAlignment.Center;
+                Grid.SetRow(volumePanel, empty ? 0 : 1);
+                Grid.SetColumn(volumePanel, 0);
+                Grid.SetColumnSpan(volumePanel, 2);
+                volumePanel.Margin = new Thickness(0, empty ? 0 : 6, 0, 0);
+                volumePanel.VerticalAlignment = VerticalAlignment.Center;
+            }
         }
     }
 }

@@ -18,8 +18,8 @@ namespace Widgates
         {
             if (closed || Suppressed) return;
             if (mixerWindow != null) { mixerWindow.Activate(); return; }
-            collapse.Stop(); messages.Cancel(false); sessions.IsDropDownOpen = false;
-            var window = new AudioMixerWindow(audioMirror) { Owner = this, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
+            collapse.Stop(); messages.Cancel(false); CloseSourceDrawer(false);
+            var window = new AudioMixerWindow(audioMirror, appearance: settings) { Owner = this, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
             window.ContentRendered += (_, __) => MonitorCatalog.PlaceAudioMixer(window, this, settings.MonitorDevice, dockEdge == DockEdge.Top);
             bool repositioning = false;
             window.SizeChanged += (_, __) => {
@@ -27,7 +27,7 @@ namespace Widgates
                 Dispatcher.BeginInvoke(new Action(() => { repositioning = false; if (!closed && ReferenceEquals(mixerWindow, window) && window.IsVisible) MonitorCatalog.PlaceAudioMixer(window, this, settings.MonitorDevice, dockEdge == DockEdge.Top); }));
             };
             mixerWindow = window;
-            window.Closed += (_, __) => { mixerWindow = null; if (!closed) { UpdateNotificationRouting(); Task refreshVolume = UseVolumeAsync(volume => volume.ReadAsync()); if (!pinned && !IsPointerOverIsland) collapse.Start(); } };
+            window.Closed += (_, __) => { mixerWindow = null; if (!closed) { UpdateNotificationRouting(); Task refreshVolume = UseVolumeAsync(volume => volume.ReadAsync()); if (taskbarIsland != null) taskbarIsland.NotifySystemVolumeChanged(); if (!pinned && !IsPointerOverIsland) collapse.Start(); } };
             UpdateNotificationRouting();
             window.Show();
         }
@@ -49,9 +49,9 @@ namespace Widgates
             string target = volumeGestureTarget; volumeGestureTarget = null;
             if (target == null) return;
             float level = (float)volumeSlider.Value / 100;
-            await UseVolumeAsync(volume => volume.SetLevelAsync(level), target);
+            await UseVolumeAsync(volume => volume.SetLevelAsync(level), target, true);
         }
-        private async Task UseVolumeAsync(Func<SystemVolume, Task<VolumeState>> operation, string expectedTarget = null)
+        private async Task UseVolumeAsync(Func<SystemVolume, Task<VolumeState>> operation, string expectedTarget = null, bool notifyTaskbar = false)
         {
             SynchronizeVolumeTarget();
             string target = CurrentVolumeTarget; int revision = volumeRevision;
@@ -65,6 +65,7 @@ namespace Widgates
                     : new WindowsPlayerVolumeEndpoint(target.Substring(7)), valid);
                 VolumeState state = await operation(controller);
                 if (valid() && volumeGestureTarget == null) UpdateVolumeDisplay(state);
+                if (notifyTaskbar && target == "system" && taskbarIsland != null) taskbarIsland.NotifySystemVolumeChanged();
             }
             finally { volumeGate.Release(); }
         }

@@ -48,7 +48,7 @@ namespace Widgates
             var handle = new WindowInteropHelper(window).Handle; NativeRect rect;
             if (handle != IntPtr.Zero && GetWindowRect(handle, out rect))
                 SetWindowPos(handle, IntPtr.Zero, (int)(monitor.Work.Left + Math.Max(0, (monitor.Work.Width - (rect.Right - rect.Left)) / 2)),
-                    (int)(monitor.Work.Top + Math.Max(0, (monitor.Work.Height - (rect.Bottom - rect.Top)) / 2)), 0, 0, 0x0015);
+                    (int)(monitor.Work.Top + 12 * scale), 0, 0, 0x0015);
         }
         internal static void PlaceAudioMixer(Window window, Window owner, string device, bool below)
         {
