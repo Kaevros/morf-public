@@ -611,9 +611,12 @@ namespace Widgates
                 var trayItem = new TaskbarNativeShell.TrayItem { Name = "Örnek arka plan uygulaması", AutomationId = "SystemTrayIcon" };
                 TaskbarNativeShell.TrayItem selected = null;
                 var trayPixels = new byte[40 * 40 * 4];
-                for (int y = 15; y < 25; y++)
-                    for (int x = 15; x < 25; x++) trayPixels[(y * 40 + x) * 4 + 2] = 255;
+                for (int y = 12; y < 22; y++)
+                    for (int x = 23; x < 32; x++) trayPixels[(y * 40 + x) * 4 + 2] = 255;
                 trayItem.Icon = TaskbarNativeShell.CropTrayIcon(trayPixels, 160, 40, new Rect(0, 0, 40, 40));
+                var center = new byte[4];
+                trayItem.Icon.CopyPixels(new Int32Rect(trayItem.Icon.PixelWidth / 2, trayItem.Icon.PixelHeight / 2, 1, 1), center, 4, 0);
+                Check(center[2] == 255 && center[3] == 255, "An off-center tray glyph is centered in its transparent canvas");
                 tray.ShowAt(end, new[] { trayItem }, item => selected = item, (_, __) => { });
                 var trayButton = Descendants(tray).OfType<Button>().Single(button => AutomationProperties.GetName(button) == trayItem.Label);
                 Check(tray.IsVisible && tray.ItemCount == 1 && trayItem.Icon != null && trayButton.Content is Image,
@@ -627,7 +630,9 @@ namespace Widgates
                 {
                     other.Show();
                     other.Activate();
-                    Check(tray.IsVisible, "The hidden-icon panel stays open when the native context menu takes focus");
+                    tray.Activate();
+                    other.Activate();
+                    Check(tray.IsVisible, "The hidden-icon panel survives activation changes during the native menu handoff");
                 }
                 finally { other.Close(); tray.EndNativeContext(false); }
             }
@@ -673,6 +678,21 @@ namespace Widgates
                 }).ToArray();
                 Check(samples[0][2] > samples[0][0] && samples[1][0] > samples[1][2],
                     "Captured hidden icons retain their original colors and order");
+                if (Environment.OSVersion.Version.Build >= 19041)
+                {
+                    using (var cover = TaskbarNativeShell.TrayCaptureCover.TryShow(bounds))
+                    {
+                        Check(cover != null, "The on-demand tray cover can be excluded from desktop capture");
+                        await cover.PresentAsync();
+                        tiles.Background = Brushes.DarkGreen;
+                        await Task.Delay(100);
+                        var underCover = TaskbarNativeShell.CaptureTraySurface(handle, out bounds);
+                        int pixel = ((int)bounds.Width * ((int)bounds.Height / 2) + (int)bounds.Width / 2) * 4;
+                        Check(underCover != null && underCover[pixel + 1] > underCover[pixel + 2]
+                            && TaskbarNativeShell.IsTrayCellVisible(handle, first),
+                            "Tray capture and hit testing reach the original surface through the cover");
+                    }
+                }
                 host.Hide();
                 Check(TaskbarNativeShell.CaptureTraySurface(handle, out bounds) == null,
                     "A hidden native tray cannot capture unrelated content from the desktop");

@@ -16,6 +16,7 @@ namespace Widgates
         private readonly TextBlock status;
         private TaskbarPanelPlacement placement;
         private DateTime closedAt;
+        private bool nativeContextOpening;
         private bool keepOpenForNativeMenu;
         private const int TransparentInput = 0x20;
 
@@ -29,6 +30,7 @@ namespace Widgates
             AllowsTransparency = true;
             Background = Brushes.Transparent;
             ShowInTaskbar = false;
+            Topmost = true;
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.Manual;
             UseLayoutRounding = true;
@@ -47,8 +49,8 @@ namespace Widgates
             root.Children.Add(viewport);
             Content = new Border { Background = ThemePalette.PopupSurface, BorderBrush = ThemePalette.PopupBorder,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(13), Child = root };
-            Deactivated += (_, __) => { if (!keepOpenForNativeMenu) Dismiss(); };
-            Activated += (_, __) => keepOpenForNativeMenu = false;
+            Deactivated += (_, __) => { if (!nativeContextOpening && !keepOpenForNativeMenu) Dismiss(); };
+            Activated += (_, __) => { if (!nativeContextOpening) keepOpenForNativeMenu = false; };
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; } };
             SizeChanged += (_, __) => { if (IsVisible && placement != null) placement.Position(this, ActualHeight); };
         }
@@ -83,7 +85,7 @@ namespace Widgates
                 item.Content = icon.Icon == null
                     ? (object)new TextBlock { Text = System.Globalization.StringInfo.GetNextTextElement(icon.Label), FontSize = 15,
                         FontWeight = FontWeights.SemiBold, Foreground = ThemePalette.Muted }
-                    : new Image { Source = icon.Icon, Width = 26, Height = 26, Stretch = Stretch.Uniform };
+                    : new Image { Source = icon.Icon, Width = 28, Height = 28, Stretch = Stretch.Uniform };
                 item.Width = item.Height = CellSize;
                 item.Padding = new Thickness(0);
                 item.ToolTip = TaskbarIslandWindow.PlaceTooltip(new ToolTip { Content = icon.Label }, item, (FrameworkElement)Content);
@@ -114,12 +116,14 @@ namespace Widgates
 
         internal void BeginNativeContext()
         {
-            keepOpenForNativeMenu = true;
+            nativeContextOpening = true;
+            keepOpenForNativeMenu = false;
             SetClickThrough(true);
         }
 
         internal void EndNativeContext(bool opened)
         {
+            nativeContextOpening = false;
             if (!IsVisible) return;
             SetClickThrough(false);
             keepOpenForNativeMenu = opened && !IsActive;
@@ -136,6 +140,7 @@ namespace Widgates
         internal void Dismiss()
         {
             if (!IsVisible) return;
+            nativeContextOpening = false;
             keepOpenForNativeMenu = false;
             SetClickThrough(false);
             closedAt = DateTime.UtcNow;

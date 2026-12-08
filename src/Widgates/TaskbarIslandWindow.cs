@@ -615,9 +615,8 @@ namespace Widgates
             if (monitor == null || trayRequest != null || InFullscreen || !IsVisible) return;
             await RunTrayRequest(async token =>
             {
-                var items = await TaskbarNativeShell.ReadTrayIconsAsync(revealTray, token);
+                var items = await TaskbarNativeShell.ReadTrayIconsAsync(revealTray, finishTrayReveal, token);
                 if (token.IsCancellationRequested || !IsVisible || InFullscreen || closed || monitor == null) return;
-                finishTrayReveal();
                 if (trayPanel == null)
                 {
                     trayPanel = new TaskbarTrayWindow();
@@ -633,7 +632,7 @@ namespace Widgates
             trayPanel.Dismiss();
             await RunTrayRequest(async token =>
             {
-                if (!await TaskbarNativeShell.InvokeTrayIconAsync(item, revealTray, token) && !token.IsCancellationRequested)
+                if (!await TaskbarNativeShell.InvokeTrayIconAsync(item, revealTray, finishTrayReveal, token) && !token.IsCancellationRequested)
                     ShowActionNotice(trayOverflowButton, "Bu simge Windows üzerinden açılamadı.");
             });
         }
@@ -647,7 +646,7 @@ namespace Widgates
             {
                 await RunTrayRequest(async token =>
                 {
-                    opened = await TaskbarNativeShell.OpenTrayContextAsync(item, anchor, revealTray, token);
+                    opened = await TaskbarNativeShell.OpenTrayContextAsync(item, anchor, revealTray, finishTrayReveal, token);
                     if (!opened && !token.IsCancellationRequested)
                         ShowActionNotice(trayOverflowButton, "Uygulamanın simge menüsü açılamadı.");
                 });
@@ -662,11 +661,7 @@ namespace Widgates
                 trayRequest = request;
                 try { await action(request.Token); }
                 catch (OperationCanceledException) { }
-                finally
-                {
-                    trayRequest = null;
-                    finishTrayReveal();
-                }
+                finally { trayRequest = null; }
             }
         }
 

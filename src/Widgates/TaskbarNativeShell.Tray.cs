@@ -28,9 +28,9 @@ namespace Widgates
             }
         }
 
-        internal static async Task<TrayItem[]> ReadTrayIconsAsync(Func<IntPtr> reveal, CancellationToken cancellation)
+        internal static async Task<TrayItem[]> ReadTrayIconsAsync(Func<IntPtr> reveal, Action finishReveal, CancellationToken cancellation)
         {
-            return await UseTrayOverflowAsync(reveal, cancellation, window =>
+            return await UseTrayOverflowAsync(reveal, finishReveal, cancellation, window =>
             {
                 var actions = TrayActions(window, cancellation);
                 if (actions.Count > 0) CopyTrayIcons(window, actions, cancellation);
@@ -38,9 +38,9 @@ namespace Widgates
             }, new TrayItem[0], captureIcons: true);
         }
 
-        internal static async Task<bool> InvokeTrayIconAsync(TrayItem target, Func<IntPtr> reveal, CancellationToken cancellation)
+        internal static async Task<bool> InvokeTrayIconAsync(TrayItem target, Func<IntPtr> reveal, Action finishReveal, CancellationToken cancellation)
         {
-            return await UseTrayOverflowAsync(reveal, cancellation, window =>
+            return await UseTrayOverflowAsync(reveal, finishReveal, cancellation, window =>
             {
                 var actions = TrayActions(window, cancellation).Where(action => action.Item.Name == target.Name
                     && action.Item.AutomationId == target.AutomationId).ToArray();
@@ -53,12 +53,13 @@ namespace Widgates
             }, false);
         }
 
-        internal static async Task<bool> OpenTrayContextAsync(TrayItem target, Point anchor, Func<IntPtr> reveal, CancellationToken cancellation)
+        internal static async Task<bool> OpenTrayContextAsync(TrayItem target, Point anchor, Func<IntPtr> reveal, Action finishReveal,
+            CancellationToken cancellation)
         {
             TrayPoint initial = new TrayPoint();
             if (!GetCursorPos(out initial)) return false;
             IntPtr foregroundAtRequest = GetForegroundWindow();
-            return await UseTrayOverflowAsync(reveal, cancellation, window =>
+            return await UseTrayOverflowAsync(reveal, finishReveal, cancellation, window =>
             {
                 var matches = TrayActions(window, cancellation).Where(action => action.Item.Name == target.Name
                     && action.Item.AutomationId == target.AutomationId).ToArray();
@@ -83,26 +84,42 @@ namespace Widgates
                 IntPtr foreground = GetForegroundWindow();
                 if (foreground != foregroundAtRequest && foreground != window) return false;
                 return SendTrayRightClick(point);
-            }, false, waitForInput: true);
+            }, false, contextAnchor: anchor);
         }
 
-        private static async Task<T> UseTrayOverflowAsync<T>(Func<IntPtr> reveal, CancellationToken cancellation,
-            Func<IntPtr, T> use, T unavailable, bool waitForInput = false, bool captureIcons = false)
+        private static async Task<T> UseTrayOverflowAsync<T>(Func<IntPtr> reveal, Action finishReveal, CancellationToken cancellation,
+            Func<IntPtr, T> use, T unavailable, Point? contextAnchor = null, bool captureIcons = false)
         {
             IntPtr existing = FindVisibleOverflow();
             IntPtr window = IntPtr.Zero;
             NativeTrayRect original = new NativeTrayRect();
+            TrayCaptureCover cover = null, contextCover = null;
             bool opened = false, positioned = false;
-            bool restoreExisting = waitForInput && existing != IntPtr.Zero && GetTrayWindowRect(existing, out original);
+            bool restoreExisting = contextAnchor.HasValue && existing != IntPtr.Zero && GetTrayWindowRect(existing, out original);
             try
             {
                 window = existing != IntPtr.Zero ? existing : FindOverflow(false);
                 bool cached = existing == IntPtr.Zero && window != IntPtr.Zero && GetTrayWindowRect(window, out original);
-                if (existing == IntPtr.Zero && (captureIcons || !cached))
+                if ((existing == IntPtr.Zero && (captureIcons || !cached)) || contextAnchor.HasValue)
                 {
-                    var revealed = await OpenOverflowWindowAsync(reveal, cancellation);
-                    if (revealed != IntPtr.Zero) { window = revealed; cached = false; }
-                    else if (!cached) window = IntPtr.Zero;
+                    var monitors = MonitorCatalog.All();
+                    var primary = monitors.FirstOrDefault();
+                    if (primary == null) return unavailable;
+                    cover = TrayCaptureCover.TryShow(primary.Bounds);
+                    if (contextAnchor.HasValue && !primary.Bounds.Contains(contextAnchor.Value))
+                    {
+                        var target = monitors.FirstOrDefault(monitor => monitor.Bounds.Contains(contextAnchor.Value));
+                        if (target == null) return unavailable;
+                        contextCover = TrayCaptureCover.TryShow(target.Bounds);
+                        if (contextCover != null) await contextCover.PresentAsync();
+                    }
+                    if (cover != null) await cover.PresentAsync();
+                    if (existing == IntPtr.Zero && (captureIcons || !cached))
+                    {
+                        var revealed = await OpenOverflowWindowAsync(reveal, () => { if (cover != null) cover.Raise(); }, cancellation);
+                        if (revealed != IntPtr.Zero) { window = revealed; cached = false; }
+                        else if (!cached) window = IntPtr.Zero;
+                    }
                 }
                 if (window == IntPtr.Zero) return unavailable;
                 opened = existing == IntPtr.Zero;
@@ -115,6 +132,8 @@ namespace Widgates
                         int x = GetSystemMetrics(76) - Math.Max(300, original.Right - original.Left) - 48;
                         positioned = SetTrayWindowPos(window, IntPtr.Zero, x, original.Top, 0, 0, cached ? 0x0255u : 0x0215u);
                     }
+                    if (cover != null) cover.Raise();
+                    if (contextCover != null) contextCover.Raise();
                     if (cached && (!positioned || !IsWindowVisible(window))) return unavailable;
                     await Task.Delay(captureIcons ? 60 : 110, cancellation);
                 }
@@ -132,16 +151,28 @@ namespace Widgates
                         }
                 }
                 // Let the native notification area's mouse handler receive the enqueued pair first.
-                if (waitForInput) await Task.Delay(150);
+                if (contextAnchor.HasValue && result is bool && (bool)(object)result) await Task.Delay(150);
                 return result;
             }
             finally
             {
-                IntPtr transient = opened ? window : (existing == IntPtr.Zero && cancellation.IsCancellationRequested ? FindVisibleOverflow() : IntPtr.Zero);
-                if (transient != IntPtr.Zero && IsOverflowWindow(transient))
-                    SetTrayWindowPos(transient, IntPtr.Zero, original.Left, original.Top, 0, 0, positioned ? 0x0295u : 0x0297u);
-                else if (restoreExisting && IsOverflowWindow(existing))
-                    SetTrayWindowPos(existing, IntPtr.Zero, original.Left, original.Top, 0, 0, 0x0215);
+                try
+                {
+                    IntPtr transient = opened ? window : (existing == IntPtr.Zero && cancellation.IsCancellationRequested ? FindVisibleOverflow() : IntPtr.Zero);
+                    if (transient != IntPtr.Zero && IsOverflowWindow(transient))
+                        SetTrayWindowPos(transient, IntPtr.Zero, original.Left, original.Top, 0, 0, positioned ? 0x0295u : 0x0297u);
+                    else if (restoreExisting && IsOverflowWindow(existing))
+                        SetTrayWindowPos(existing, IntPtr.Zero, original.Left, original.Top, 0, 0, 0x0215);
+                }
+                finally
+                {
+                    try { finishReveal(); }
+                    finally
+                    {
+                        if (contextCover != null) contextCover.Dispose();
+                        if (cover != null) cover.Dispose();
+                    }
+                }
             }
         }
 

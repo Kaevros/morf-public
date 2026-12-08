@@ -63,26 +63,28 @@ namespace Widgates
             finally { ComDispatch.Release(shell); }
         }
 
-        private static async Task<IntPtr> OpenOverflowWindowAsync(Func<IntPtr> revealTray, CancellationToken cancellation)
+        private static async Task<IntPtr> OpenOverflowWindowAsync(Func<IntPtr> revealTray, Action placeCover, CancellationToken cancellation)
         {
             IntPtr visible = FindVisibleOverflow();
             if (visible != IntPtr.Zero) return visible;
             uint process;
             IntPtr tray = TaskbarAutoHideSession.GetTaskbarWindow(out process);
             if (tray == IntPtr.Zero) return IntPtr.Zero;
-            IntPtr overflow = await InvokeAndWaitForOverflowAsync(tray, cancellation);
+            IntPtr overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
             if (overflow == IntPtr.Zero)
             {
                 cancellation.ThrowIfCancellationRequested();
                 tray = revealTray();
                 if (tray != IntPtr.Zero)
                 {
-                    // Win+B brings the auto-hidden notification area onto the screen.
-                    if (SendWinChord(VkB)) await Task.Delay(180, cancellation);
-                    for (int attempt = 0; attempt < 2 && overflow == IntPtr.Zero; attempt++)
+                    placeCover();
+                    overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
+                    if (overflow == IntPtr.Zero && SendWinChord(VkB))
                     {
-                        if (attempt > 0) await Task.Delay(120, cancellation);
-                        overflow = await InvokeAndWaitForOverflowAsync(tray, cancellation);
+                        // Some auto-hidden shells expose the chevron only when the tray receives focus.
+                        await Task.Delay(120, cancellation);
+                        placeCover();
+                        overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
                     }
                 }
             }
@@ -368,7 +370,7 @@ namespace Widgates
             return IntPtr.Zero;
         }
 
-        private static async Task<IntPtr> InvokeAndWaitForOverflowAsync(IntPtr tray, CancellationToken cancellation)
+        private static async Task<IntPtr> InvokeAndWaitForOverflowAsync(IntPtr tray, Action placeCover, CancellationToken cancellation)
         {
             const uint show = 0x8002;
             IntPtr alreadyOpen = FindVisibleOverflow();
@@ -378,8 +380,11 @@ namespace Widgates
             var opened = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
             WinEvent callback = (_, kind, window, objectId, childId, thread, time) =>
             {
-                if (objectId == 0 && childId == 0 && window != IntPtr.Zero && window == FindVisibleOverflow())
-                    opened.TrySetResult(window);
+                if (objectId == 0 && childId == 0 && window != IntPtr.Zero && (window == tray || IsOverflowWindow(window)))
+                {
+                    placeCover();
+                    if (window != tray) opened.TrySetResult(window);
+                }
             };
             IntPtr hook = SetWinEventHook(show, show, IntPtr.Zero, callback, process, 0, 0);
             try
