@@ -26,14 +26,17 @@ namespace Widgates
         private readonly DropShadowEffect[] statusShadows;
         private readonly bool?[] darkInk = new bool?[3];
         private readonly DispatcherTimer clock = new DispatcherTimer(DispatcherPriority.Background);
+        private readonly Func<Task<TaskbarNetwork>> readNetwork;
         private Rect pixels = Rect.Empty;
         private string statusPowerText;
+        private bool statusPluggedIn;
         private TaskbarNetwork statusNetwork;
         private bool wanted, closed, watchingNetwork, readingNetwork, networkPending, readingStatusContrast, statusContrastPending;
         internal bool Active { get { return wanted && IsVisible; } }
 
-        internal TaskbarStatusWindow()
+        internal TaskbarStatusWindow(Func<Task<TaskbarNetwork>> readNetwork = null)
         {
+            this.readNetwork = readNetwork ?? (() => Task.Run(() => TaskbarNetwork.Read()));
             statusInks = new[] { new SolidColorBrush(), new SolidColorBrush(), new SolidColorBrush() };
             statusWireless = CreateWifiGlyph(out statusWifiBars, statusInks[0]);
             statusEthernet = TaskbarIslandWindow.StrokeGlyph("M 2,2 H 12 V 8 H 2 Z M 7,8 V 11 M 4,11 H 10", 13);
@@ -177,8 +180,8 @@ namespace Widgates
                 do
                 {
                     networkPending = false;
-                    var state = await Task.Run(() => TaskbarNetwork.Read());
-                    if (!closed && Active) SetNetwork(state);
+                    var state = await readNetwork();
+                    if (!closed && Active && !networkPending) SetNetwork(state);
                 }
                 while (!closed && Active && networkPending);
             }
@@ -268,16 +271,18 @@ namespace Widgates
             ApplyNetworkGlyphs(statusNetwork, statusWifiBars, statusWireless, statusEthernet, statusOffline);
             var power = TaskbarIslandWindow.ReadPower();
             bool hasBattery = power.HasValue && (power.Value.BatteryFlag & 128) == 0 && power.Value.BatteryLifePercent <= 100;
-            UpdateHiddenBatteryNumber(hasBattery ? power.Value.BatteryLifePercent.ToString(CultureInfo.CurrentCulture) : "");
+            UpdateHiddenBatteryNumber(hasBattery ? power.Value.BatteryLifePercent.ToString(CultureInfo.CurrentCulture) : "",
+                hasBattery && power.Value.ACLineStatus == 1);
             statusBattery.Visibility = hasBattery ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetName(statusConnection, statusNetwork.Hint);
         }
 
-        private void UpdateHiddenBatteryNumber(string number)
+        private void UpdateHiddenBatteryNumber(string number, bool pluggedIn)
         {
-            if (number == statusPowerText) return;
+            if (number == statusPowerText && pluggedIn == statusPluggedIn) return;
             statusPowerText = number;
-            AutomationProperties.SetName(statusBattery, "Pil %" + number);
+            statusPluggedIn = pluggedIn;
+            AutomationProperties.SetName(statusBattery, "Pil %" + number + (pluggedIn ? ", prizde" : ""));
             if (number.Length == 0) { statusPower.Data = null; return; }
 
             var typeface = new Typeface(FontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
@@ -285,10 +290,20 @@ namespace Widgates
                 statusPower.Fill, VisualTreeHelper.GetDpi(statusBattery).PixelsPerDip);
             var geometry = text.BuildGeometry(new Point());
             var ink = geometry.Bounds;
-            var centered = new GeometryGroup { Transform = new TranslateTransform(13 - ink.Left - ink.Width / 2, 8 - ink.Top - ink.Height / 2) };
+            const double boltWidth = 4.5, boltGap = 1.5;
+            double left = 13 - (ink.Width + (pluggedIn ? boltWidth + boltGap : 0)) / 2;
+            var centered = new GeometryGroup { Transform = new TranslateTransform(left - ink.Left, 8 - ink.Top - ink.Height / 2) };
             centered.Children.Add(geometry);
-            centered.Freeze();
-            statusPower.Data = centered;
+            var label = new GeometryGroup();
+            label.Children.Add(centered);
+            if (pluggedIn)
+            {
+                var bolt = new GeometryGroup { Transform = new TranslateTransform(left + ink.Width + boltGap, 5) };
+                bolt.Children.Add(Geometry.Parse("M 2.5,0 L 0,3.4 H 1.9 L 1.2,6 L 4.5,2.1 H 2.8 Z"));
+                label.Children.Add(bolt);
+            }
+            label.Freeze();
+            statusPower.Data = label;
         }
 
         private void FadeHiddenStatus(bool showing, bool animate = true)

@@ -26,10 +26,12 @@ Open Morf with **Ctrl + Alt + M** to control the current track, adjust applicati
     <td align="center"><img src="docs/images/mixer-dark.png" alt="Application audio mixer with separate vertical volume sliders" width="440" /></td>
   </tr>
   <tr>
-    <td align="center">Floating island</td>
+    <td align="center">Dynamic Island</td>
     <td align="center">Application audio</td>
   </tr>
 </table>
+
+<p><img src="docs/images/player-capsule.png" alt="Compact Capsule at the screen edge with the current track title" width="210" /></p>
 
 <details>
   <summary>Light theme and appearance settings</summary>
@@ -51,6 +53,8 @@ Open **Ayarlar → Görev Adası** and choose how you want the bottom edge to wo
 
 The hidden status shows Wi-Fi signal or network type, time and battery. Each item adjusts its contrast to the background. It passes clicks through to the app beneath it and disappears when the taskbar returns or a full-screen app takes over.
 
+Use the chevron on Taskbar Island to see hidden Windows tray icons. In Quick Settings, use the pencil button to reorder tiles.
+
 <table>
   <tr>
     <td align="center"><img src="docs/images/taskbar-settings-dark.png" alt="Taskbar Island settings with the native Windows hidden-status switch above the Morf taskbar switch" width="480" /></td>
@@ -71,7 +75,7 @@ The hidden status shows Wi-Fi signal or network type, time and battery. Each ite
 - **Media handoff:** optional pausing of other sources and guarded return to music that Morf previously paused.
 - **Browser picture-in-picture:** enable PiP in **Settings → Media and sound** and choose **Eklentiyi kur** to set up the local companion extension. Pick standard browser PiP, Morf's frameless click-to-toggle controls, or the advanced browser player. [Setup and supported flows](browser-extension/README.md)
 
-Optional **multi-output audio** mirrors a selected output to additional connected devices. It is experimental: Bluetooth delay, device clocks and protected/exclusive streams can affect playback. Physical speaker-plus-Bluetooth validation is still pending.
+The **Audio outputs** page shows the current Windows output first. Enable multi-output playback, then select additional devices to mirror it. Each mirrored stream follows the main output level until you adjust its slider. Turning off multi-output playback resets those overrides. Bluetooth delay, device clocks and protected/exclusive streams can affect playback. Physical speaker-plus-Bluetooth validation is still pending.
 
 ## Getting started
 

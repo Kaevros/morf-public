@@ -24,6 +24,7 @@ namespace Widgates
     internal sealed partial class IslandWindow : Window
     {
         private const double HostWidth = 420;
+        private const double CompactHeight = 36;
         private static readonly Brush Surface = ThemePalette.Surface;
         private static readonly Brush Accent = ThemePalette.Accent;
         private static readonly Brush Muted = ThemePalette.Muted;
@@ -45,7 +46,9 @@ namespace Widgates
         private readonly Border topHoverGap;
         private readonly Border shell;
         private readonly Grid shellGrid;
+        private readonly Grid compactContent;
         private readonly Grid compact;
+        private readonly TextBlock trackPreviewTitle;
         private readonly Grid compactMarkContainer;
         private readonly TextBlock compactClock;
         private readonly DispatcherTimer clockTimer;
@@ -57,7 +60,6 @@ namespace Widgates
         private readonly Image compactCoverImage;
         private readonly System.Windows.Shapes.Path compactMusicFallback;
         private readonly TextBlock compactTitle, compactCount;
-        private readonly TextBlock compactArtist;
         private readonly MarqueeText compactMarquee;
         private readonly CompactEqualizer compactEqualizer;
         private ImageSource equalizerAccentSource;
@@ -69,7 +71,7 @@ namespace Widgates
         private readonly System.Windows.Shapes.Path expandedMusicFallback;
         private readonly TextBlock mediaTitle, mediaArtist, mediaNotice;
         private readonly TextBlock shelfHeaderCount, shelfNotice;
-        private readonly Button play, previous, next, retry, copy, remove, volumeButton;
+        private readonly Button play, previous, next, retry, copy, remove, volumeButton, audioOutputButton;
         private readonly Button shuffle, repeat, restart, muteButton;
         private readonly System.Windows.Shapes.Path shuffleIcon, repeatIcon;
         private readonly Button mediaApplicationButton;
@@ -129,6 +131,7 @@ namespace Widgates
         private string shortcutWarning = "";
         private double stateWidth = double.NaN, stateHeight = double.NaN;
         private bool stateExpanded;
+        private bool stateTrackPreview;
         private int expansionRevision;
 
         internal IslandWindow() : this(WidgetSettings.Load(WidgetSettings.DefaultPath)) { }
@@ -187,22 +190,22 @@ namespace Widgates
             collapse.Tick += (_, __) =>
             {
                 collapse.Stop();
-                if (!IsPointerOverIsland && !pinned && !draggingOut && !sourceDrawerOpen && !trackSwipe.Active && !messages.Active && !isDragOver)
+                if (!IsPointerOverIsland && !AudioOutputsOpen && !pinned && !draggingOut && !sourceDrawerOpen && !trackSwipe.Active && !messages.Active && !isDragOver)
                     SetExpanded(false);
             };
 
             // Compact capsule.
-            compact = new Grid
+            compactContent = new Grid
             {
-                Height = 36,
+                Height = CompactHeight,
                 VerticalAlignment = VerticalAlignment.Top,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Dot / Cover
-            compact.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Title
-            compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Badge / Count
-            compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Clock tools
-            compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Audio equalizer
+            compactContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Dot / Cover
+            compactContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Title
+            compactContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Badge / Count
+            compactContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Clock tools
+            compactContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Audio equalizer
 
             // Dot / Cover container
             compactMarkContainer = new Grid
@@ -258,29 +261,25 @@ namespace Widgates
             compactMarkContainer.Children.Add(compactCoverBorder);
 
             Grid.SetColumn(compactMarkContainer, 0);
-            compact.Children.Add(compactMarkContainer);
+            compactContent.Children.Add(compactMarkContainer);
 
             compactMarquee = new MarqueeText(130) { Margin = new Thickness(0, 0, 4, 0), HorizontalAlignment = HorizontalAlignment.Left };
             compactTitle = compactMarquee.Primary;
-            var compactDetails = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
-            compactDetails.Children.Add(compactMarquee);
-            compactArtist = Label("", 11, Muted); compactArtist.TextTrimming = TextTrimming.CharacterEllipsis;
-            compactArtist.Visibility = Visibility.Collapsed; compactDetails.Children.Add(compactArtist);
-            Grid.SetColumn(compactDetails, 1); compact.Children.Add(compactDetails);
+            Grid.SetColumn(compactMarquee, 1); compactContent.Children.Add(compactMarquee);
 
             compactCount = Label("", 11, Muted, true);
             compactCount.VerticalAlignment = VerticalAlignment.Center;
             compactCount.Margin = new Thickness(0, 0, 6, 0);
             compactCount.Visibility = Visibility.Collapsed;
             Grid.SetColumn(compactCount, 2);
-            compact.Children.Add(compactCount);
+            compactContent.Children.Add(compactCount);
 
             compactClock = Label("", 13, ThemePalette.Text, true);
             compactClock.HorizontalAlignment = HorizontalAlignment.Center;
             compactClock.VerticalAlignment = VerticalAlignment.Center;
             compactClock.IsHitTestVisible = false;
             Grid.SetColumnSpan(compactClock, 5);
-            compact.Children.Add(compactClock);
+            compactContent.Children.Add(compactClock);
             InitializeCompactClockTools();
 
             compactEqualizer = new CompactEqualizer
@@ -289,7 +288,7 @@ namespace Widgates
                 Visibility = Visibility.Collapsed
             };
             Grid.SetColumn(compactEqualizer, 4);
-            compact.Children.Add(compactEqualizer);
+            compactContent.Children.Add(compactEqualizer);
 
             // Expanded player.
             panel = new StackPanel
@@ -321,6 +320,10 @@ namespace Widgates
                 null, "Ses karıştırıcısını aç · Uygulama sesleri ve ses çıkışları", 30, 30, subtle: true);
             DockPanel.SetDock(volumeButton, Dock.Right);
             header.Children.Add(volumeButton);
+            var outputGlyph = TransportIcon("M 4.5 11 H 2 Q 1 11 1 10 V 2 Q 1 1 2 1 H 14 Q 15 1 15 2 V 10 Q 15 11 14 11 H 11.5 M 8 8 L 13 14 H 3 Z");
+            audioOutputButton = CreateCustomButton(outputGlyph, ToggleAudioOutputs, "Ses çıkışları", "Ses çıkışları", 30, 30, subtle: true);
+            DockPanel.SetDock(audioOutputButton, Dock.Right);
+            header.Children.Add(audioOutputButton);
             clockToolsIcon = TransportIcon(CountdownGlyph);
             clockToolsIcon.Width = clockToolsIcon.Height = 14;
             clockToolsButton = CreateCustomButton(clockToolsIcon, ToggleClockTools,
@@ -680,6 +683,15 @@ namespace Widgates
             shellGrid = new Grid();
             shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             shellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            trackPreviewTitle = Label("", 13, ThemePalette.Text, true);
+            trackPreviewTitle.Margin = new Thickness(16, 0, 16, 0);
+            trackPreviewTitle.VerticalAlignment = VerticalAlignment.Center;
+            trackPreviewTitle.TextAlignment = TextAlignment.Center;
+            trackPreviewTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+            trackPreviewTitle.Visibility = Visibility.Collapsed;
+            compact = new Grid();
+            compact.Children.Add(compactContent);
+            compact.Children.Add(trackPreviewTitle);
             shellGrid.Children.Add(compact);
             expandedLayout = new Grid();
             expandedLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -720,7 +732,7 @@ namespace Widgates
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
                 Width = 112,
-                Height = 36,
+                Height = CompactHeight,
                 ClipToBounds = true
             };
             backdrop = GlassBackdrop.Attach(this, shell, () => !closed && settings.Style == SurfaceStyle.LiquidGlass && !HiddenAtRest && !SystemParameters.HighContrast);
@@ -781,6 +793,11 @@ namespace Widgates
                 {
                     CancelTrackSwipe(); mediaApplicationButton.ReleaseMouseCapture(); e.Handled = true;
                 }
+                else if (e.Key == Key.Escape && AudioOutputsOpen)
+                {
+                    CloseAudioOutputs(true);
+                    e.Handled = true;
+                }
                 else if (e.Key == Key.Escape && sourceDrawerOpen)
                 {
                     CloseSourceDrawer(true);
@@ -799,7 +816,7 @@ namespace Widgates
                 if (messages.Active && (!expanded || messageView.IsMouseOver)) { e.Handled = true; return; }
                 if (!(e.Source is TextBox)) { e.Handled = true; OpenSettings(); }
             };
-            IsVisibleChanged += (_, __) => { if (!IsVisible) { CloseSourceDrawer(false); CancelTrackSwipe(); if (mixerWindow != null) mixerWindow.Close(); } };
+            IsVisibleChanged += (_, __) => { if (!IsVisible) { CloseSourceDrawer(false); CancelTrackSwipe(); if (mixerWindow != null) mixerWindow.Close(); CloseAudioOutputs(); } };
             shell.MouseRightButtonUp += (_, e) =>
             {
                 if (messages.Active && (!expanded || messageView.IsMouseOver))
@@ -834,7 +851,9 @@ namespace Widgates
                 if (nativePip != null) nativePip.Dispose();
                 if (pictureInPicture != null) pictureInPicture.Dispose();
                 pipPlacement.Track(null);
-                if (mixerWindow != null) mixerWindow.Close(); audioMirror.Dispose();
+                if (mixerWindow != null) mixerWindow.Close();
+                if (audioOutputPage != null) audioOutputPage.Dispose();
+                audioMirror.Dispose();
                 if (bannerRouting != null) bannerRouting.Dispose();
                 appNotifications.Dispose(); messages.Dispose();
                 CloseSourceDrawer(false); CancelTrackSwipe();
@@ -897,7 +916,7 @@ namespace Widgates
             power.Changed += () =>
             {
                 if (closed) return;
-                if (!power.State.RenderAllowed) { media.CancelAutomaticReturn(); peek.Cancel(false); UpdateCompactContent(); if (mixerWindow != null) mixerWindow.Close(); }
+                if (!power.State.RenderAllowed) { media.CancelAutomaticReturn(); peek.Cancel(false); UpdateCompactContent(); if (mixerWindow != null) mixerWindow.Close(); CloseAudioOutputs(); }
                 sleep.CheckDue(); UpdateState(false); UpdateTaskbarIslandVisibility();
             };
             placement.HotkeyPressed += async () =>
@@ -1039,6 +1058,7 @@ namespace Widgates
             if (!value)
             {
                 CloseSourceDrawer(false);
+                CloseAudioOutputs();
                 volumePanel.Visibility = Visibility.Collapsed;
                 scrubbing = false;
                 seekSession = null;
@@ -1067,12 +1087,14 @@ namespace Widgates
             {
                 double available = placement == null ? SystemParameters.WorkArea.Height : placement.AvailableSize.Height;
                 double gap = !expanded && dockEdge == DockEdge.Top ? 8 : 16;
-                return FloatingMode ? Math.Min(gap, Math.Max(0, available - 36)) : 0;
+                return FloatingMode ? Math.Min(gap, Math.Max(0, available - CompactHeight)) : 0;
             }
         }
-        private bool PeekAllowed { get { return settings.PeekTrackChanges && !messages.Active && !temporaryHide.Active && HiddenPreference && !SettingsOpen && !pinned && !Suppressed && IsVisible
-            && !draggingOut && !isDragOver && (placement == null || (placement.OnCurrentDesktop && !(settings.HideInFullscreen && !placement.RuleShown && placement.Fullscreen)))
-            && (power == null || power.State.RenderAllowed) && (!settings.RespectQuietState || NotificationPolicy.AllowsPeek()); } }
+        private double TrackPreviewWidth { get { return Math.Min(Width, settings.CompactWidth + 24); } }
+        private double TrackPreviewGap { get { return FloatingMode ? NormalIslandGap : Math.Min(4, Math.Max(0, Height - CompactHeight)); } }
+        private static string TrackPreviewText(string title) { return title.Replace('\r', ' ').Replace('\n', ' '); }
+        private bool PeekAllowed { get { return settings.PeekTrackChanges && !messages.Active && !expanded && !pinned
+            && !string.IsNullOrWhiteSpace(media.Title) && MessageAllowed; } }
 
         private void OnShellMouseEnter()
         {
@@ -1101,12 +1123,22 @@ namespace Widgates
             if (messages.Active && !MessageAllowed) messages.Cancel(false);
             bool hidden = HiddenAtRest;
             bool animateToHidden = hidden && animate && (compact.Visibility == Visibility.Visible || messageView.Visibility == Visibility.Visible) && stateHeight > 4 && !expanded;
+            bool trackPreview = peek.Active && !expanded;
+            bool previewChanged = stateTrackPreview != trackPreview;
+            bool closingPreview = stateTrackPreview && animateToHidden;
+            bool roundSurface = FloatingMode || trackPreview;
             material.Update(settings, SystemParameters.HighContrast);
             UpdateClockMaterial();
             if (messages.Active && !expanded) { ReleaseExpansionLayout(); RenderNotification(animate); return; }
             double inlineHeight = messages.Active ? RenderInlineNotification() : 0;
-            if (!messages.Active) HideNotificationView(animate);
-            shell.BorderThickness = hidden ? new Thickness(0) : FloatingMode ? new Thickness(settings.Style != SurfaceStyle.Solid || SystemParameters.HighContrast ? 1 : 0) : DockLayout.Outline(dockEdge);
+            if (!messages.Active) HideNotificationView(animate, trackPreview ? TrackPreviewGap : NormalIslandGap);
+            if (!(closingPreview && trackPreviewTitle.Visibility == Visibility.Visible))
+            {
+                compactContent.Visibility = trackPreview ? Visibility.Collapsed : Visibility.Visible;
+                trackPreviewTitle.Visibility = trackPreview ? Visibility.Visible : Visibility.Collapsed;
+                trackPreviewTitle.Text = trackPreview ? TrackPreviewText(media.Title) : "";
+            }
+            shell.BorderThickness = hidden ? new Thickness(0) : roundSurface ? new Thickness(settings.Style != SurfaceStyle.Solid || SystemParameters.HighContrast ? 1 : 0) : DockLayout.Outline(dockEdge);
             if (!expanded) { CloseSourceDrawer(false); CancelTrackSwipe(); }
             double targetWidth;
             double targetHeight;
@@ -1118,12 +1150,13 @@ namespace Widgates
                 targetWidth = PanelSizing.Fit(new Size(380, 1), available).Width;
                 ApplyPlayerWidth(targetWidth);
                 panel.Visibility = Visibility.Visible;
-                panel.Measure(new Size(targetWidth - shell.BorderThickness.Left - shell.BorderThickness.Right, double.PositiveInfinity));
+                FrameworkElement activePage = AudioOutputsOpen ? (FrameworkElement)audioOutputPage : panel;
+                activePage.Measure(new Size(targetWidth - shell.BorderThickness.Left - shell.BorderThickness.Right, double.PositiveInfinity));
                 double availableHeight = Math.Max(0, available.Height - NormalIslandGap);
-                double contentHeight = panel.DesiredSize.Height;
+                double contentHeight = activePage.DesiredSize.Height;
                 double viewportHeight = Math.Max(0, availableHeight - inlineHeight - shell.BorderThickness.Top - shell.BorderThickness.Bottom);
                 panelViewport.MaxHeight = viewportHeight;
-                panelViewport.VerticalScrollBarVisibility = clockPanel.Visibility == Visibility.Visible && contentHeight <= viewportHeight
+                panelViewport.VerticalScrollBarVisibility = !AudioOutputsOpen && clockPanel.Visibility == Visibility.Visible && contentHeight <= viewportHeight
                     ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
                 targetHeight = Math.Min(availableHeight, contentHeight + inlineHeight + 4);
                 targetRadius = FloatingMode ? new CornerRadius(28) : DockLayout.Corners(dockEdge, 28);
@@ -1134,14 +1167,15 @@ namespace Widgates
                 bool isPlaying = media.IsPlaying || hasTrack;
                 if (isPlaying && !(ShowCompactClockTools && !media.IsPlaying))
                 {
-                    targetWidth = peek.Active ? Math.Max(240, settings.CompactWidth) : settings.CompactWidth;
+                    targetWidth = settings.CompactWidth;
                 }
                 else
                 {
                     targetWidth = 112;
                 }
-                targetHeight = peek.Active ? 48 : 36;
-                targetRadius = FloatingMode ? new CornerRadius(targetHeight / 2) : DockLayout.Corners(dockEdge, 18);
+                if (trackPreview) targetWidth = TrackPreviewWidth;
+                targetHeight = CompactHeight;
+                targetRadius = roundSurface ? new CornerRadius(targetHeight / 2) : DockLayout.Corners(dockEdge, 18);
             }
 
             bool liquidShell = settings.Style == SurfaceStyle.LiquidGlass && !SystemParameters.HighContrast;
@@ -1149,7 +1183,7 @@ namespace Widgates
             shell.BorderBrush = hidden ? Brushes.Transparent : (isDragOver ? Accent : material.Edge);
             shell.Opacity = hidden && settings.EdgeOnly && !SystemParameters.HighContrast ? 0.5 : 1;
             bevel.BorderBrush = liquidShell ? material.BevelGlow : Brushes.Transparent;
-            bevel.BorderThickness = !liquidShell ? new Thickness(0) : FloatingMode ? new Thickness(3.5)
+            bevel.BorderThickness = !liquidShell ? new Thickness(0) : roundSurface ? new Thickness(3.5)
                 : new Thickness(3.5, dockEdge == DockEdge.Top ? 0 : 3.5, 3.5, dockEdge == DockEdge.Bottom ? 0 : 3.5);
             bevel.Visibility = hidden || !liquidShell ? Visibility.Collapsed : Visibility.Visible;
             sheen.Background = material.Highlight;
@@ -1176,10 +1210,11 @@ namespace Widgates
             UpdateRimOverlay(targetWidth, targetHeight, targetRadius);
 
             bool opening = expanded && !stateExpanded;
-            bool unchanged = stateWidth == targetWidth && stateHeight == targetHeight && stateExpanded == expanded;
+            bool unchanged = stateWidth == targetWidth && stateHeight == targetHeight && stateExpanded == expanded && !previewChanged;
             stateWidth = targetWidth;
             stateHeight = targetHeight;
             stateExpanded = expanded;
+            stateTrackPreview = trackPreview;
             UpdateLiveVisuals();
 
             bool reducedMotion = !SystemParameters.ClientAreaAnimation || LightMode || (power != null && !power.State.RenderAllowed);
@@ -1245,7 +1280,9 @@ namespace Widgates
             if (hidden)
             {
                 shell.Background = material.Background; shell.BorderBrush = material.Edge; shell.BorderThickness = DockLayout.Outline(dockEdge); shell.Opacity = 1;
-                shell.CornerRadius = DockLayout.Corners(dockEdge, 18); compact.Visibility = Visibility.Visible;
+                shell.CornerRadius = closingPreview ? new CornerRadius(CompactHeight / 2) : DockLayout.Corners(dockEdge, 18);
+                // A disappearing Windows toast already has its own fade.
+                compact.Visibility = closingPreview && messageView.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
                 var fade = new DoubleAnimation { To = 0, Duration = duration, EasingFunction = ease }; Timeline.SetDesiredFrameRate(fade, 60);
                 heightAnim.Completed += (_, __) => { if (!closed && HiddenAtRest && stateWidth == targetWidth) UpdateState(false); };
                 compact.BeginAnimation(UIElement.OpacityProperty, fade);
@@ -1280,8 +1317,9 @@ namespace Widgates
             else
             {
                 ((TranslateTransform)panel.RenderTransform).BeginAnimation(TranslateTransform.YProperty, null);
-                compact.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
+                compact.Visibility = Visibility.Visible;
                 var compactFade = new DoubleAnimation { To = 1, Duration = duration, EasingFunction = ease };
+                if (trackPreview && previewChanged) compactFade.From = 0;
                 var panelFade = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(120), EasingFunction = ease };
                 panelFade.Completed += (_, __) =>
                 {
@@ -1420,9 +1458,10 @@ namespace Widgates
             mediaNotice.Visibility = Visibility.Collapsed;
             mediaNotice.Text = string.IsNullOrWhiteSpace(media.Notice) ? "" : media.Notice;
             mediaTitle.ToolTip = mediaArtist.ToolTip = null;
-            if (!media.IsPlaying) peek.Cancel();
+            if (!media.IsPlaying || !hasTrack) peek.Cancel();
             peek.DurationSeconds = settings.PeekSeconds;
-            messages.Filter(message => !IsMediaNotification(message) || !expanded, false);
+            messages.Filter(message => !IsMediaNotification(message) || (!expanded
+                && (message.MediaTrackIdentity == null || message.MediaTrackIdentity == media.TrackIdentity)), false);
             peek.Observe(media.TrackIdentity, media.IsPlaying, PeekAllowed, media.PlaybackRevision > 0);
 
             if (media.Thumbnail != null)
@@ -1531,16 +1570,12 @@ namespace Widgates
             bool showClock = !showClockTools && !hasMedia && count == 0 && !settings.EdgeOnly && !settings.AutoHide;
             compactClock.Visibility = showClock ? Visibility.Visible : Visibility.Collapsed;
             compactMarkContainer.Visibility = showClock || showTimeValue ? Visibility.Collapsed : Visibility.Visible;
-            double width = peek.Active ? Math.Max(240, settings.CompactWidth) : settings.CompactWidth;
-            compact.Height = peek.Active ? 48 : 36;
+            double width = settings.CompactWidth;
             double clockWidth = showClockTools && playing ? CompactClockIconWidth : 0;
             double eqWidth = hasMedia ? 31 : 0;
             double shelfWidth = hasMedia && showShelf ? 28 : 0;
             compactMarquee.SetViewportWidth(hasMedia ? Math.Max(40, width - 43 - eqWidth - shelfWidth - clockWidth) : showShelf ? 62 : 0);
             compactMarquee.Visibility = hasMedia || showShelf ? Visibility.Visible : Visibility.Collapsed;
-            compactArtist.Text = peek.Active ? MediaNotification.Detail(media.Artist, media.Album)
-                : string.IsNullOrWhiteSpace(media.Artist) ? "" : media.Artist;
-            compactArtist.Width = Math.Max(0, compactMarquee.Width); compactArtist.Visibility = peek.Active ? Visibility.Visible : Visibility.Collapsed;
             compactMarquee.SetText(hasMedia ? (string.IsNullOrWhiteSpace(media.Title) ? "Medya" : media.Title)
                 : showShelf ? count + " dosya" : "");
             compactTitle.Visibility = compactTitle.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -1950,6 +1985,7 @@ namespace Widgates
         {
             if (closed || openingSettings) return;
             if (mixerWindow != null) mixerWindow.Close();
+            CloseAudioOutputs();
             messages.Cancel(false);
             peek.Cancel(false); UpdateCompactContent(); UpdateState(false);
             if (settingsWindow != null) { settingsWindow.Activate(); return; }
@@ -2200,12 +2236,12 @@ namespace Widgates
                 ((TranslateTransform)panel.RenderTransform).BeginAnimation(TranslateTransform.YProperty, null);
                 volumePanel.BeginAnimation(UIElement.OpacityProperty, null);
             }
-            compactMarquee.SetActive(visible && !messages.Active && !LightMode && !expanded && !HiddenAtRest && settings.ScrollTitles && media.IsPlaying);
-            bool compactVisible = visible && !messages.Active && !expanded && !HiddenAtRest;
+            bool compactVisible = visible && !messages.Active && !peek.Active && !expanded && !HiddenAtRest;
+            compactMarquee.SetActive(compactVisible && !LightMode && settings.ScrollTitles && media.IsPlaying);
             compactEqualizer.SetState(media.IsPlaying, compactVisible && SystemParameters.ClientAreaAnimation, LightMode);
             UpdateClockTools(visible, compactVisible);
             UpdateIdleClock(compactVisible);
-            bool ticking = visible && expanded && settings.ShowTimeline && media.IsPlaying
+            bool ticking = visible && expanded && !AudioOutputsOpen && settings.ShowTimeline && media.IsPlaying
                 && media.Timeline != null && media.Timeline.Valid && !scrubbing;
             UpdateProgressClock(ticking);
         }
@@ -2274,6 +2310,7 @@ namespace Widgates
 
         private async void OnVolumeWheel(object sender, MouseWheelEventArgs e)
         {
+            if (AudioOutputsOpen) return;
             if (messages.Active && (!expanded || messageView.IsMouseOver)) return;
             if (clockPanel.IsMouseOver) return;
             if (!settings.ScrollVolumeOnWholeIsland && !volumeButton.IsMouseOver && !volumePanel.IsMouseOver) return;

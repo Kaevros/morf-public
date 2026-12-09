@@ -70,19 +70,27 @@ namespace Widgates
             uint process;
             IntPtr tray = TaskbarAutoHideSession.GetTaskbarWindow(out process);
             if (tray == IntPtr.Zero) return IntPtr.Zero;
-            IntPtr overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
+            IntPtr overflow = IsWindowVisible(tray)
+                ? await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation)
+                : IntPtr.Zero;
             if (overflow == IntPtr.Zero)
             {
                 cancellation.ThrowIfCancellationRequested();
+                bool wasVisible = IsWindowVisible(tray);
                 tray = revealTray();
                 if (tray != IntPtr.Zero)
                 {
                     placeCover();
+                    if (!wasVisible)
+                    {
+                        await Task.Delay(50, cancellation);
+                        placeCover();
+                    }
                     overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
                     if (overflow == IntPtr.Zero && SendWinChord(VkB))
                     {
                         // Some auto-hidden shells expose the chevron only when the tray receives focus.
-                        await Task.Delay(120, cancellation);
+                        await Task.Delay(150, cancellation);
                         placeCover();
                         overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
                     }
@@ -91,148 +99,7 @@ namespace Widgates
             return overflow;
         }
 
-        internal sealed class QuickActionResult
-        {
-            internal bool Invoked;
-            internal bool? Enabled;
-            internal IntPtr Window;
-        }
-
-        internal static async Task<QuickActionResult> InvokeQuickActionAsync(bool toggle, CancellationToken cancellation, params string[] names)
-        {
-            var result = new QuickActionResult();
-            if (!OpenQuickSettings()) return result;
-            if (Environment.OSVersion.Version.Build < 22000) return result;
-            for (int attempt = 0; attempt < 7; attempt++)
-            {
-                await Task.Delay(attempt == 0 ? 150 : 95, cancellation);
-                IntPtr foreground = GetForegroundWindow();
-                if (!IsNativeShellHost(foreground)) continue;
-                result = await Task.Run(() => TryQuickAction(foreground, toggle, names, cancellation), cancellation);
-                if (result.Invoked) return result;
-            }
-            return result;
-        }
-
-        internal static void CloseQuickAction(QuickActionResult result)
-        {
-            if (result != null && result.Window != IntPtr.Zero && result.Window == GetForegroundWindow())
-                SendKeyTap(0x1B);
-        }
-
-        private static QuickActionResult TryQuickAction(IntPtr foreground, bool toggle, string[] names, CancellationToken cancellation)
-        {
-            var result = new QuickActionResult();
-            try
-            {
-                var root = AutomationElement.FromHandle(foreground);
-                if (root == null || cancellation.IsCancellationRequested || foreground != GetForegroundWindow()) return result;
-                var controlTypes = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox));
-                var elements = FindQuickSettingsControls(root, foreground, controlTypes);
-                if (!IsQuickSettingsSurface(root.Current.Name, elements)) return result;
-                result.Window = foreground;
-                for (int index = 0; index < Math.Min(elements.Count, 230); index++)
-                {
-                    var element = elements[index];
-                    if (!MatchesQuickActionName(element.Current.Name, names) && !MatchesQuickActionName(element.Current.AutomationId, names)) continue;
-                    if (!element.Current.IsEnabled || cancellation.IsCancellationRequested || foreground != GetForegroundWindow()) return result;
-                    object pattern;
-                    if (element.Current.IsOffscreen)
-                    {
-                        if (!element.TryGetCurrentPattern(ScrollItemPattern.Pattern, out pattern)) continue;
-                        ((ScrollItemPattern)pattern).ScrollIntoView();
-                    }
-                    if (cancellation.IsCancellationRequested || foreground != GetForegroundWindow()) return result;
-                    if (toggle && element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern))
-                    {
-                        var control = (TogglePattern)pattern;
-                        var previous = control.Current.ToggleState;
-                        control.Toggle();
-                        result.Invoked = true;
-                        var current = control.Current.ToggleState;
-                        if (previous != current && current != ToggleState.Indeterminate) result.Enabled = current == ToggleState.On;
-                        return result;
-                    }
-                    if (!toggle && element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern))
-                    {
-                        ((ExpandCollapsePattern)pattern).Expand();
-                        result.Invoked = true;
-                        return result;
-                    }
-                    if (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
-                    {
-                        ((InvokePattern)pattern).Invoke();
-                        result.Invoked = true;
-                        return result;
-                    }
-                }
-            }
-            catch (ElementNotAvailableException) { }
-            catch (InvalidOperationException) { }
-            catch (COMException) { }
-            return result;
-        }
-
-        private static AutomationElementCollection FindQuickSettingsControls(AutomationElement root, IntPtr foreground, System.Windows.Automation.Condition controlTypes)
-        {
-            var elements = root.FindAll(TreeScope.Descendants, controlTypes);
-            if (elements.Count > 0) return elements;
-            // The Windows 11 control center hosts its accessibility tree in an input-site child HWND.
-            var children = new List<IntPtr>();
-            EnumChildWindows(foreground, (window, parameter) =>
-            {
-                children.Add(window);
-                return children.Count < 24;
-            }, IntPtr.Zero);
-            foreach (var window in children)
-            {
-                var child = AutomationElement.FromHandle(window);
-                if (child == null) continue;
-                var controls = child.FindAll(TreeScope.Descendants, controlTypes);
-                if (controls.Count > 0 && IsQuickSettingsSurface(child.Current.Name, controls)) return controls;
-            }
-            return elements;
-        }
-
-        private static bool IsQuickSettingsSurface(string windowTitle, AutomationElementCollection elements)
-        {
-            if (MatchesQuickActionName(windowTitle, new[] { "Quick Settings", "Hızlı Ayarlar", "Control Center" })) return true;
-            bool bluetooth = false, wifi = false, airplane = false;
-            for (int i = 0; i < Math.Min(elements.Count, 230); i++)
-            {
-                string name = elements[i].Current.Name;
-                string id = elements[i].Current.AutomationId;
-                if (id == "Microsoft.QuickAction.Bluetooth") bluetooth = true;
-                if (id == "Microsoft.QuickAction.WiFi") wifi = true;
-                if (id == "Microsoft.QuickAction.AirplaneMode") airplane = true;
-                bluetooth |= MatchesQuickActionName(name, new[] { "Bluetooth", "Manage Bluetooth devices", "Bluetooth cihazlarını yönet" });
-                wifi |= MatchesQuickActionName(name, new[] { "Wi-Fi", "Manage Wi-Fi connections", "Wi-Fi bağlantılarını yönet" });
-                airplane |= MatchesQuickActionName(name, new[] { "Airplane mode", "Uçak modu" });
-                if (bluetooth && wifi || wifi && airplane || bluetooth && airplane) return true;
-            }
-            return false;
-        }
-
-        internal static bool MatchesQuickActionName(string observed, string[] names)
-        {
-            if (string.IsNullOrWhiteSpace(observed)) return false;
-            foreach (string name in names)
-            {
-                if (string.Equals(observed, name, StringComparison.CurrentCultureIgnoreCase)) return true;
-                if (observed.StartsWith(name + ",", StringComparison.CurrentCultureIgnoreCase))
-                {
-                    string state = observed.Substring(name.Length + 1).Trim();
-                    if (string.Equals(state, "on", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(state, "off", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(state, "açık", StringComparison.CurrentCultureIgnoreCase)
-                        || string.Equals(state, "kapalı", StringComparison.CurrentCultureIgnoreCase)) return true;
-                }
-            }
-            return false;
-        }
-
-        private static bool IsNativeShellHost(IntPtr window)
+        internal static bool IsNativeShellHost(IntPtr window)
         {
             uint shell, process;
             TaskbarAutoHideSession.GetTaskbarWindow(out shell);
@@ -394,9 +261,19 @@ namespace Widgates
                 cancellation.ThrowIfCancellationRequested();
                 IntPtr overflow = FindVisibleOverflow();
                 if (overflow != IntPtr.Zero || hook == IntPtr.Zero) return overflow;
-                var timeout = Task.Delay(1000, cancellation);
-                await Task.WhenAny(opened.Task, timeout);
+                await Task.WhenAny(opened.Task, Task.Delay(350, cancellation));
                 cancellation.ThrowIfCancellationRequested();
+                overflow = FindVisibleOverflow();
+                if (overflow != IntPtr.Zero) return overflow;
+                // A previous SWP_HIDEWINDOW can leave Explorer's chevron logically open so the first invoke resets it.
+                if (await Task.Run(() => TryInvokeSystemTrayOverflow(tray, cancellation), cancellation))
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    overflow = FindVisibleOverflow();
+                    if (overflow != IntPtr.Zero) return overflow;
+                    await Task.WhenAny(opened.Task, Task.Delay(650, cancellation));
+                    cancellation.ThrowIfCancellationRequested();
+                }
                 return FindVisibleOverflow();
             }
             finally
@@ -443,20 +320,36 @@ namespace Widgates
         {
             string id = element.Current.AutomationId, name = element.Current.Name ?? "";
             string label = name.Split(',')[0].Trim();
-            bool hiddenIcons = id == "ShowHiddenIcons" || id == "SystemTray.Overflow" || id == "NotificationChevron" || id == "OverflowButton" ||
-                string.Equals(label, "Show hidden icons", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(label, "Gizli simgeleri göster", StringComparison.OrdinalIgnoreCase);
+            bool hiddenIcons = id == "ShowHiddenIcons" || id == "SystemTray.Overflow" || id == "SystemTray.ChevronIconView"
+                || id == "NotificationChevron" || id == "OverflowButton" || id == "OverflowChevron"
+                || string.Equals(label, "Show hidden icons", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(label, "Gizli simgeleri göster", StringComparison.OrdinalIgnoreCase);
             if (!hiddenIcons || !element.Current.IsEnabled || cancellation.IsCancellationRequested) return false;
             object pattern;
             if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern))
-                ((ExpandCollapsePattern)pattern).Expand();
-            else if (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
-                ((InvokePattern)pattern).Invoke();
+            {
+                var expand = (ExpandCollapsePattern)pattern;
+                if (expand.Current.ExpandCollapseState != ExpandCollapseState.Collapsed && FindVisibleOverflow() == IntPtr.Zero)
+                {
+                    expand.Collapse();
+                    Thread.Sleep(45);
+                    if (cancellation.IsCancellationRequested) return false;
+                }
+                expand.Expand();
+            }
             else if (element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern))
             {
                 var toggle = (TogglePattern)pattern;
-                if (toggle.Current.ToggleState == ToggleState.Off) toggle.Toggle();
+                if (toggle.Current.ToggleState == ToggleState.On && FindVisibleOverflow() == IntPtr.Zero)
+                {
+                    toggle.Toggle();
+                    Thread.Sleep(45);
+                    if (cancellation.IsCancellationRequested) return false;
+                }
+                if (FindVisibleOverflow() == IntPtr.Zero) toggle.Toggle();
             }
+            else if (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
+                ((InvokePattern)pattern).Invoke();
             else
             {
                 if (!element.Current.IsKeyboardFocusable || element.Current.IsOffscreen) return false;

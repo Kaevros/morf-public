@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Enumeration;
 using Windows.Devices.Radios;
@@ -21,29 +22,39 @@ namespace Widgates
         private TextBlock detailStatus;
         private Control detailEntry;
         private CheckBox detailRadioToggle;
-        private TextBlock detailRadioLabel;
         private RadioKind? detailRadio;
         private int detailRevision;
         private bool deviceAction;
+        private CancellationTokenSource detailRead;
+        private PasswordBox wifiPassword;
         private const string IsDeviceConnected = "System.Devices.Aep.IsConnected";
+        private const string DeviceAddress = "System.Devices.Aep.DeviceAddress";
+        private const string DeviceContainer = "System.Devices.ContainerId";
+        private const string WifiSettings = "ms-settings:network-wifi";
+        private const string BluetoothSettings = "ms-settings:bluetooth";
+        private const string DisplaySettings = "ms-settings:display";
+        private const string AccessibilitySettings = "ms-settings:easeofaccess";
         private const uint QdcDatabaseCurrent = 0x00000004;
 
-        private Task OpenDetailsAsync(string title, Func<int, Task> read, RadioKind? radio = null)
+        private Task OpenDetailsAsync(string title, Func<int, Task> read, string settingsUri, RadioKind? radio = null)
         {
-            detailEntry = System.Windows.Input.Keyboard.FocusedElement as Control;
+            detailEntry = Keyboard.FocusedElement as Control;
             details.Children.Clear();
-            var back = SettingsWindow.Button("‹", CloseDetails, navigation: true);
-            back.MinWidth = 28;
+            var back = QuickButton("‹", CloseDetails, navigation: true);
+            back.Content = Glyph("\uE72B", 13);
+            back.Width = back.Height = 30;
+            back.Padding = new Thickness(0);
             AutomationProperties.SetName(back, "Hızlı Ayarlar'a dön");
-            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var header = new DockPanel { Margin = new Thickness(1, 0, 1, 8), Background = System.Windows.Media.Brushes.Transparent };
             DockPanel.SetDock(back, Dock.Left);
             header.Children.Add(back);
             if (radio.HasValue)
             {
                 detailRadio = radio;
                 var toggle = detailRadioToggle = new CheckBox { Width = 40, Height = 24, VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(6, 0, 2, 0) };
-                detailRadioLabel = new TextBlock { Foreground = ThemePalette.Muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+                    Margin = new Thickness(6, 0, 4, 0) };
+                DockPanel.SetDock(toggle, Dock.Right);
+                header.Children.Add(toggle);
                 UpdateDetailRadio();
                 toggle.Click += async (_, __) =>
                 {
@@ -54,12 +65,17 @@ namespace Widgates
                     }
                     int request = detailRevision;
                     toggle.IsEnabled = false;
-                    bool turnedOn = false;
+                    bool? turnedOn;
                     try { turnedOn = await ToggleRadioAsync(radio.Value); }
                     finally { toggle.IsEnabled = true; }
                     UpdateDetailRadio();
                     if (!CurrentDetails(request)) return;
-                    if (turnedOn && radio.Value == RadioKind.WiFi)
+                    if (!turnedOn.HasValue)
+                    {
+                        detailStatus.Text = "Bağlantı durumu değiştirilemedi.";
+                        return;
+                    }
+                    if (turnedOn.Value && radio.Value == RadioKind.WiFi)
                     {
                         detailStatus.Text = "Wi-Fi açılıyor…";
                         await Task.Delay(900);
@@ -67,45 +83,57 @@ namespace Widgates
                     if (CurrentDetails(request)) await RefreshDetailsAsync(read);
                 };
                 AutomationProperties.SetName(toggle, (radio == RadioKind.WiFi ? "Wi-Fi" : "Bluetooth") + " aç veya kapat");
-                var switchRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 0) };
-                switchRow.Children.Add(detailRadioLabel);
-                switchRow.Children.Add(toggle);
-                DockPanel.SetDock(switchRow, Dock.Right);
-                header.Children.Add(switchRow);
+                var refresh = QuickButton("Yenile", async () => await RefreshDetailsAsync(read), navigation: true);
+                refresh.Content = Glyph("\uE72C", 13);
+                refresh.Width = refresh.Height = 30;
+                refresh.Padding = new Thickness(0);
+                refresh.ToolTip = "Yenile";
+                AutomationProperties.SetName(refresh, "Yenile");
+                DockPanel.SetDock(refresh, Dock.Right);
+                header.Children.Add(refresh);
             }
             header.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold,
                 Foreground = ThemePalette.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis });
-            details.Children.Add(header);
-            detailStatus = new TextBlock { Foreground = ThemePalette.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0, 4, 7) };
+            var heading = new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1),
+                BorderBrush = ThemePalette.Stroke, Margin = new Thickness(0, 0, 0, 5) };
+            details.Children.Add(heading);
+            detailStatus = new TextBlock { Foreground = ThemePalette.Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(8, 3, 8, 6) };
+            var statusStyle = new Style(typeof(TextBlock));
+            var empty = new Trigger { Property = TextBlock.TextProperty, Value = "" };
+            empty.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
+            statusStyle.Triggers.Add(empty);
+            detailStatus.Style = statusStyle;
             AutomationProperties.SetLiveSetting(detailStatus, AutomationLiveSetting.Polite);
+            Grid.SetRow(detailStatus, 1);
             details.Children.Add(detailStatus);
             deviceRows = new StackPanel();
-            details.Children.Add(deviceRows);
-            if (radio.HasValue)
-            {
-                var refreshDevices = SettingsWindow.Button("Yenile", async () => await RefreshDetailsAsync(read), navigation: true);
-                refreshDevices.HorizontalAlignment = HorizontalAlignment.Right;
-                details.Children.Add(refreshDevices);
-            }
+            var list = new ScrollViewer { Content = deviceRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 5, 0),
+                MaxHeight = Math.Max(1, Math.Min(330, details.MaxHeight - 55)) };
+            AutomationProperties.SetAutomationId(list, "MorfQuickDetailList");
+            Grid.SetRow(list, 2);
+            details.Children.Add(list);
+            AddSettingsMenu(details, settingsUri);
             overview.Visibility = Visibility.Collapsed;
             details.Visibility = Visibility.Visible;
             back.Focus();
-            return RefreshDetailsAsync(read);
+            return RefreshDetailsAsync(read, opening: true);
         }
 
         private void CloseDetails()
         {
             detailRevision++;
+            if (detailRead != null) detailRead.Cancel();
+            ClearWifiPassword();
             detailRadioToggle = null;
-            detailRadioLabel = null;
             detailRadio = null;
             details.Visibility = Visibility.Collapsed;
             details.Children.Clear();
             overview.Visibility = Visibility.Visible;
             if (IsVisible)
             {
-                UpdateQuickTileStates();
                 PositionPanel();
                 if (detailEntry != null && detailEntry.IsVisible) detailEntry.Focus();
             }
@@ -115,9 +143,7 @@ namespace Widgates
         private void UpdateDetailRadio()
         {
             if (detailRadioToggle == null) return;
-            string state = detailRadio == RadioKind.WiFi ? wifiState.Text : bluetoothState.Text;
-            detailRadioToggle.IsChecked = state == "Açık";
-            detailRadioLabel.Text = state == "Açık" || state == "Kapalı" ? state : "Aç / kapat";
+            detailRadioToggle.IsChecked = detailRadio == RadioKind.WiFi ? wifiOn : bluetoothOn;
         }
 
         private bool CurrentDetails(int revision)
@@ -125,80 +151,151 @@ namespace Widgates
             return !closed && IsVisible && details.Visibility == Visibility.Visible && detailRevision == revision;
         }
 
-        private async Task RefreshDetailsAsync(Func<int, Task> read)
+        private async Task RefreshDetailsAsync(Func<int, Task> read, bool opening = false)
         {
-            if (deviceAction) return;
+            if ((deviceAction && !opening) || !IsVisible || details.Visibility != Visibility.Visible) return;
+            if (detailRead != null) detailRead.Cancel();
+            var cancellation = new CancellationTokenSource();
+            detailRead = cancellation;
             int revision = ++detailRevision;
+            ClearWifiPassword();
             deviceRows.Children.Clear();
             detailStatus.Text = "Aranıyor…";
             try { await read(revision); }
+            catch (OperationCanceledException)
+            {
+                if (!cancellation.IsCancellationRequested && CurrentDetails(revision))
+                    detailStatus.Text = "Windows isteği iptal etti.";
+            }
             catch (Win32Exception error)
             {
                 if (!CurrentDetails(revision)) return;
-                detailStatus.Text = error.NativeErrorCode == 5 ? "Windows erişimi kapalı. Wi-Fi listesi için konum izni gerekiyor."
-                    : "Windows bağlantı bilgilerini okuyamadı. Yeniden deneyin.";
-                AddWifiFallback();
+                if (error.NativeErrorCode == 5 && (read == ReadWifiAsync || read == ReadWifiCachedAsync))
+                {
+                    ClearWifiPassword();
+                    deviceRows.Children.Clear();
+                    detailStatus.Text = "Wi-Fi listesi için Windows konum izni gerekli.";
+                    deviceRows.Children.Add(DeviceButton("Konum izinleri", "", () =>
+                    {
+                        if (TaskbarWindows.Launch("ms-settings:privacy-location")) Dismiss();
+                        else detailStatus.Text = "Konum ayarları açılamadı.";
+                        return Task.CompletedTask;
+                    }));
+                }
+                else detailStatus.Text = "Bağlantı bilgileri alınamadı.";
             }
             catch (Exception error)
             {
                 if (!IsDeviceError(error)) throw;
                 if (!CurrentDetails(revision)) return;
-                detailStatus.Text = "Cihaz bilgileri alınamadı. Erişimi kontrol edip yeniden deneyin.";
-                if (read == ReadBluetoothAsync) AddBluetoothFallback();
+                detailStatus.Text = "Cihaz bilgileri alınamadı.";
+            }
+            finally
+            {
+                if (detailRead == cancellation) detailRead = null;
+                cancellation.Dispose();
             }
         }
 
-        private async Task ReadWifiAsync(int revision)
+        private Task ReadWifiAsync(int revision) { return ReadWifiAsync(revision, true); }
+        private Task ReadWifiCachedAsync(int revision) { return ReadWifiAsync(revision, false); }
+
+        private async Task ReadWifiAsync(int revision, bool scan)
         {
             if (RadioIsOff(RadioKind.WiFi))
             {
                 detailStatus.Text = "Wi-Fi kapalı.";
-                AddWifiFallback();
                 return;
             }
-            var networks = await Task.Run(() => TaskbarWifi.ReadAsync(true));
+            CancellationToken cancellation = detailRead.Token;
+            var networks = await Task.Run(() => TaskbarWifi.ReadAsync(false, cancellation), cancellation);
             if (!CurrentDetails(revision)) return;
-            detailStatus.Text = networks.Count == 0 ? "Yakında Wi-Fi ağı bulunamadı." : "";
-            foreach (var network in networks)
+            RenderWifiNetworks(networks, revision);
+            if (!scan)
             {
-                string state = network.IsConnected ? "Bağlı · Kesmek için tıkla"
-                    : (network.Saved ? "Kayıtlı" : (network.NeedsPassword ? "Güvenli ağ" : "Açık ağ"));
-                var row = new StackPanel { Margin = new Thickness(0, 0, 0, 3) };
-                var button = DeviceButton(SafeDeviceName(network.Name), state + " · %" + network.Data.Signal, () =>
-                    network.IsConnected || !network.NeedsPassword
-                        ? ChangeWifiAsync(network, null, revision)
-                        : AskWifiPasswordAsync(row, network, revision));
-                if (network.IsConnected)
-                {
-                    button.Background = ThemePalette.AccentDark;
-                    button.BorderBrush = ThemePalette.Accent;
-                }
-                button.IsEnabled = network.IsConnected || network.CanConnect;
-                if (!button.IsEnabled) button.ToolTip = "Bu ağın güvenlik türü Windows Wi-Fi Ayarları gerektiriyor.";
-                row.Children.Add(button);
-                deviceRows.Children.Add(row);
+                detailStatus.Text = networks.Count == 0 ? "Yakında Wi-Fi ağı bulunamadı." : "";
+                return;
             }
-            AddWifiFallback();
+            detailStatus.Text = "Yakındaki ağlar aranıyor…";
+            try { networks = await Task.Run(() => TaskbarWifi.ReadAsync(true, cancellation), cancellation); }
+            catch (Win32Exception error)
+            {
+                if (error.NativeErrorCode == 5 || networks.Count == 0) throw;
+                if (CurrentDetails(revision) && !deviceAction && wifiPassword == null)
+                    detailStatus.Text = "Tarama tamamlanamadı. Son bilinen ağlar gösteriliyor.";
+                return;
+            }
+            if (!CurrentDetails(revision) || deviceAction || wifiPassword != null || activeMenu != null) return;
+            RenderWifiNetworks(networks, revision);
+            detailStatus.Text = deviceRows.Children.Count == 0 ? "Yakında Wi-Fi ağı bulunamadı." : "";
         }
 
-        private void AddWifiFallback()
+        private void RenderWifiNetworks(List<TaskbarWifi.Network> networks, int revision)
         {
-            AddSettingsLinkButton("Windows Wi-Fi Ayarları", "ms-settings:network-wifi");
+            var previousFocus = deviceRows.Children.OfType<StackPanel>().FirstOrDefault(row => row.IsKeyboardFocusWithin);
+            FrameworkElement restoreFocus = null;
+            deviceRows.Children.Clear();
+            foreach (var network in networks)
+            {
+                string state = network.IsConnected ? "Bağlı" : !network.CanConnect ? "Kullanılamıyor"
+                    : network.Saved ? "Kayıtlı" : network.NeedsPassword ? "Şifreli" : "Açık ağ";
+                var row = new StackPanel { Margin = new Thickness(0, 0, 0, 3), Tag = network.Identity };
+                System.Windows.Shapes.Path[] bars;
+                var signal = TaskbarStatusWindow.CreateWifiGlyph(out bars, ThemePalette.Accent);
+                int strength = (int)Math.Ceiling(Math.Min(100u, network.Data.Signal) / 25d);
+                for (int i = 0; i < bars.Length; i++) bars[i].Opacity = i < strength ? 1 : 0.25;
+                string name = SafeDeviceName(network.Name);
+                if (network.IsConnected || !network.CanConnect)
+                {
+                    var line = DeviceInfo(name, state, signal);
+                    var entry = new Border { Child = line, Padding = new Thickness(8, 4, 8, 4), Focusable = true,
+                        Background = network.IsConnected ? ThemePalette.AccentDark : System.Windows.Media.Brushes.Transparent,
+                        CornerRadius = new CornerRadius(8) };
+                    AutomationProperties.SetName(entry, name + (network.IsConnected ? ", Bağlı" : ", Kullanılamıyor"));
+                    if (network.IsConnected)
+                    {
+                        var disconnect = QuickButton("Kes", async () => await ChangeWifiAsync(network, null, revision), navigation: true);
+                        AutomationProperties.SetName(disconnect, name + " bağlantısını kes");
+                        disconnect.Padding = new Thickness(8, 3, 8, 3);
+                        DockPanel.SetDock(disconnect, Dock.Right);
+                        line.Children.Insert(0, disconnect);
+                    }
+                    row.Children.Add(entry);
+                }
+                else
+                {
+                    row.Children.Add(DeviceButton(name, state, () => !network.NeedsPassword
+                        ? ChangeWifiAsync(network, null, revision)
+                        : AskWifiPasswordAsync(row, network, revision), signal));
+                }
+                deviceRows.Children.Add(row);
+                if (previousFocus != null && Equals(previousFocus.Tag, row.Tag)) restoreFocus = (FrameworkElement)row.Children[0];
+            }
+            if (restoreFocus != null) restoreFocus.Focus();
         }
 
         private Task AskWifiPasswordAsync(StackPanel row, TaskbarWifi.Network network, int revision)
         {
             if (deviceAction || !CurrentDetails(revision)) return Task.CompletedTask;
-            if (row.Children.Count > 1) { row.Children.RemoveAt(1); return Task.CompletedTask; }
-            var password = new PasswordBox { Margin = new Thickness(4, 5, 4, 5), MaxLength = 63, MinHeight = 25 };
+            bool wasOpen = row.Children.Count > 1;
+            ClearWifiPassword();
+            if (wasOpen) return Task.CompletedTask;
+            detailStatus.Text = "";
+            var password = wifiPassword = new PasswordBox { Margin = new Thickness(4, 5, 4, 5), MaxLength = 63, MinHeight = 27 };
+            password.SetResourceReference(StyleProperty, "MorfPasswordBox");
             AutomationProperties.SetName(password, "Wi-Fi parolası");
+            var save = new CheckBox { Style = null, Content = "Ağı kaydet", Foreground = ThemePalette.Text, Margin = new Thickness(4) };
+            var autoConnect = new CheckBox { Style = null, Content = "Otomatik bağlan", Foreground = ThemePalette.Text,
+                Margin = new Thickness(4), IsEnabled = false };
+            save.Checked += (_, __) => autoConnect.IsEnabled = true;
+            save.Unchecked += (_, __) => { autoConnect.IsChecked = false; autoConnect.IsEnabled = false; };
             Func<Task> connect = async () =>
             {
-                if (deviceAction) return;
+                if (deviceAction || !CurrentDetails(revision) || wifiPassword != password) return;
                 string value = password.Password;
                 if (value.Length < 8) { detailStatus.Text = "Parola en az 8 karakter olmalı."; return; }
                 password.Clear();
-                await ChangeWifiAsync(network, value, revision);
+                await ChangeWifiAsync(network, value, revision, save.IsChecked == true, autoConnect.IsChecked == true);
             };
             password.KeyDown += async (_, e) =>
             {
@@ -207,24 +304,44 @@ namespace Widgates
                 await connect();
             };
             var entry = new DockPanel();
-            var confirm = SettingsWindow.Button("Bağlan", async () => await connect());
+            var confirm = QuickButton("Bağlan", async () => await connect());
             DockPanel.SetDock(confirm, Dock.Right);
             entry.Children.Add(confirm);
             entry.Children.Add(password);
-            row.Children.Add(entry);
+            var editor = new StackPanel();
+            editor.Children.Add(entry);
+            var options = new WrapPanel();
+            options.Children.Add(save);
+            options.Children.Add(autoConnect);
+            editor.Children.Add(options);
+            row.Children.Add(editor);
             password.Focus();
             return Task.CompletedTask;
         }
 
-        private async Task ChangeWifiAsync(TaskbarWifi.Network network, string password, int revision)
+        private void ClearWifiPassword()
+        {
+            if (wifiPassword == null) return;
+            wifiPassword.Clear();
+            var input = wifiPassword.Parent as DockPanel;
+            var editor = input == null ? null : input.Parent as StackPanel;
+            var row = editor == null ? null : editor.Parent as StackPanel;
+            if (row != null) row.Children.Remove(editor);
+            wifiPassword = null;
+        }
+
+        private async Task ChangeWifiAsync(TaskbarWifi.Network network, string password, int revision, bool save = false, bool autoConnect = false)
         {
             string success = network.IsConnected ? "Bağlantı kesildi." : "Bağlandı.";
-            await RunDeviceActionAsync(revision, success, "Ağa bağlanılamadı. Parolayı ve sinyali kontrol edin.", async () =>
+            string failure = network.IsConnected ? "Bağlantı kesilemedi. Ağ durumunu yenileyin."
+                : "Ağa bağlanılamadı. Parolayı ve sinyali kontrol edin.";
+            await RunDeviceActionAsync(revision, success, failure, async () =>
             {
-                if (!network.IsConnected) return await Task.Run(() => TaskbarWifi.ConnectAsync(network, password));
-                await Task.Run(() => TaskbarWifi.Disconnect(network));
-                return true;
-            }, ReadWifiAsync);
+                if (network.IsConnected) return await Task.Run(() => TaskbarWifi.DisconnectAsync(network));
+                var result = await Task.Run(() => TaskbarWifi.ConnectAsync(network, password, save, autoConnect));
+                if (result == TaskbarWifi.ConnectResult.ConnectedProfileNotSaved) success = "Bağlandı. Windows ağı kaydedemedi.";
+                return result != TaskbarWifi.ConnectResult.Failed;
+            }, ReadWifiCachedAsync, () => success);
         }
 
         private async Task ReadBluetoothAsync(int revision)
@@ -232,69 +349,67 @@ namespace Widgates
             if (RadioIsOff(RadioKind.Bluetooth))
             {
                 detailStatus.Text = "Bluetooth kapalı.";
-                AddBluetoothFallback();
                 return;
             }
-            var properties = new[] { IsDeviceConnected, "System.Devices.ContainerId" };
+            var properties = new[] { IsDeviceConnected, DeviceContainer, DeviceAddress };
+            CancellationToken cancellation = detailRead.Token;
             var pairedFilters = new[] { BluetoothDevice.GetDeviceSelectorFromPairingState(true), BluetoothLEDevice.GetDeviceSelectorFromPairingState(true) };
             var pairedGroups = await Task.WhenAll(pairedFilters.Select(filter => Complete(DeviceInformation.FindAllAsync(filter,
-                properties, DeviceInformationKind.AssociationEndpoint), 8000)));
+                properties, DeviceInformationKind.AssociationEndpoint), 8000, cancellation)));
             if (!CurrentDetails(revision)) return;
 
             var pairedDevices = GroupBluetoothDevices(pairedGroups.SelectMany(group => group));
-            RenderBluetoothList(pairedDevices, new DeviceInformation[0], revision, true);
+            RenderPairedBluetooth(pairedDevices);
 
             var unpairedFilters = new[] { BluetoothDevice.GetDeviceSelectorFromPairingState(false), BluetoothLEDevice.GetDeviceSelectorFromPairingState(false) };
             DeviceInformation[] nearbyDevices = new DeviceInformation[0];
             try
             {
                 var nearbyGroups = await Task.WhenAll(unpairedFilters.Select(filter => Complete(DeviceInformation.FindAllAsync(filter,
-                    properties, DeviceInformationKind.AssociationEndpoint), 10000)));
+                    properties, DeviceInformationKind.AssociationEndpoint), 10000, cancellation)));
                 if (!CurrentDetails(revision)) return;
                 var pairedKeys = new HashSet<string>(pairedDevices.Select(BluetoothGroupKey), StringComparer.OrdinalIgnoreCase);
                 nearbyDevices = GroupBluetoothDevices(nearbyGroups.SelectMany(group => group))
-                    .Where(device => !pairedKeys.Contains(BluetoothGroupKey(device))).ToArray();
+                    .Where(device => device.Pairing.CanPair && !pairedKeys.Contains(BluetoothGroupKey(device))).ToArray();
             }
             catch (TimeoutException) { }
             if (!CurrentDetails(revision)) return;
-            RenderBluetoothList(pairedDevices, nearbyDevices, revision, false);
-        }
-
-        private void RenderBluetoothList(DeviceInformation[] paired, DeviceInformation[] nearby, int revision, bool scanningNearby)
-        {
-            deviceRows.Children.Clear();
-            if (paired.Length == 0 && nearby.Length == 0)
-                detailStatus.Text = scanningNearby ? "Yakındaki cihazlar taranıyor…" : "Eşleştirilmiş veya yakında eşleştirme modunda cihaz bulunamadı.";
-            else
-                detailStatus.Text = scanningNearby ? "Yakındaki yeni cihazlar taranıyor…" : "";
-
-            foreach (var device in paired)
-            {
-                bool connected = IsConnectedDevice(device);
-                string state = connected ? "Bağlı · Ayarlar için tıkla" : "Eşleştirildi · Bağlanmak için ayarları aç";
-                var button = DeviceButton(SafeDeviceName(device.Name), state, () => OpenSettings("ms-settings:bluetooth"));
-                if (connected)
-                {
-                    button.Background = ThemePalette.AccentDark;
-                    button.BorderBrush = ThemePalette.Accent;
-                }
-                deviceRows.Children.Add(button);
-            }
-
-            foreach (var device in nearby)
+            if (nearbyDevices.Length > 0) AddDeviceSection("Yakındaki cihazlar");
+            foreach (var device in nearbyDevices)
             {
                 var captured = device;
-                var button = DeviceButton(SafeDeviceName(device.Name), "Yakında · Eşleştir",
-                    () => RunDeviceActionAsync(revision, "Cihaz eşleştirildi.", "Cihaz eşleştirilemedi. Cihazı eşleştirme moduna alın.", async () =>
+                var button = DeviceButton(SafeDeviceName(device.Name), "Eşleştir",
+                    () => RunDeviceActionAsync(revision, "Cihaz eşleştirildi.", "Cihaz eşleştirilemedi.", async () =>
                     {
                         var result = await Complete(captured.Pairing.PairAsync(), 60000);
                         return result.Status == DevicePairingResultStatus.Paired || result.Status == DevicePairingResultStatus.AlreadyPaired;
-                    }, ReadBluetoothAsync));
-                button.IsEnabled = device.Pairing.CanPair;
+                    }, ReadBluetoothAsync), Glyph("\uE702", 14));
                 deviceRows.Children.Add(button);
             }
+            detailStatus.Text = deviceRows.Children.Count == 0 ? "Bluetooth cihazı bulunamadı." : "";
+        }
 
-            AddBluetoothFallback();
+        private void RenderPairedBluetooth(DeviceInformation[] paired)
+        {
+            detailStatus.Text = "Yakındaki cihazlar aranıyor…";
+            if (paired.Length > 0) AddDeviceSection("Eşleştirilmiş cihazlar");
+            foreach (var device in paired)
+            {
+                // Paired rows report state only. Pairing actions always keep their individual endpoint.
+                bool connected = IsConnectedDevice(device);
+                string name = SafeDeviceName(device.Name);
+                var row = new Border { Child = DeviceInfo(name, connected ? "Bağlı" : "", Glyph("\uE702", 14)),
+                    Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(1, 0, 1, 3), Focusable = true,
+                    Background = connected ? ThemePalette.AccentDark : System.Windows.Media.Brushes.Transparent, CornerRadius = new CornerRadius(8) };
+                AutomationProperties.SetName(row, name + (connected ? ", Bağlı" : ", Eşleştirilmiş"));
+                deviceRows.Children.Add(row);
+            }
+        }
+
+        private void AddDeviceSection(string title)
+        {
+            deviceRows.Children.Add(new TextBlock { Text = title, Foreground = ThemePalette.Muted, FontSize = 11,
+                FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 5, 8, 3) });
         }
 
         private static DeviceInformation[] GroupBluetoothDevices(IEnumerable<DeviceInformation> devices)
@@ -309,13 +424,11 @@ namespace Widgates
         private static string BluetoothGroupKey(DeviceInformation device)
         {
             object container;
-            return device.Properties.TryGetValue("System.Devices.ContainerId", out container) && container is Guid && (Guid)container != Guid.Empty
-                ? container.ToString() : device.Id;
-        }
-
-        private void AddBluetoothFallback()
-        {
-            AddSettingsLinkButton("Windows Bluetooth Ayarları", "ms-settings:bluetooth");
+            if (device.Properties.TryGetValue(DeviceContainer, out container) && container is Guid && (Guid)container != Guid.Empty)
+                return container.ToString();
+            object address;
+            return device.Properties.TryGetValue(DeviceAddress, out address) && address is string && !string.IsNullOrWhiteSpace((string)address)
+                ? "Bluetooth:" + address : device.Id;
         }
 
         private static bool IsConnectedDevice(DeviceInformation device)
@@ -330,7 +443,8 @@ namespace Widgates
                 && !radios.Any(item => item.Kind == kind && ReadRadioState(item) == RadioState.On);
         }
 
-        private async Task RunDeviceActionAsync(int revision, string success, string failure, Func<Task<bool>> action, Func<int, Task> refreshDetails)
+        private async Task RunDeviceActionAsync(int revision, string success, string failure, Func<Task<bool>> action,
+            Func<int, Task> refreshDetails, Func<string> successMessage = null)
         {
             if (deviceAction || !CurrentDetails(revision)) return;
             deviceAction = true;
@@ -338,14 +452,14 @@ namespace Widgates
             detailStatus.Text = "Bağlantı işlemi sürüyor…";
             string result;
             bool succeeded = false;
-            try { succeeded = await action(); result = succeeded ? success : failure; }
+            try { succeeded = await action(); result = succeeded ? (successMessage == null ? success : successMessage()) : failure; }
             catch (TimeoutException) { result = "Windows sonucu henüz bildirmedi. Durumu kontrol etmek için listeyi yenileyin."; }
             catch (Exception error)
             {
                 if (!IsDeviceError(error)) throw;
                 result = failure;
             }
-            finally { deviceAction = false; }
+            finally { deviceAction = false; DismissAfterDeactivation(); }
             if (!CurrentDetails(revision)) return;
             deviceRows.IsEnabled = true;
             if (succeeded)
@@ -361,66 +475,86 @@ namespace Widgates
         private Button DisplayTile(string label, string title, string glyph, string subtitle)
         {
             TextBlock state;
-            var tile = Tile(label, glyph, () => OpenDetailsAsync(title, ReadDisplaysAsync), out state);
+            var tile = Tile(label, glyph, () => OpenDetailsAsync(title, ReadDisplaysAsync, "ms-settings:project"), out state, "ms-settings:project", opensDetails: true);
             state.Text = subtitle;
             return tile;
         }
 
         private Task ReadDisplaysAsync(int revision)
         {
-            detailStatus.Text = "Kablosuz ekrana yayınlayın veya bağlı ekran modunu seçin.";
-            AddWindowsConnectionButton("Kablosuz ekran seç (Win+K)", () => Task.FromResult(TaskbarNativeShell.OpenCast()));
-            uint current = ReadActiveDisplayTopology();
-            AddDisplayMode("Yalnızca bilgisayar ekranı", 1, current == 1, ReadDisplaysAsync);
-            AddDisplayMode("Yinele", 2, current == 2, ReadDisplaysAsync);
-            AddDisplayMode("Genişlet", 4, current == 4, ReadDisplaysAsync);
-            AddDisplayMode("Yalnızca ikinci ekran", 8, current == 8, ReadDisplaysAsync);
+            detailStatus.Text = "";
+            AddWindowsConnectionButton("Kablosuz ekran seç", () => Task.FromResult(TaskbarNativeShell.OpenCast()));
             return Task.CompletedTask;
         }
 
-        private Task ReadProjectDisplaysAsync(int revision)
+        private Button WindowsSettingTile(string label, string glyph, string uri)
         {
-            uint current = ReadActiveDisplayTopology();
-            detailStatus.Text = "Bağlı ekranlar için görüntü modunu seçin.";
+            TextBlock status;
+            var tile = Tile(label, glyph, () => OpenWindowsSettingDetailsAsync(label, label + " ayarlarını aç", uri),
+                out status, uri, opensDetails: true);
+            status.Text = "Windows ayarı";
+            return tile;
+        }
+
+        private Task OpenWindowsSettingDetailsAsync(string title, string label, string uri, Func<string> readStatus = null)
+        {
+            return OpenDetailsAsync(title, _ =>
+            {
+                detailStatus.Text = readStatus == null ? "" : readStatus();
+                deviceRows.Children.Add(DeviceButton(label, "Windows Ayarları", () =>
+                {
+                    if (TaskbarWindows.Launch(uri)) Dismiss();
+                    else detailStatus.Text = "Windows ayarları açılamadı.";
+                    return Task.CompletedTask;
+                }, Glyph("\uE713", 14)));
+                return Task.CompletedTask;
+            }, uri);
+        }
+
+        private async Task ReadProjectDisplaysAsync(int revision)
+        {
+            uint current = await Task.Run(() => ReadActiveDisplayTopology());
+            if (!CurrentDetails(revision)) return;
+            detailStatus.Text = "";
             AddDisplayMode("Yalnızca bilgisayar ekranı", 1, current == 1, ReadProjectDisplaysAsync);
             AddDisplayMode("Yinele", 2, current == 2, ReadProjectDisplaysAsync);
             AddDisplayMode("Genişlet", 4, current == 4, ReadProjectDisplaysAsync);
             AddDisplayMode("Yalnızca ikinci ekran", 8, current == 8, ReadProjectDisplaysAsync);
-            AddSettingsLinkButton("Windows Ekran Ayarları", "ms-settings:display");
-            return Task.CompletedTask;
         }
 
-        private Task ReadColorProfileAsync(int revision)
+        private async Task ReadAudioOutputsAsync(int revision)
         {
-            var switchProfile = DeviceButton("Sonraki renk profiline geç", "", async () =>
+            var outputs = await Task.Run(() => AudioDevices.List());
+            if (!CurrentDetails(revision)) return;
+            detailStatus.Text = outputs.Length == 0 ? "Kullanılabilir ses çıkışı yok." : "";
+            foreach (var output in outputs)
             {
-                if (deviceAction || !CurrentDetails(revision)) return;
-                deviceAction = true;
-                try
+                var row = new Border
                 {
-                    var result = await TaskbarNativeShell.InvokeQuickActionAsync(true, CancellationToken.None, "Microsoft.QuickAction.ColorProfile");
-                    TaskbarNativeShell.CloseQuickAction(result);
-                    if (CurrentDetails(revision))
-                        detailStatus.Text = result.Invoked ? "Renk profili değiştirildi." : "Bu ekranın renk profili değiştirilemedi.";
-                }
-                finally { deviceAction = false; }
-            });
-            deviceRows.Children.Add(switchProfile);
-            return Task.CompletedTask;
+                    Child = DeviceInfo(SafeDeviceName(output.Name), output.Default ? "Varsayılan" : "", Glyph("\uE767", 14)),
+                    Background = output.Default ? ThemePalette.AccentDark : System.Windows.Media.Brushes.Transparent,
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(8, 4, 8, 4)
+                };
+                deviceRows.Children.Add(row);
+            }
+            if (openMixer == null) return;
+            deviceRows.Children.Add(DeviceButton("Morf Ses Karıştırıcısı", "", () =>
+            {
+                Dismiss();
+                openMixer();
+                return Task.CompletedTask;
+            }, Glyph("\uE9E9", 14)));
         }
 
         private void AddDisplayMode(string label, uint topology, bool active, Func<int, Task> reload)
         {
+            int revision = detailRevision;
             var button = DeviceButton(label, active ? "Etkin" : "", async () =>
             {
-                int result = SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, 0x80 | topology);
-                if (result == 0)
-                {
-                    projectState.Text = DisplayTopologyLabel(topology);
-                    await RefreshDetailsAsync(reload);
-                    detailStatus.Text = label + " seçildi.";
-                }
-                else detailStatus.Text = "Bu mod mevcut ekranlarla uygulanamadı.";
+                await RunDeviceActionAsync(revision, "Ekran modu güncellendi.", "Bu mod mevcut ekranlarla uygulanamadı.",
+                    () => Task.Run(() => SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, 0x80 | topology) == 0), reload);
+                await RefreshQuickTilesAsync();
             });
             if (active)
             {
@@ -465,65 +599,82 @@ namespace Widgates
 
         private Task ReadAccessibilityAsync(int revision)
         {
-            detailStatus.Text = "Windows erişilebilirlik araçlarını doğrudan açın.";
-            AddAccessibilityTool("Büyüteç", "Ekranı yakınlaştırır", Path.Combine(Environment.SystemDirectory, "Magnify.exe"));
-            AddAccessibilityTool("Ekran Klavyesi", "Dokunmatik veya fare ile yazma", Path.Combine(Environment.SystemDirectory, "osk.exe"));
-            AddAccessibilityTool("Ekran Okuyucu", "Ekrandaki metinleri seslendirir", Path.Combine(Environment.SystemDirectory, "Narrator.exe"));
-            deviceRows.Children.Add(DeviceButton("Canlı alt yazı", IsLiveCaptionsRunning() ? "Açık · Kapatmak için tıkla" : "Kapalı · Açmak için tıkla", async () =>
+            detailStatus.Text = "";
+            AddAccessibilityTool("Büyüteç", "\uE8A3", Path.Combine(Environment.SystemDirectory, "Magnify.exe"), "ms-settings:easeofaccess-magnifier");
+            AddAccessibilityTool("Ekran Klavyesi", "\uE765", Path.Combine(Environment.SystemDirectory, "osk.exe"), "ms-settings:easeofaccess-keyboard");
+            AddAccessibilityTool("Ekran Okuyucu", "\uE8D6", Path.Combine(Environment.SystemDirectory, "Narrator.exe"), "ms-settings:easeofaccess-narrator");
+            var captions = DeviceButton("Canlı alt yazı", captionsState.Text, async () =>
             {
                 await ToggleLiveCaptionsAsync();
+                if (!CurrentDetails(revision)) return;
                 await RefreshDetailsAsync(ReadAccessibilityAsync);
-            }));
-            AddSettingsLinkButton("Tüm Erişilebilirlik Ayarları", "ms-settings:easeofaccess");
+                if (CurrentDetails(detailRevision) && captionsState.Text == "Kullanılamıyor")
+                    detailStatus.Text = "Canlı alt yazı kullanılamıyor.";
+            }, Glyph("\uE90A", 14));
+            AddSettingsMenu(captions, "ms-settings:easeofaccess-closedcaptioning");
+            deviceRows.Children.Add(captions);
             return Task.CompletedTask;
         }
 
-        private void AddAccessibilityTool(string name, string description, string executable)
+        private void AddAccessibilityTool(string name, string glyph, string executable, string settingsUri)
         {
-            deviceRows.Children.Add(DeviceButton(name, description, () =>
+            var button = DeviceButton(name, "", () =>
             {
                 if (File.Exists(executable) && TaskbarWindows.Launch(executable)) Dismiss();
                 else detailStatus.Text = name + " başlatılamadı.";
                 return Task.CompletedTask;
-            }));
-        }
-
-        private void AddSettingsLinkButton(string label, string uri)
-        {
-            var button = SettingsWindow.Button(label, async () => await OpenSettings(uri), navigation: true);
-            button.Margin = new Thickness(0, 4, 0, 0);
+            }, Glyph(glyph, 14));
+            AddSettingsMenu(button, settingsUri);
             deviceRows.Children.Add(button);
         }
 
         private void AddWindowsConnectionButton(string label, Func<Task<bool>> open)
         {
-            deviceRows.Children.Add(SettingsWindow.Button(label, async () =>
+            deviceRows.Children.Add(DeviceButton(label, "", async () =>
             {
                 if (deviceAction) return;
                 int request = detailRevision;
                 deviceAction = true;
                 bool shown;
                 try { shown = await open(); }
-                finally { deviceAction = false; }
+                finally { deviceAction = false; DismissAfterDeactivation(); }
                 if (!CurrentDetails(request)) return;
                 if (shown) Dismiss();
                 else detailStatus.Text = "Windows seçim paneli açılamadı.";
-            }, navigation: true));
+            }, Glyph("\uEC15", 14)));
         }
 
-        private static Button DeviceButton(string name, string state, Func<Task> execute)
+        private static Button DeviceButton(string name, string state, Func<Task> execute, FrameworkElement icon = null)
         {
-            var info = new StackPanel();
-            info.Children.Add(new TextBlock { Text = name, Foreground = ThemePalette.Text, TextTrimming = TextTrimming.CharacterEllipsis });
-            if (state.Length > 0)
-                info.Children.Add(new TextBlock { Text = state, Foreground = ThemePalette.Muted, FontSize = 11 });
-            var button = SettingsWindow.Button(name, async () => await execute(), navigation: true);
-            button.Content = info;
+            var button = QuickButton(name, async () => await execute(), navigation: true);
+            button.Content = DeviceInfo(name, state, icon);
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             button.Margin = new Thickness(1, 0, 1, 3);
-            button.Padding = new Thickness(8, 5, 8, 5);
+            button.Padding = new Thickness(8, 4, 8, 4);
             AutomationProperties.SetName(button, name + (state.Length > 0 ? ", " + state : ""));
             return button;
+        }
+
+        private static DockPanel DeviceInfo(string name, string state, FrameworkElement icon)
+        {
+            var line = new DockPanel { MinHeight = 23 };
+            if (icon != null)
+            {
+                var leading = new Border { Width = 24, Margin = new Thickness(0, 0, 4, 0),
+                    VerticalAlignment = VerticalAlignment.Center, Child = icon };
+                DockPanel.SetDock(leading, Dock.Left);
+                line.Children.Add(leading);
+            }
+            if (state.Length > 0)
+            {
+                var status = new TextBlock { Text = state, Foreground = ThemePalette.Muted, FontSize = 11,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                DockPanel.SetDock(status, Dock.Right);
+                line.Children.Add(status);
+            }
+            line.Children.Add(new TextBlock { Text = name, Foreground = ThemePalette.Text, FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            return line;
         }
 
         private static string SafeDeviceName(string name)

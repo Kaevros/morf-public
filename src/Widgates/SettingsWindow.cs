@@ -283,7 +283,7 @@ namespace Widgates
                     value => { settings.DisplayMode = (DisplayMode)value; apply(true); }, "display")); Card(mode);
                 Toggle("Fare üzerine gelince aç", "İnce çizgi görünümünde her zaman etkindir.", settings.OpenOnHover, value => settings.OpenOnHover = value);
                 Toggle("Panel sabitleme butonunu göster", "Açık panelin üst çubuğunda sabitleme iğnesini gösterir.", settings.ShowPinButton, value => settings.ShowPinButton = value);
-                Toggle("Gizliyken parça değişimini göster", "Yeni parça kısa süre görünür. Oyun, kilit ve bildirim tercihleri korunur.", settings.PeekTrackChanges, value => settings.PeekTrackChanges = value);
+                Toggle("Parça değişimini göster", "Yeni içeriğin adı adada kısa süre görünür.", settings.PeekTrackChanges, value => settings.PeekTrackChanges = value);
                 Choice("Mini bildirim süresi", "Üzerinde beklerken kapanmaz; fare ayrılınca kalan süre devam eder.", new[] { "2 saniye", "4 saniye", "6 saniye" }, settings.PeekSeconds / 2 - 1,
                     value => { settings.PeekSeconds = (value + 1) * 2; apply(true); });
                 Advanced("Gelişmiş davranış ayarları", () => {
@@ -831,7 +831,7 @@ namespace Widgates
         }
         private static TextBlock Text(string value, double size, bool bold = false) { return new TextBlock { Text = value, FontSize = size,
             FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Foreground = ThemePalette.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }; }
-        internal static Button Button(string label, Action action, bool danger = false, bool navigation = false)
+        internal static Button Button(string label, Action action, bool danger = false, bool navigation = false, bool accentTile = false)
         {
             var button = new Button { Content = label, Padding = new Thickness(12, 10, 12, 10), Foreground = danger ? ThemePalette.DangerInk : ThemePalette.Text, Background = danger ? ThemePalette.Danger : Brushes.Transparent,
                 BorderBrush = navigation || danger ? Brushes.Transparent : ThemePalette.Stroke,
@@ -866,6 +866,15 @@ namespace Widgates
             var mouseOver = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
             mouseOver.Setters.Add(new Setter(Border.BackgroundProperty, danger ? ThemePalette.DangerHover : ThemePalette.Hover, "Surface"));
             template.Triggers.Add(mouseOver);
+            if (accentTile)
+            {
+                var activeHover = new MultiTrigger();
+                activeHover.Conditions.Add(new System.Windows.Condition(UIElement.IsMouseOverProperty, true));
+                activeHover.Conditions.Add(new System.Windows.Condition(FrameworkElement.TagProperty, true));
+                activeHover.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.AccentDark, "Surface"));
+                activeHover.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(1.5), "Surface"));
+                template.Triggers.Add(activeHover);
+            }
             var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
             disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45)); template.Triggers.Add(disabled);
             button.Template = template; button.Click += (_, __) => action(); PopupTheme.DelayTooltip(button); return button;

@@ -31,6 +31,8 @@
   </tr>
 </table>
 
+<p><img src="docs/images/player-capsule.png" alt="Ekran kenarında çalan parçanın adını gösteren Kapsül görünümü" width="210" /></p>
+
 <details>
   <summary>Açık tema ve ayarlar</summary>
   <p><img src="docs/images/player-light.png" alt="Açık temada dinamik ada" width="380" /></p>
@@ -50,6 +52,8 @@ Görüntüler Türkçe Morf arayüzünü örnek verilerle gösterir.
 | Büyütülmüş pencerelerin Morf çubuğunun üstünde bitmesini sağlamak | **Görev Adası**’nı açıp **Çubuğa yer ayır** seçeneğini seçin. |
 
 Durum özeti, Wi-Fi çekim gücünü veya ağ türünü, saati ve pili gösterir. Her öğe rengini kendi arka planına göre ayarlar. Tıklamalar alttaki uygulamaya gider. Görev çubuğu geri geldiğinde ve bir uygulama tam ekrana geçtiğinde özet gizlenir.
+
+Windows’un gizli simgelerini görmek için Görev Adası’ndaki oku kullanın. Hızlı Ayarlar’da kalem düğmesiyle kartların sırasını değiştirebilirsiniz.
 
 <table>
   <tr>
@@ -71,7 +75,7 @@ Durum özeti, Wi-Fi çekim gücünü veya ağ türünü, saati ve pili gösterir
 - **Medya geçişi:** diğer kaynakları isteğe bağlı duraklatma ve Morf'un daha önce duraklattığı müziğe kontrollü dönüş.
 - **Tarayıcı PiP:** **Ayarlar → Medya ve ses** bölümünde PiP’yi etkinleştirin ve **Eklentiyi kur** ile yerel uzantıyı hazırlayın. Standart tarayıcı penceresi, tıklayınca denetimleri gösteren çerçevesiz pencere ve gelişmiş tarayıcı oynatıcısı arasından seçim yapabilirsiniz. [Kurulum ve desteklenen akışlar](browser-extension/README.md)
 
-İsteğe bağlı **çoklu ses çıkışı**, seçilen çıkışın sesini başka bağlı cihazlara da gönderir. Deneyseldir: Bluetooth gecikmesi, cihaz saatleri ve korumalı/özel akışlar oynatmayı etkileyebilir. Fiziksel hoparlör + Bluetooth denemesi henüz tamamlanmadı.
+**Ses çıkışları** görünümü mevcut Windows çıkışını en üstte gösterir. Çoklu ses oynatmayı açtıktan sonra sesi yansıtılacak ek cihazları seçebilirsiniz. Yansıtılan her akış, kendi sürgüsünü değiştirene kadar ana çıkış düzeyini izler; çoklu ses kapatıldığında bu özel düzeyler sıfırlanır. Bluetooth gecikmesi, cihaz saatleri ve korumalı/özel akışlar oynatmayı etkileyebilir. Fiziksel hoparlör + Bluetooth denemesi henüz tamamlanmadı.
 
 ## Başlangıç
 

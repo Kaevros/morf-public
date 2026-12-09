@@ -8,7 +8,7 @@ namespace Widgates
     internal sealed class AudioDevice
     {
         internal string Id, Name;
-        internal bool Default;
+        internal bool Default, Input;
         public override string ToString() { return Name + (Default ? " · Varsayılan" : ""); }
     }
 
@@ -31,37 +31,65 @@ namespace Widgates
         }
         internal static AudioDevice[] List()
         {
-            object enumerator = null; DeviceCollection collection = null; Device primary = null;
+            var enumerator = (DeviceEnumerator)Enumerator();
+            try { return List(enumerator); }
+            finally { Release(enumerator); }
+        }
+        internal static AudioDevice[] List(DeviceEnumerator enumerator)
+        {
+            DeviceCollection collection = null; Device primary = null;
             try
             {
-                enumerator = Enumerator(); string defaultId = "";
-                if (((DeviceEnumerator)enumerator).GetDefaultAudioEndpoint(0, 1, out primary) >= 0) Check(primary.GetId(out defaultId));
-                Check(((DeviceEnumerator)enumerator).EnumAudioEndpoints(0, 1, out collection));
+                string defaultId = "";
+                if (enumerator.GetDefaultAudioEndpoint(0, 1, out primary) >= 0) Check(primary.GetId(out defaultId));
+                Check(enumerator.EnumAudioEndpoints(0, 1, out collection));
                 uint count; Check(collection.GetCount(out count)); var devices = new List<AudioDevice>();
                 for (uint i = 0; i < Math.Min(count, 64); i++)
                 {
                     Device device = null;
-                    try { Check(collection.Item(i, out device)); string id; Check(device.GetId(out id)); devices.Add(new AudioDevice { Id = id, Name = Name(device, "Ses çıkışı " + (i + 1)), Default = id == defaultId }); }
+                    try
+                    {
+                        Check(collection.Item(i, out device));
+                        string id;
+                        Check(device.GetId(out id));
+                        devices.Add(Describe(device, id, id == defaultId, "Ses çıkışı " + (i + 1)));
+                    }
                     catch (COMException) { }
                     finally { Release(device); }
                 }
                 return devices.OrderByDescending(x => x.Default).ThenBy(x => x.Name).ToArray();
             }
-            finally { Release(primary); Release(collection); Release(enumerator); }
+            finally { Release(primary); Release(collection); }
         }
-        private static string Name(Device device, string fallback)
+        private static AudioDevice Describe(Device device, string id, bool primary, string fallback)
         {
-            PropertyStore store = null; var value = new Variant();
+            var output = new AudioDevice { Id = id, Default = primary, Name = fallback };
+            PropertyStore store = null;
+            var value = new Variant();
             try
             {
                 Check(device.OpenPropertyStore(0, out store));
                 var key = new PropertyKey { Format = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Id = 14 };
-                Check(store.GetValue(ref key, out value));
-                string name = value.Type == 31 && value.Pointer != IntPtr.Zero ? Marshal.PtrToStringUni(value.Pointer) : null;
-                return string.IsNullOrWhiteSpace(name) ? fallback : name.Length > 160 ? name.Substring(0, 160) : name;
+                if (store.GetValue(ref key, out value) >= 0 && value.Type == 31 && value.Pointer != IntPtr.Zero)
+                {
+                    string name = Marshal.PtrToStringUni(value.Pointer);
+                    if (!string.IsNullOrWhiteSpace(name)) output.Name = name.Length > 160 ? name.Substring(0, 160) : name;
+                }
+                PropVariantClear(ref value);
+                value = new Variant();
+                var formFactor = new PropertyKey { Format = new Guid("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"), Id = 0 };
+                // Steam's microphone feed also exposes a render endpoint so apps can feed its input.
+                output.Input = IsMicrophoneFeed(output.Name) ||
+                    (store.GetValue(ref formFactor, out value) >= 0 && value.Type == 19 && value.UInt32 == 4);
             }
-            catch (COMException) { return fallback; }
+            catch (COMException) { }
             finally { PropVariantClear(ref value); Release(store); }
+            return output;
+        }
+        internal static bool IsMicrophoneFeed(string name)
+        {
+            return string.Equals(name, "Steam Streaming Microphone", StringComparison.OrdinalIgnoreCase) ||
+                (name != null && name.EndsWith("(Steam Streaming Microphone)", StringComparison.OrdinalIgnoreCase));
         }
         internal static MixerChannel[] Channels(string deviceId)
         {
@@ -145,7 +173,7 @@ namespace Widgates
         }
 
         [StructLayout(LayoutKind.Sequential)] internal struct PropertyKey { internal Guid Format; internal uint Id; }
-        [StructLayout(LayoutKind.Explicit, Size = 24)] internal struct Variant { [FieldOffset(0)] internal ushort Type; [FieldOffset(8)] internal IntPtr Pointer; }
+        [StructLayout(LayoutKind.Explicit, Size = 24)] internal struct Variant { [FieldOffset(0)] internal ushort Type; [FieldOffset(8)] internal IntPtr Pointer; [FieldOffset(8)] internal uint UInt32; }
         [DllImport("ole32.dll")] private static extern int PropVariantClear(ref Variant value);
         [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] internal interface DeviceEnumerator
         {

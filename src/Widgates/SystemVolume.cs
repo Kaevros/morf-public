@@ -9,6 +9,7 @@ namespace Widgates
     {
         internal bool Available, Muted;
         internal float Level;
+        internal string EndpointId;
     }
 
     internal interface IVolumeEndpoint : IDisposable
@@ -26,14 +27,33 @@ namespace Widgates
         internal SystemVolume() : this(() => new WindowsVolumeEndpoint()) { }
         internal SystemVolume(Func<IVolumeEndpoint> open, Func<bool> valid = null) { this.open = open; this.valid = valid ?? (() => true); }
         internal Task<VolumeState> ReadAsync() { return UseAsync(endpoint => endpoint.Read()); }
-        internal Task<VolumeState> SetLevelAsync(float level)
+        internal Task<VolumeState> SetLevelAsync(float level, string expectedEndpoint = null)
         {
             if (float.IsNaN(level) || float.IsInfinity(level)) return ReadAsync();
-            return UseAsync(endpoint => { if (!endpoint.Read().Available) return new VolumeState(); float value = Math.Max(0, Math.Min(1, level)); endpoint.SetLevel(value); endpoint.SetMute(value == 0); return endpoint.Read(); });
+            return UseAsync(endpoint =>
+            {
+                var state = endpoint.Read();
+                if (!CanWrite(state, expectedEndpoint)) return state;
+                float value = Math.Max(0, Math.Min(1, level));
+                endpoint.SetLevel(value);
+                endpoint.SetMute(value == 0);
+                return endpoint.Read();
+            });
         }
-        internal Task<VolumeState> ToggleMuteAsync()
+        internal Task<VolumeState> ToggleMuteAsync(string expectedEndpoint = null)
         {
-            return UseAsync(endpoint => { var state = endpoint.Read(); if (!state.Available) return state; endpoint.SetMute(!state.Muted); return endpoint.Read(); });
+            return UseAsync(endpoint =>
+            {
+                var state = endpoint.Read();
+                if (!CanWrite(state, expectedEndpoint)) return state;
+                endpoint.SetMute(!state.Muted);
+                return endpoint.Read();
+            });
+        }
+
+        private static bool CanWrite(VolumeState state, string expectedEndpoint)
+        {
+            return state.Available && (expectedEndpoint == null || string.Equals(state.EndpointId, expectedEndpoint, StringComparison.Ordinal));
         }
         internal Task<VolumeState> AdjustAsync(int wheelDelta)
         {
@@ -70,23 +90,23 @@ namespace Widgates
     internal sealed class WindowsVolumeEndpoint : IVolumeEndpoint
     {
         private object enumeratorObject;
-        private IDevice device;
-        private IEndpointVolume volume;
+        private AudioDevices.Device device;
+        private AudioDevices.EndpointVolume volume;
         private IAudioMeter peakMeter;
+        private string endpointId;
         internal WindowsVolumeEndpoint(bool readPeak = false)
         {
             try
             {
-                enumeratorObject = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), true));
-                var enumerator = (IDeviceEnumerator)enumeratorObject;
+                enumeratorObject = AudioDevices.Enumerator();
+                var enumerator = (AudioDevices.DeviceEnumerator)enumeratorObject;
                 Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 1, out device));
-                Guid id = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
-                object endpoint;
-                Marshal.ThrowExceptionForHR(device.Activate(ref id, 23, IntPtr.Zero, out endpoint));
-                volume = (IEndpointVolume)endpoint;
+                if (!readPeak) Marshal.ThrowExceptionForHR(device.GetId(out endpointId));
+                volume = (AudioDevices.EndpointVolume)AudioDevices.Activate(device, "5CDF2C82-841E-4546-9722-0CF74078229A");
                 if (readPeak)
                 {
-                    id = typeof(IAudioMeter).GUID;
+                    Guid id = typeof(IAudioMeter).GUID;
+                    object endpoint;
                     Marshal.ThrowExceptionForHR(device.Activate(ref id, 23, IntPtr.Zero, out endpoint));
                     peakMeter = (IAudioMeter)endpoint;
                 }
@@ -108,7 +128,7 @@ namespace Widgates
             bool muted;
             Marshal.ThrowExceptionForHR(volume.GetMasterVolumeLevelScalar(out level));
             Marshal.ThrowExceptionForHR(volume.GetMute(out muted));
-            return new VolumeState { Available = true, Level = level, Muted = muted };
+            return new VolumeState { Available = true, Level = level, Muted = muted, EndpointId = endpointId };
         }
         public void SetLevel(float value) { Guid context = Guid.Empty; Marshal.ThrowExceptionForHR(volume.SetMasterVolumeLevelScalar(value, ref context)); }
         public void SetMute(bool muted) { Guid context = Guid.Empty; Marshal.ThrowExceptionForHR(volume.SetMute(muted, ref context)); }
@@ -125,33 +145,5 @@ namespace Widgates
             [PreserveSig] int GetPeakValue(out float value);
         }
 
-        [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IDeviceEnumerator
-        {
-            [PreserveSig] int EnumAudioEndpoints(int flow, uint mask, out IntPtr devices);
-            [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IDevice device);
-        }
-        [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IDevice
-        {
-            [PreserveSig] int Activate(ref Guid id, uint context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object endpoint);
-        }
-        [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IEndpointVolume
-        {
-            [PreserveSig] int RegisterControlChangeNotify(IntPtr callback);
-            [PreserveSig] int UnregisterControlChangeNotify(IntPtr callback);
-            [PreserveSig] int GetChannelCount(out uint channels);
-            [PreserveSig] int SetMasterVolumeLevel(float value, ref Guid context);
-            [PreserveSig] int SetMasterVolumeLevelScalar(float value, ref Guid context);
-            [PreserveSig] int GetMasterVolumeLevel(out float value);
-            [PreserveSig] int GetMasterVolumeLevelScalar(out float value);
-            [PreserveSig] int SetChannelVolumeLevel(uint channel, float value, ref Guid context);
-            [PreserveSig] int SetChannelVolumeLevelScalar(uint channel, float value, ref Guid context);
-            [PreserveSig] int GetChannelVolumeLevel(uint channel, out float value);
-            [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float value);
-            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool muted, ref Guid context);
-            [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
-        }
     }
 }

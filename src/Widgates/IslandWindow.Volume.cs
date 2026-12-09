@@ -14,12 +14,57 @@ namespace Widgates
         private int volumeRevision;
         private readonly AudioMirror audioMirror = new AudioMirror();
         private AudioMixerWindow mixerWindow;
+        private AudioOutputPage audioOutputPage;
+        private bool AudioOutputsOpen { get { return audioOutputPage != null && audioOutputPage.IsOpen; } }
+
+        private void ToggleAudioOutputs()
+        {
+            if (AudioOutputsOpen) { CloseAudioOutputs(true); return; }
+            if (closed || Suppressed || !IsVisible) return;
+            if (mixerWindow != null) mixerWindow.Close();
+            SetExpanded(true);
+            collapse.Stop();
+            messages.Cancel(false);
+            CloseSourceDrawer(false);
+            if (audioOutputPage == null)
+            {
+                audioOutputPage = new AudioOutputPage(audioMirror, () => CloseAudioOutputs(true),
+                    () => { if (!closed && AudioOutputsOpen) UpdateState(false); });
+            }
+            panelViewport.Content = audioOutputPage;
+            panelViewport.ScrollToTop();
+            audioOutputPage.Open();
+            UpdateState(false);
+        }
+
+        private void CloseAudioOutputs(bool returnToPlayer = false)
+        {
+            if (!AudioOutputsOpen) return;
+            audioOutputPage.Close();
+            panelViewport.Content = panel;
+            panelViewport.ScrollToTop();
+            if (returnToPlayer && !closed)
+            {
+                UpdateState(false);
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (!closed && !AudioOutputsOpen && audioOutputButton.IsVisible) audioOutputButton.Focus();
+                }));
+                if (!pinned && !IsPointerOverIsland) collapse.Start();
+            }
+        }
+
         private void OpenAudioMixer()
         {
             if (closed || Suppressed) return;
             if (mixerWindow != null) { mixerWindow.Activate(); return; }
+            if (AudioOutputsOpen)
+            {
+                CloseAudioOutputs();
+                UpdateState(false);
+            }
             collapse.Stop(); messages.Cancel(false); CloseSourceDrawer(false);
-            var window = new AudioMixerWindow(audioMirror, appearance: settings) { Owner = this, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
+            var window = new AudioMixerWindow(appearance: settings, openOutputs: ToggleAudioOutputs) { Owner = this, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
             window.ContentRendered += (_, __) => MonitorCatalog.PlaceAudioMixer(window, this, settings.MonitorDevice, dockEdge == DockEdge.Top);
             bool repositioning = false;
             window.SizeChanged += (_, __) => {

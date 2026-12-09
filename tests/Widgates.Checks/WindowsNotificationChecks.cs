@@ -28,14 +28,13 @@ namespace Widgates
                 && !MediaNotification.Matches(music, "Spotify.exe", "NORMAL", "Da Poet & Kayra", "", "track-one")
                 && !MediaNotification.Matches(music, music.AppId, "NORMAL", "Other artist", "", "track-one")
                 && !MediaNotification.Matches(music, music.AppId, "Next track", "Da Poet & Kayra", "", "track-two"),
-                "A cover requires the same media source, title and artist rather than a matching app display name");
+                "Track previews match on media source, title and artist");
             music.MediaTrackIdentity = "track-one";
             Check(!MediaNotification.Matches(music, music.AppId, "NORMAL", "Da Poet & Kayra", "", "track-two")
                 && MediaNotification.SameSource("Spotify.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")
                 && !MediaNotification.SameSource("fake.Spotify.exe", "Spotify.exe")
-                && !MediaNotification.SameSource("", "")
-                && MediaNotification.Detail("Artist", "Album") == "Artist · Album" && MediaNotification.Detail("", "") == "",
-                "Track identity rejects stale artwork and only explicit desktop/package aliases share a media source");
+                && !MediaNotification.SameSource("", ""),
+                "Track identity rejects stale notifications and only explicit desktop/package aliases share a media source");
             var tracker = new AppMessageTracker();
             tracker.Reset(moment);
             var old = AppMessage.Create(3, moment.AddMinutes(-1), new[] { "Eski", "Merkezde bekleyen" }, "App.One!App");
@@ -94,7 +93,7 @@ namespace Widgates
                     peek.Offer(new AppMessage { Key = "short:" + theme, AppId = "Sample.App!App", AppName = "Takvim", Sender = "Toplantı", Body = "5 dakika kaldı", Created = DateTimeOffset.UtcNow, Sample = true }, true);
                     await Task.Delay(320); widget.UpdateLayout(); peek.Hold();
                     double shortWidth = shell.ActualWidth;
-                    Check(shortWidth < 300 && shell.ActualHeight <= 66.5 && shell.Margin.Top == 8, theme + " short toast fits its content without a fixed wide background; active=" + peek.Active + "; size=" + shortWidth + "x" + shell.ActualHeight + "; margin=" + shell.Margin.Top);
+                    Check(shortWidth < 300 && shell.ActualHeight <= 78 && shell.Margin.Top == 8, theme + " short toast fits its app label, title and body without a fixed wide background; active=" + peek.Active + "; size=" + shortWidth + "x" + shell.ActualHeight + "; margin=" + shell.Margin.Top);
                     Check(!shell.HasAnimatedProperties && !Field<Grid>(widget, "messageView").HasAnimatedProperties,
                         theme + " visible toast releases its completed size, inset and opacity clocks");
                     Capture(shell, Path.Combine(output, "compact-" + theme + ".png"));
@@ -119,18 +118,27 @@ namespace Widgates
                 settings.WindowsNotifications = true; Call(widget, "ApplySettings", false);
                 var media = Field<MediaController>(widget, "media");
                 media.Dispose(); // Synthetic metadata only; prevent live sources from changing this scene.
+                Set(media, "Playback", null);
                 Set(media, "SourceId", "Spotify.exe"); Set(media, "Title", "NORMAL");
                 Set(media, "Artist", "Da Poet & Kayra"); Set(media, "Album", "NORMAL DELUXE"); Set(media, "TrackIdentity", "spotify:one");
                 var cover = new DrawingImage(new GeometryDrawing(Brushes.Coral, null, new RectangleGeometry(new Rect(0, 0, 40, 40)))); cover.Freeze();
                 Set(media, "Thumbnail", cover); Call(widget, "UpdateMedia");
                 var song = AppMessage.Create(41, DateTimeOffset.UtcNow, new[] { "NORMAL", "Da Poet & Kayra" }, "Spotify.exe", "Spotify");
                 Call(widget, "OfferNotification", song); widget.UpdateLayout();
-                Check(peek.Active && ReferenceEquals(Field<Image>(widget, "messageAppIcon").Source, cover)
+                Check(peek.Active && Field<Grid>(widget, "messageIcon").Visibility == Visibility.Collapsed
                     && Field<TextBlock>(widget, "messageSender").Text == "NORMAL"
-                    && Field<TextBlock>(widget, "messageBody").Text == "Da Poet & Kayra · NORMAL DELUXE",
-                    "A Spotify toast uses matched track artwork, title, artist and album even when the toast omits the album");
-                Capture(shell, Path.Combine(output, "music-cover.png"));
-                settings.Lightweight = LightweightMode.Never; Call(widget, "ApplySettings", false);
+                    && Field<ScrollViewer>(widget, "messageScroll").Visibility == Visibility.Collapsed
+                    && Field<Button>(widget, "messageDismiss").Visibility == Visibility.Collapsed
+                    && Field<Border>(widget, "messageProgressFill").Visibility == Visibility.Collapsed
+                    && shell.ActualHeight == 36 && shell.CornerRadius == new CornerRadius(18),
+                    "A matched Spotify toast shows only the track title in a 36-DIP capsule with reduced motion; active=" + peek.Active
+                    + "; title=" + Field<TextBlock>(widget, "messageSender").Text + "; height=" + shell.ActualHeight
+                    + "; corners=" + shell.CornerRadius + "; icon=" + Field<Grid>(widget, "messageIcon").Visibility
+                    + "; body=" + Field<ScrollViewer>(widget, "messageScroll").Visibility + "; dismiss=" + Field<Button>(widget, "messageDismiss").Visibility
+                    + "; progress=" + Field<Border>(widget, "messageProgressFill").Visibility);
+                Capture(shell, Path.Combine(output, "music-title.png"));
+                settings.Lightweight = LightweightMode.Never; settings.DisplayMode = DisplayMode.DynamicIsland;
+                Call(widget, "ApplySettings", false);
                 Set(media, "Title", "Uzun bir şarkı adı ve çok satıra yayılan canlı konser kaydı");
                 Set(media, "Album", "Uzun Albüm Adıyla Yayımlanan Özel Kayıtlar — Genişletilmiş Sürüm");
                 Call(widget, "UpdateMedia");
@@ -142,11 +150,12 @@ namespace Widgates
                 peek.Offer(longTrack, true); widget.UpdateLayout();
                 var trackTitle = Field<TextBlock>(widget, "messageSender");
                 var trackBody = Field<ScrollViewer>(widget, "messageScroll");
-                Check(trackTitle.ActualHeight > 18 && trackBody.ActualHeight > 16 && trackBody.ScrollableHeight == 0
-                    && trackBody.TranslatePoint(new Point(0, trackBody.ActualHeight), shell).Y <= shell.ActualHeight
-                    && shell.Height == (double)typeof(IslandWindow).GetField("stateHeight", Private).GetValue(widget),
-                    "Long track and album text fit at the first frame of the notification");
-                await Task.Delay(250);
+                await Task.Delay(320); widget.UpdateLayout();
+                Check(trackTitle.TextWrapping == TextWrapping.NoWrap && trackTitle.TextTrimming == TextTrimming.CharacterEllipsis
+                    && trackTitle.ActualHeight == 18 && trackBody.Visibility == Visibility.Collapsed
+                    && trackTitle.TranslatePoint(new Point(0, trackTitle.ActualHeight), shell).Y <= shell.ActualHeight
+                    && shell.ActualHeight == 36 && shell.Margin.Top == 8 && !shell.HasAnimatedProperties,
+                    "The long Spotify title stays on one line at Dynamic Island height after the transition");
                 Capture(shell, Path.Combine(output, "music-long-track.png"));
                 Set(media, "Title", "NORMAL"); Set(media, "Album", "NORMAL DELUXE");
                 Call(widget, "UpdateMedia");
@@ -157,8 +166,10 @@ namespace Widgates
                 settings.NotificationContent = true; Call(widget, "ApplySettings", false);
                 Set(media, "TrackIdentity", "spotify:two"); Set(media, "Album", "Another album"); Set(media, "Thumbnail", null);
                 Call(widget, "UpdateMedia");
-                Check(!ReferenceEquals(Field<Image>(widget, "messageAppIcon").Source, cover),
-                    "A late same-title track update clears the previous cover instead of rebinding an old notification");
+                Check(!peek.Active && !peek.ClockRunning,
+                    "A late same-title track update retires the obsolete media notification");
+                Call(widget, "OfferNotification", AppMessage.Create(46, DateTimeOffset.UtcNow, new[] { "NORMAL", "Da Poet & Kayra" }, "Spotify.exe", "Spotify"));
+                Check(peek.Active, "The new track can present its own title after the obsolete notification expires");
                 Call(widget, "OpenPinned"); await Task.Delay(260);
                 var state = Field<PanelState>(widget, "panelState");
                 Check(!peek.Active && !peek.ClockRunning && state.Expanded && state.Latched && shell.ActualWidth >= 379,

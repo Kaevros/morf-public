@@ -14,6 +14,7 @@ Copy the matching PNGs into this directory:
 | --- | --- |
 | `player-island-Dark.png` | `player-dark.png` |
 | `player-island-Light.png` | `player-light.png` |
+| `player-capsule-Dark.png` | `player-capsule.png` |
 | `mixer-Dark.png` | `mixer-dark.png` |
 | `settings-Light.png` | `settings-light.png` |
 | `taskbar-settings-Dark.png` | `taskbar-settings-dark.png` |

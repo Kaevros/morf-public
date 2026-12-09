@@ -44,6 +44,7 @@ namespace Widgates
         private bool HasTaskbarPanel
         {
             get { return startMenu.IsVisible || calendar.IsVisible || quickSettings.IsVisible
+                || trayRequest != null
                 || (trayPanel != null && trayPanel.IsVisible) || (menu != null && menu.IsOpen)
                 || (previewWindow != null && previewWindow.IsVisible); }
         }

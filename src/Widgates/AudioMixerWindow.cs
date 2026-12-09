@@ -16,16 +16,13 @@ namespace Widgates
 {
     internal sealed class AudioMixerWindow : Window
     {
-        private readonly AudioMirror mirror;
         private readonly Func<AudioDevice[]> readDevices;
         private readonly Func<string, MixerChannel[]> readChannels;
         private readonly Func<MixerChannel, float?, bool?, VolumeState> useChannel;
         private readonly ComboBox devices;
-        private readonly StackPanel columns, targets;
+        private readonly StackPanel columns;
         private readonly ScrollViewer channelsScroll;
-        private readonly TextBlock notice, mirrorStatus;
-        private readonly Button startMirror, stopMirror;
-        private readonly List<CheckBox> targetChoices = new List<CheckBox>();
+        private readonly TextBlock notice;
         private bool disposed, loading, writing, loadingDevices, pendingRefresh;
         private int revision;
         private AudioMixerWatch watch;
@@ -41,11 +38,11 @@ namespace Widgates
         private readonly MaterialSurface windowMaterial = new MaterialSurface();
         private readonly GlassBackdrop backdrop;
         private readonly WidgetSettings appearance;
-        internal AudioMixerWindow(AudioMirror mirror, Func<AudioDevice[]> readDevices = null, Func<string, MixerChannel[]> readChannels = null,
-            Func<MixerChannel, float?, bool?, VolumeState> useChannel = null, WidgetSettings appearance = null)
+        internal AudioMixerWindow(Func<AudioDevice[]> readDevices = null, Func<string, MixerChannel[]> readChannels = null,
+            Func<MixerChannel, float?, bool?, VolumeState> useChannel = null, WidgetSettings appearance = null, Action openOutputs = null)
         {
             this.appearance = appearance;
-            this.mirror = mirror; this.readDevices = readDevices ?? AudioDevices.List; this.readChannels = readChannels ?? AudioDevices.Channels; this.useChannel = useChannel ?? AudioDevices.Use;
+            this.readDevices = readDevices ?? AudioDevices.List; this.readChannels = readChannels ?? AudioDevices.Channels; this.useChannel = useChannel ?? AudioDevices.Use;
             watchNative = readDevices == null && readChannels == null;
             Title = "Morf · Ses karıştırıcısı"; Icon = BrandAssets.WindowIcon;
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; ResizeMode = ResizeMode.NoResize;
@@ -91,25 +88,18 @@ namespace Widgates
             var routing = Button("Uygulama çıkışları ↗", OpenWindowsMixer);
             routing.ToolTip = "Her uygulamanın ses çıkışını Windows ayarlarında seçin";
             AutomationProperties.SetName(routing, "Uygulama çıkışlarını Windows'ta ayarla"); body.Children.Add(routing);
-            var sharing = new Expander { Header = "Birden fazla çıkışta çal", Foreground = ThemePalette.Text, Margin = new Thickness(0, 5, 0, 0) };
-            var shareContent = new StackPanel { Margin = new Thickness(0, 10, 0, 0) }; sharing.Content = shareContent; body.Children.Add(sharing);
-            var info = Text("Seçili çıkışın tüm seslerini aşağıdaki cihazlara da gönderir. Cihazlar arasında gecikme olabilir.", 11);
-            info.Foreground = ThemePalette.Muted; shareContent.Children.Add(info);
-            targets = new StackPanel { Margin = new Thickness(0, 8, 0, 8) }; shareContent.Children.Add(targets);
-            var actions = new WrapPanel(); startMirror = Button("Başlat", async () => await StartMirrorAsync()); stopMirror = Button("Durdur", () => mirror.Stop());
-            startMirror.Background = ThemePalette.Button; stopMirror.Background = ThemePalette.Button;
-            actions.Children.Add(startMirror); actions.Children.Add(stopMirror); shareContent.Children.Add(actions);
-            mirrorStatus = Text("", 11); mirrorStatus.Foreground = ThemePalette.Muted; mirrorStatus.Margin = new Thickness(0, 6, 0, 0); shareContent.Children.Add(mirrorStatus);
-            var persistence = Text("Pencere kapansa da çalar; Durdur ile sonlanır. Ses kaydedilmez.", 10);
-            persistence.Foreground = ThemePalette.Muted; shareContent.Children.Add(persistence);
-            mirror.Changed += OnMirrorChanged;
+            if (openOutputs != null)
+            {
+                var outputs = Button("Ses çıkışları", openOutputs);
+                outputs.Margin = new Thickness(0, 5, 0, 0);
+                body.Children.Add(outputs);
+            }
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !devices.IsDropDownOpen) { e.Handled = true; Close(); } };
             Loaded += async (_, __) => { ApplyWindowMaterial(); await RefreshAsync(true); };
             Activated += async (_, __) => { if (IsLoaded && !disposed) await RefreshAsync(true); };
             ThemePalette.SurfaceChanged += OnPaletteSurfaceChanged;
-            Closed += (_, __) => { disposed = true; revision++; ThemePalette.SurfaceChanged -= OnPaletteSurfaceChanged; backdrop.Dispose(); mirror.Changed -= OnMirrorChanged; var previous = watch; watch = null; if (previous != null) Task.Run(() => previous.Dispose()); };
+            Closed += (_, __) => { disposed = true; revision++; ThemePalette.SurfaceChanged -= OnPaletteSurfaceChanged; backdrop.Dispose(); var previous = watch; watch = null; if (previous != null) Task.Run(() => previous.Dispose()); };
             ApplyWindowMaterial();
-            UpdateMirrorState();
         }
         private void OnPaletteSurfaceChanged()
         {
@@ -184,7 +174,6 @@ namespace Widgates
                     var list = await Task.Run(readDevices); if (disposed || revision != version) return;
                     loadingDevices = true; devices.ItemsSource = list;
                     devices.SelectedItem = list.FirstOrDefault(x => x.Id == selected) ?? list.FirstOrDefault(); loadingDevices = false;
-                    UpdateTargets(list);
                 }
                 var device = devices.SelectedItem as AudioDevice;
                 if (device == null) { columns.Children.Clear(); ShowNotice("Kullanılabilir ses çıkışı yok."); return; }
@@ -210,7 +199,6 @@ namespace Widgates
                 }
                 else foreach (var channel in channels) columnUpdates[ChannelKey(channel)](channel);
                 ShowNotice(channels.Length <= 1 ? "Uygulamaların görünmesi için ses oynatın." : "");
-                UpdateTargets((devices.ItemsSource as AudioDevice[]) ?? new AudioDevice[0]);
             }
             catch (Exception) { if (!disposed) ShowNotice("Ses çıkışına erişilemiyor. Yenile ile tekrar deneyebilirsiniz."); }
             finally
@@ -276,31 +264,6 @@ namespace Widgates
             var actual = slider.Template.FindName("PART_Track", slider) as Track;
             if (actual != null) { actual.Thumb = thumb; actual.DecreaseRepeatButton = new RepeatButton { Command = Slider.DecreaseLarge, Focusable = false, Template = repeatTemplate }; actual.IncreaseRepeatButton = new RepeatButton { Command = Slider.IncreaseLarge, Focusable = false, Opacity = 0 }; }
         }
-        private void UpdateTargets(AudioDevice[] list)
-        {
-            bool running = !mirror.Completion.IsCompleted;
-            var selected = new HashSet<string>(running ? mirror.TargetIds : targetChoices.Where(x => x.IsChecked == true).Select(x => (string)x.Tag), StringComparer.OrdinalIgnoreCase);
-            targetChoices.Clear(); targets.Children.Clear(); var source = running ? list.FirstOrDefault(x => x.Id == mirror.SourceId) : devices.SelectedItem as AudioDevice;
-            foreach (var device in list.Where(x => source == null || x.Id != source.Id))
-            {
-                var choice = new CheckBox { Content = device.Name, Tag = device.Id, IsChecked = selected.Contains(device.Id), Foreground = ThemePalette.Text, Margin = new Thickness(0, 4, 0, 4), IsEnabled = !mirror.Active };
-                ApplyTargetChoice(choice);
-                AutomationProperties.SetName(choice, device.Name + " ek ses çıkışı"); targets.Children.Add(choice); targetChoices.Add(choice);
-            }
-            if (targetChoices.Count == 0) targets.Children.Add(Text("Çoğaltmak için ikinci bir ses çıkışı bağlayın.", 11));
-            UpdateMirrorState();
-        }
-        private static void ApplyTargetChoice(CheckBox choice)
-        {
-            var template = new ControlTemplate(typeof(CheckBox)); var row = new FrameworkElementFactory(typeof(DockPanel)); row.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
-            var square = new FrameworkElementFactory(typeof(Border), "Square"); square.SetValue(FrameworkElement.WidthProperty, 20.0); square.SetValue(FrameworkElement.HeightProperty, 20.0); square.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 10, 0)); square.SetValue(Border.CornerRadiusProperty, new CornerRadius(5)); square.SetValue(Border.BorderBrushProperty, ThemePalette.Stroke); square.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            var mark = new FrameworkElementFactory(typeof(TextBlock), "Mark"); mark.SetValue(TextBlock.TextProperty, "✓"); mark.SetValue(TextBlock.ForegroundProperty, ThemePalette.Accent); mark.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold); mark.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center); mark.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center); mark.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed); square.AppendChild(mark); row.AppendChild(square);
-            var content = new FrameworkElementFactory(typeof(ContentPresenter)); content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center); content.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true); row.AppendChild(content);
-            template.VisualTree = row; var check = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true }; check.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Mark")); check.Setters.Add(new Setter(Border.BorderBrushProperty, ThemePalette.Accent, "Square")); template.Triggers.Add(check);
-            var focus = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true }; focus.Setters.Add(new Setter(Border.BorderBrushProperty, ThemePalette.Text, "Square")); template.Triggers.Add(focus);
-            var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false }; disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45)); template.Triggers.Add(disabled);
-            choice.Template = template; choice.MinHeight = 28; choice.Cursor = Cursors.Hand;
-        }
         private void SchedulePendingRefresh()
         {
             if (!pendingRefresh || disposed || Mouse.Captured != null) return;
@@ -315,25 +278,6 @@ namespace Widgates
                 if (Mouse.Captured != null || writing || loading) { pendingRefresh = true; return; }
                 await RefreshAsync(true);
             }));
-        }
-        private async Task StartMirrorAsync()
-        {
-            var source = devices.SelectedItem as AudioDevice; if (source == null) return;
-            var started = mirror.StartAsync(source.Id, targetChoices.Where(x => x.IsChecked == true).Select(x => (string)x.Tag).ToArray());
-            UpdateMirrorState();
-            string result = await started;
-            if (!disposed) { UpdateMirrorState(); mirrorStatus.Text = result; }
-        }
-        private void OnMirrorChanged()
-        {
-            if (!disposed && !Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(() => { if (!disposed) UpdateMirrorState(); }));
-        }
-        private void UpdateMirrorState()
-        {
-            var source = (devices.ItemsSource as AudioDevice[] ?? new AudioDevice[0]).FirstOrDefault(x => x.Id == mirror.SourceId);
-            mirrorStatus.Text = mirror.Status + (!mirror.Completion.IsCompleted && source != null ? " · Kaynak: " + source.Name : ""); stopMirror.IsEnabled = !mirror.Completion.IsCompleted;
-            startMirror.IsEnabled = mirror.Completion.IsCompleted && targetChoices.Count > 0;
-            foreach (var choice in targetChoices) choice.IsEnabled = mirror.Completion.IsCompleted;
         }
         private void OpenWindowsMixer()
         {

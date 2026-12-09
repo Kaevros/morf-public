@@ -62,6 +62,14 @@ namespace Widgates
             Check(state.Level > 0 && !state.Muted, "Raising volume from mute unmutes intentionally");
             state = await volume.ToggleMuteAsync();
             Check(state.Muted && state.Level > 0, "Mute toggle preserves the configured volume level");
+            float rememberedLevel = state.Level;
+            endpoint.Id = "new-default";
+            var rejectedLevel = await volume.SetLevelAsync(0.8f, "old-default");
+            var rejectedMute = await volume.ToggleMuteAsync("old-default");
+            Check(rejectedLevel.EndpointId == "new-default" && rejectedLevel.Level == rememberedLevel && rejectedMute.Muted,
+                "Queued audio edits cannot change a newly selected default output");
+            state = await volume.SetLevelAsync(0.8f, "new-default");
+            Check(state.Level == 0.8f && !state.Muted, "A volume edit updates the endpoint shown in Quick Settings");
             state = await new SystemVolume(() => { throw new System.Runtime.InteropServices.COMException(); }).ReadAsync();
             Check(!state.Available, "Missing or denied output devices are recoverable");
 
@@ -132,7 +140,8 @@ namespace Widgates
         {
             private float level = 0.5f;
             private bool muted;
-            public VolumeState Read() { return new VolumeState { Available = true, Level = level, Muted = muted }; }
+            internal string Id = "old-default";
+            public VolumeState Read() { return new VolumeState { Available = true, Level = level, Muted = muted, EndpointId = Id }; }
             public void SetLevel(float value) { level = value; }
             public void SetMute(bool value) { muted = value; }
             public void Dispose() { }

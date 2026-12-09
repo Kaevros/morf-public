@@ -28,6 +28,7 @@ namespace Widgates
         internal bool TaskbarShowTaskView { get; set; }
         internal bool TaskbarShowTrayOverflow { get; set; }
         internal bool TaskbarShowQuickSettings { get; set; }
+        internal string TaskbarQuickTileOrder { get; set; }
         internal bool TaskbarShowClock { get; set; }
         internal DockPreference Dock { get; set; }
         internal SurfaceStyle Style { get; set; }
@@ -190,6 +191,7 @@ namespace Widgates
                         else if (key == "TaskbarShowTaskView" && bool.TryParse(value, out enabled)) settings.TaskbarShowTaskView = enabled;
                         else if (key == "TaskbarShowTrayOverflow" && bool.TryParse(value, out enabled)) settings.TaskbarShowTrayOverflow = enabled;
                         else if (key == "TaskbarShowQuickSettings" && bool.TryParse(value, out enabled)) settings.TaskbarShowQuickSettings = enabled;
+                        else if (key == "TaskbarQuickTileOrder") settings.TaskbarQuickTileOrder = QuickTileOrder.Normalize(value);
                         else if (key == "TaskbarShowClock" && bool.TryParse(value, out enabled)) settings.TaskbarShowClock = enabled;
                         else if (key == "Dock" && Enum.TryParse(value, out dock) && Enum.IsDefined(typeof(DockPreference), dock)) settings.Dock = dock;
                         else if (key == "Style" && Enum.TryParse(value, out style) && Enum.IsDefined(typeof(SurfaceStyle), style)) settings.Style = style;
@@ -226,6 +228,7 @@ namespace Widgates
                     "TaskbarShowTaskView=" + TaskbarShowTaskView,
                     "TaskbarShowTrayOverflow=" + TaskbarShowTrayOverflow,
                     "TaskbarShowQuickSettings=" + TaskbarShowQuickSettings,
+                    "TaskbarQuickTileOrder=" + QuickTileOrder.Normalize(TaskbarQuickTileOrder),
                     "TaskbarShowClock=" + TaskbarShowClock,
                     "Style=" + Style, "GlassStrength=" + ClampStrength(GlassStrength).ToString("0.00", CultureInfo.InvariantCulture),
                     "GlassTint=" + NormalizeGlassTint(GlassTint),

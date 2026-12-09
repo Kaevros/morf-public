@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -14,7 +13,6 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Microsoft.Win32;
 using Windows.Devices.Radios;
 using Windows.Networking.Connectivity;
 using Windows.Networking.NetworkOperators;
@@ -28,45 +26,46 @@ namespace Widgates
         private readonly Border surface;
         private readonly SystemVolume audio = new SystemVolume();
         private readonly List<Radio> radios = new List<Radio>();
-        private readonly Button wifiTile, bluetoothTile, airplaneTile, saverTile, nightLightTile;
-        private readonly Button hotspotTile, nearShareTile, captionsTile;
-        private readonly TextBlock wifiState, bluetoothState, airplaneState, saverState, nightLightState;
-        private readonly TextBlock projectState, hotspotState, nearShareState, captionsState;
+        private readonly Button wifiTile, bluetoothTile, saverTile;
+        private readonly Button hotspotTile, captionsTile;
+        private readonly TextBlock wifiState, bluetoothState, saverState;
+        private readonly TextBlock projectState, hotspotState, captionsState;
         private readonly TextBlock battery, volumeValue, brightnessValue;
         private readonly TextBlock volumeIcon;
-        private readonly Border mediaCard;
-        private readonly TextBlock mediaSource, mediaTitle, mediaArtist;
-        private readonly Image mediaArtwork;
-        private readonly Button previous, play, next;
         private readonly ScrollViewer tileScroll;
         private readonly Grid tiles;
-        private readonly bool showOutputButton;
-        private readonly StackPanel overview, details;
-        private readonly MediaController media;
+        private readonly StackPanel overview;
+        private readonly Grid details;
         private readonly Slider volume, brightness;
         private readonly DispatcherTimer edits;
         private readonly Func<TaskbarIslandWindow.SystemPowerStatus?> readPower;
         private readonly Func<Task<int?>> readBrightness;
         private readonly Func<int, Task<int?>> writeBrightness;
-        private readonly Action onVolumeChanged;
+        private readonly Action<VolumeState> onVolumeChanged;
+        private readonly Action openMixer;
+        private VolumeState? reportedVolume;
         private WidgetSettings settings;
         private TaskbarPanelPlacement placement;
         private DateTime closedAtUtc;
-        private bool adjusting, radioBusy, hotspotBusy, closed, writing;
+        private bool adjusting, radioBusy, hotspotBusy, closed, writing, deactivated, networkSubscribed;
+        private bool wifiOn, bluetoothOn, tileRefreshRunning, tileRefreshNeeded, draggingBrightness;
+        private string connectedWifi;
+        private ContextMenu activeMenu;
         private int generation;
         private int? pendingBrightness, pendingVolume, confirmedBrightness;
 
         internal bool RecentlyClosed { get { return (DateTime.UtcNow - closedAtUtc).TotalMilliseconds < 220; } }
 
         internal TaskbarQuickSettingsWindow(Func<TaskbarIslandWindow.SystemPowerStatus?> readPower, Action openMixer = null,
-            MediaController media = null, Func<Task<int?>> readBrightness = null, Func<int, Task<int?>> writeBrightness = null,
-            Action onVolumeChanged = null)
+            Func<Task<int?>> readBrightness = null, Func<int, Task<int?>> writeBrightness = null,
+            Action<VolumeState> onVolumeChanged = null, Func<bool> saveTileOrder = null)
         {
             this.readPower = readPower;
-            this.media = media;
             this.readBrightness = readBrightness ?? TaskbarBrightness.ReadAsync;
             this.writeBrightness = writeBrightness ?? TaskbarBrightness.SetAsync;
             this.onVolumeChanged = onVolumeChanged;
+            this.openMixer = openMixer;
+            this.saveTileOrder = saveTileOrder;
             Title = "Morf Hızlı Ayarlar";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -79,122 +78,107 @@ namespace Widgates
             UseLayoutRounding = true;
             PopupTheme.ApplyControls(Resources);
             PopupTheme.ApplyTooltips(Resources);
-            var body = overview = new StackPanel();
-            details = new StackPanel { Visibility = Visibility.Collapsed };
-            var mediaBody = new StackPanel { Margin = new Thickness(10) };
-            var mediaHeader = new DockPanel();
-            mediaArtwork = new Image { Width = 46, Height = 46, Margin = new Thickness(10, 0, 0, 0), Stretch = Stretch.UniformToFill };
-            DockPanel.SetDock(mediaArtwork, Dock.Right);
-            mediaHeader.Children.Add(mediaArtwork);
-            var mediaLabels = new StackPanel();
-            mediaSource = MediaText(10, ThemePalette.Muted);
-            mediaTitle = MediaText(13, ThemePalette.Text);
-            mediaArtist = MediaText(11, ThemePalette.Muted);
-            mediaLabels.Children.Add(mediaSource);
-            mediaLabels.Children.Add(mediaTitle);
-            mediaLabels.Children.Add(mediaArtist);
-            mediaHeader.Children.Add(mediaLabels);
-            mediaBody.Children.Add(mediaHeader);
-            var playback = new UniformGrid { Columns = 3, Width = 130, Margin = new Thickness(0, 7, 0, 0) };
-            previous = MediaButton("Önceki", "\uE892", "previous");
-            play = MediaButton("Oynat veya duraklat", "\uE768", "play");
-            next = MediaButton("Sonraki", "\uE893", "next");
-            playback.Children.Add(previous); playback.Children.Add(play); playback.Children.Add(next);
-            mediaBody.Children.Add(playback);
-            mediaCard = new Border { Background = ThemePalette.Card, BorderBrush = ThemePalette.Stroke, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12), Margin = new Thickness(4, 0, 4, 8), Child = mediaBody, Visibility = Visibility.Collapsed };
-            body.Children.Add(mediaCard);
+            var body = overview = new StackPanel { Background = Brushes.Transparent };
+            details = new Grid { Visibility = Visibility.Collapsed, Background = Brushes.Transparent };
+            details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            details.RowDefinitions.Add(new RowDefinition());
 
             tiles = new Grid();
-            showOutputButton = openMixer != null;
-            wifiTile = Tile("Wi-Fi", "\uE701", () => OpenDetailsAsync("Wi-Fi bağlantıları", ReadWifiAsync, RadioKind.WiFi), out wifiState);
-            bluetoothTile = Tile("Bluetooth", "\uE702", () => OpenDetailsAsync("Bluetooth cihazları", ReadBluetoothAsync, RadioKind.Bluetooth), out bluetoothState);
-            airplaneTile = Tile("Uçak modu", "\uE709", () => OpenSettings("ms-settings:network-airplanemode"), out airplaneState);
+            wifiTile = Tile("Wi-Fi", "\uE701", () => ToggleOverviewRadioAsync(RadioKind.WiFi), out wifiState, WifiSettings);
+            bluetoothTile = Tile("Bluetooth", "\uE702", () => ToggleOverviewRadioAsync(RadioKind.Bluetooth), out bluetoothState, BluetoothSettings);
+            var airplaneTile = WindowsSettingTile("Uçak modu", "\uE709", "ms-settings:network-airplanemode");
+            string energySettings = Environment.OSVersion.Version.Build >= 22000 ? "ms-settings:powersleep" : "ms-settings:batterysaver";
             saverTile = Tile("Enerji tasarrufu", "\uE83E",
-                () => OpenSettings(Environment.OSVersion.Version.Build >= 22000 ? "ms-settings:powersleep" : "ms-settings:batterysaver"), out saverState);
-            nightLightTile = Tile("Gece ışığı", "\uE706", () => OpenSettings("ms-settings:nightlight"), out nightLightState);
+                () => OpenWindowsSettingDetailsAsync("Enerji tasarrufu", "Enerji tasarrufu ayarlarını aç", energySettings,
+                    () => string.IsNullOrEmpty(saverState.Text) ? "Durum okunamadı." : saverState.Text),
+                out saverState, energySettings, opensDetails: true);
+            var nightLightTile = WindowsSettingTile("Gece ışığı", "\uE706", "ms-settings:nightlight");
             var castTile = DisplayTile("Yayınla", "Ekran paylaşımı", "\uEC15", "Kablosuz ekran");
-            var projectTile = Tile("Yansıt", "\uE7F4", () => OpenDetailsAsync("Ekran modu", ReadProjectDisplaysAsync), out projectState);
-            hotspotTile = Tile("Mobil etkin alan", "\uE88A", ToggleHotspotAsync, out hotspotState);
-            nearShareTile = Tile("Yakın paylaşım", "\uE72D", () => OpenSettings("ms-settings:crossdevice"), out nearShareState);
-            captionsTile = Tile("Canlı alt yazı", "\uE90A", ToggleLiveCaptionsAsync, out captionsState);
+            var projectTile = Tile("Yansıt", "\uE7F4", () => OpenDetailsAsync("Ekran modu", ReadProjectDisplaysAsync, DisplaySettings),
+                out projectState, DisplaySettings, opensDetails: true);
+            hotspotTile = Tile("Mobil etkin nokta", "\uE88A", ToggleHotspotAsync, out hotspotState, "ms-settings:network-mobilehotspot");
+            var nearShareTile = WindowsSettingTile("Yakın paylaşım", "\uE72D", "ms-settings:crossdevice");
+            captionsTile = Tile("Canlı alt yazı", "\uE90A", ToggleLiveCaptionsAsync, out captionsState, "ms-settings:easeofaccess-closedcaptioning");
             TextBlock accessState;
-            var accessTile = Tile("Erişilebilirlik", "\uE776", () => OpenDetailsAsync("Erişilebilirlik", ReadAccessibilityAsync), out accessState);
-            accessState.Text = "Araçlar";
+            var accessTile = Tile("Erişilebilirlik", "\uE776", () => OpenDetailsAsync("Erişilebilirlik", ReadAccessibilityAsync, AccessibilitySettings),
+                out accessState, AccessibilitySettings, opensDetails: true);
 
-            tiles.Children.Add(wifiTile);
-            tiles.Children.Add(bluetoothTile);
-            tiles.Children.Add(airplaneTile);
-            tiles.Children.Add(saverTile);
-            tiles.Children.Add(nightLightTile);
-            tiles.Children.Add(castTile);
-            tiles.Children.Add(projectTile);
-            tiles.Children.Add(hotspotTile);
-            tiles.Children.Add(nearShareTile);
-            tiles.Children.Add(accessTile);
-            tiles.Children.Add(captionsTile);
+            AddTile("wifi", RadioTile(wifiTile, "Wi-Fi", () => OpenDetailsAsync("Wi-Fi", ReadWifiAsync, WifiSettings, RadioKind.WiFi)));
+            AddTile("bluetooth", RadioTile(bluetoothTile, "Bluetooth",
+                () => OpenDetailsAsync("Bluetooth", ReadBluetoothAsync, BluetoothSettings, RadioKind.Bluetooth)));
+            AddTile("airplane", airplaneTile);
+            AddTile("energy", saverTile);
+            AddTile("night-light", nightLightTile);
+            AddTile("cast", castTile);
+            AddTile("project", projectTile);
+            AddTile("hotspot", hotspotTile);
+            AddTile("nearby-sharing", nearShareTile);
+            AddTile("accessibility", accessTile);
+            AddTile("captions", captionsTile);
             if (Environment.OSVersion.Version.Build >= 26100)
-            {
-                TextBlock profileState;
-                tiles.Children.Add(Tile("Renk profili", "\uE790",
-                    () => OpenDetailsAsync("Renk profili", ReadColorProfileAsync), out profileState));
-                profileState.Text = "Ekran renkleri";
-            }
+                AddTile("color-profile", WindowsSettingTile("Renk profili", "\uE790", DisplaySettings));
 
-            tileScroll = new ScrollViewer { Content = tiles, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            tileScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             AutomationProperties.SetAutomationId(tileScroll, "MorfQuickTiles");
-            body.Children.Add(tileScroll);
+            AutomationProperties.SetAutomationId(tiles, "MorfQuickTileGrid");
+            body.Children.Add(tiles);
 
-            var sliders = new StackPanel { Margin = new Thickness(6, 12, 6, 8) };
+            var sliders = new StackPanel { Margin = new Thickness(6, 8, 6, 6) };
             TextBlock brightnessIcon;
             var lightRow = SliderRow("Dahili ekran parlaklığı", "\uE706", out brightness, out brightnessValue, out brightnessIcon,
-                () => { if (brightness.IsEnabled) brightness.Focus(); return Task.CompletedTask; });
-            var volumeRow = SliderRow("Sistem sesi", "\uE767", out volume, out volumeValue, out volumeIcon, ToggleMuteAsync, openMixer);
+                null, DisplaySettings);
+            var volumeRow = SliderRow("Sistem sesi", "\uE767", out volume, out volumeValue, out volumeIcon, ToggleMuteAsync, "ms-settings:sound",
+                () => OpenDetailsAsync("Ses çıkışları", ReadAudioOutputsAsync, "ms-settings:sound"));
             lightRow.PreviewMouseWheel += (_, e) => AdjustOnWheel(brightness, e, 5);
             volumeRow.PreviewMouseWheel += (_, e) => AdjustOnWheel(volume, e, 2);
             sliders.Children.Add(lightRow);
             sliders.Children.Add(volumeRow);
             body.Children.Add(sliders);
-            body.Children.Add(new Border { Height = 1, Background = ThemePalette.Stroke, Margin = new Thickness(6, 0, 6, 8) });
-            var footer = new DockPanel { Margin = new Thickness(6, 0, 6, 0) };
-            var settingsButton = SettingsWindow.Button("Windows Ayarları", async () => await OpenSettings("ms-settings:"));
-            settingsButton.Content = SettingsGlyph();
-            settingsButton.Width = 32; settingsButton.Height = 28;
-            settingsButton.Padding = new Thickness(0); settingsButton.ToolTip = "Windows Ayarları";
-            AutomationProperties.SetName(settingsButton, "Windows Ayarları");
-            DockPanel.SetDock(settingsButton, Dock.Right);
-            footer.Children.Add(settingsButton);
-            var focus = SettingsWindow.Button("Odak", async () => await OpenSettings("ms-settings:quiethours"), navigation: true);
-            focus.Content = Glyph("\uE708", 14);
-            focus.Width = 29; focus.Height = 28; focus.Padding = new Thickness(0);
-            focus.ToolTip = "Odak ve Rahatsız Etmeyin";
-            AutomationProperties.SetName(focus, "Odak");
-            DockPanel.SetDock(focus, Dock.Right);
-            footer.Children.Add(focus);
-            battery = new TextBlock { Foreground = ThemePalette.Text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis };
+            body.Children.Add(new Border { Height = 1, Background = ThemePalette.Stroke, Margin = new Thickness(6, 0, 6, 5) });
+            battery = new TextBlock { Foreground = ThemePalette.Muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 6, 1), TextTrimming = TextTrimming.CharacterEllipsis };
+            var footer = new DockPanel { Margin = new Thickness(2, 0, 2, 0) };
+            AddTileOrdering(footer);
+            footer.Children.Add(FooterButton("Windows Ayarları", "\uE713", "ms-settings:"));
+            footer.Children.Add(FooterButton("Odak ayarları", "\uE708", "ms-settings:quiethours"));
             footer.Children.Add(battery);
             body.Children.Add(footer);
+            AddSettingsMenu(overview, "ms-settings:", "Windows Ayarları");
+            overview.ContextMenu.Items.Add(SettingsMenuItem("Odak ayarları", "ms-settings:quiethours"));
 
             var content = new Grid { Margin = new Thickness(12) };
-            content.Children.Add(overview);
+            tileScroll.Content = overview;
+            content.Children.Add(tileScroll);
             content.Children.Add(details);
             surface = new Border { CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), BorderThickness = new Thickness(1), ClipToBounds = true,
-                Child = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+                Child = content };
             Content = surface;
             backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
             edits = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(145) };
             edits.Tick += (_, __) => { edits.Stop(); FlushEdits(); };
             volume.ValueChanged += (_, e) => QueueEdit(e.NewValue, true);
             brightness.ValueChanged += (_, e) => QueueEdit(e.NewValue, false);
+            brightness.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((_, __) => draggingBrightness = true));
+            brightness.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, __) =>
+            {
+                draggingBrightness = false;
+                if (pendingBrightness.HasValue) FlushEdits();
+            }));
             ThemePalette.SurfaceChanged += OnSurfaceChanged;
             SizeChanged += (_, __) => { if (IsVisible) PositionPanel(); };
-            Deactivated += (_, __) => { if (!radioBusy && !hotspotBusy && !deviceAction) Dismiss(); };
+            Activated += (_, __) => deactivated = false;
+            Deactivated += (_, __) =>
+            {
+                deactivated = true;
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(DismissAfterDeactivation));
+            };
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key != Key.Escape) return;
-                if (details.Visibility == Visibility.Visible) CloseDetails();
+                if (editingTiles) SetTileEditing(false);
+                else if (details.Visibility == Visibility.Visible) CloseDetails();
                 else Dismiss();
                 e.Handled = true;
             };
@@ -203,8 +187,9 @@ namespace Widgates
                 closed = true;
                 generation++;
                 edits.Stop();
+                CloseDetails();
+                StopMonitoring();
                 DetachRadios();
-                if (this.media != null) this.media.Changed -= UpdateMedia;
                 ThemePalette.SurfaceChanged -= OnSurfaceChanged;
                 backdrop.Dispose();
             };
@@ -214,6 +199,7 @@ namespace Widgates
         {
             settings = value;
             if (closed || settings == null) return;
+            ApplyTileOrder(settings.TaskbarQuickTileOrder);
             material.Update(settings, SystemParameters.HighContrast);
             surface.Background = material.Background;
             surface.BorderBrush = material.Edge;
@@ -225,45 +211,72 @@ namespace Widgates
         internal Task ToggleAt(TaskbarPanelPlacement anchor)
         {
             if (IsVisible) { Dismiss(); return Task.CompletedTask; }
-            placement = anchor;
-            placement.Fit(this, Math.Max(456, Math.Min(552, placement.WorkWidth * 0.42)), 650);
-            ArrangeTiles(Math.Max(1, Math.Min(4, (int)((Width - 24) / 108))));
+            FitToAnchor(anchor);
             CloseDetails();
             tileScroll.ScrollToTop();
-            UpdateMedia();
             wifiState.Text = bluetoothState.Text = "Okunuyor…";
+            wifiOn = bluetoothOn = false;
+            connectedWifi = null;
             SetTileActive(wifiTile, false);
             SetTileActive(bluetoothTile, false);
+            wifiTile.IsEnabled = bluetoothTile.IsEnabled = false;
             brightness.IsEnabled = volume.IsEnabled = false;
             confirmedBrightness = null;
+            reportedVolume = null;
             brightnessValue.Text = volumeValue.Text = "—";
+            UpdateVolumeIcon(0, false, false);
             UpdatePower();
-            UpdateQuickTileStates();
+            foreach (var label in new[] { projectState, hotspotState, captionsState })
+                label.Text = "";
+            SetTileActive(hotspotTile, false);
+            SetTileActive(captionsTile, false);
+            deactivated = false;
             PositionPanel();
             Show();
-            if (media != null)
-            {
-                media.Changed -= UpdateMedia;
-                media.Changed += UpdateMedia;
-            }
             PositionPanel();
             Activate();
             backdrop.Refresh(true);
-            return LoadControls(++generation);
+            generation++;
+            StartMonitoring();
+            return LoadControls(generation);
+        }
+
+        private void FitToAnchor(TaskbarPanelPlacement anchor)
+        {
+            placement = anchor;
+            placement.Fit(this, Math.Max(456, Math.Min(520, placement.WorkWidth * 0.42)), 432);
+            details.MaxHeight = Math.Max(1, MaxHeight - 26);
+            int columns = Math.Max(1, Math.Min(4, (int)((Width - 24) / 118)));
+            if (tiles.ColumnDefinitions.Count != columns * 2) ArrangeTiles(columns);
+        }
+
+        internal void RepositionAt(TaskbarPanelPlacement anchor)
+        {
+            if (closed || !IsVisible) return;
+            FitToAnchor(anchor);
+            PositionPanel();
         }
 
         internal void Dismiss()
         {
             if (!IsVisible) return;
             edits.Stop();
+            draggingBrightness = false;
             FlushEdits();
             generation++;
-            CloseDetails();
-            if (media != null) media.Changed -= UpdateMedia;
-            DetachRadios();
             closedAtUtc = DateTime.UtcNow;
+            SetTileEditing(false);
             Hide();
+            CloseDetails();
+            StopMonitoring();
+            DetachRadios();
             backdrop.Refresh();
+        }
+
+        private void DismissAfterDeactivation()
+        {
+            if (!closed && deactivated && !IsActive && activeMenu == null && !radioBusy && !hotspotBusy && !deviceAction)
+                Dismiss();
         }
 
         internal void UpdatePower()
@@ -271,44 +284,91 @@ namespace Widgates
             var power = readPower();
             bool hasBattery = power.HasValue && (power.Value.BatteryFlag & 128) == 0 && power.Value.BatteryLifePercent <= 100;
             bool saverOn = power.HasValue && power.Value.SystemStatusFlag == 1;
-            saverState.Text = power.HasValue ? (saverOn ? "Açık" : "Kapalı") : "Ayarlar";
+            saverState.Text = power.HasValue ? (saverOn ? "Açık" : "Kapalı") : "";
             SetTileActive(saverTile, saverOn);
-            battery.Text = hasBattery ? "%" + power.Value.BatteryLifePercent + (power.Value.ACLineStatus == 1 ? "  Prizde" : "  Pilde")
+            battery.Text = hasBattery ? "%" + power.Value.BatteryLifePercent + "  " + TaskbarIslandWindow.BatteryHint(power.Value)
                 : (power.HasValue && power.Value.ACLineStatus == 1 ? "Prizde" : "");
         }
 
-        internal async void RefreshVolumeAsync()
+        private async Task RefreshQuickTilesAsync()
         {
-            if (closed || !IsVisible || pendingVolume.HasValue) return;
-            int revision = generation;
-            var state = await audio.ReadAsync();
-            if (!pendingVolume.HasValue) ApplyVolume(state, revision);
+            if (closed || !IsVisible) return;
+            tileRefreshNeeded = true;
+            if (tileRefreshRunning) return;
+            tileRefreshRunning = true;
+            try
+            {
+                while (tileRefreshNeeded && !closed && IsVisible)
+                {
+                    tileRefreshNeeded = false;
+                    int revision = generation;
+                    var state = await Task.Run(() => new
+                    {
+                        Project = ActiveDisplayTopologyLabel(),
+                        Hotspot = ReadHotspotEnabled(),
+                        Captions = IsLiveCaptionsRunning(),
+                        Wifi = ReadConnectedWifi()
+                    });
+                    if (!Current(revision) || tileRefreshNeeded) continue;
+                    projectState.Text = state.Project;
+                    if (!hotspotBusy) SetTileState(hotspotTile, hotspotState, state.Hotspot);
+                    if (captionsTile.IsEnabled) SetTileState(captionsTile, captionsState, state.Captions);
+                    connectedWifi = state.Wifi;
+                    UpdateRadios();
+                }
+            }
+            finally { tileRefreshRunning = false; }
         }
 
-        private void UpdateQuickTileStates()
+        private static void SetTileState(Button tile, TextBlock label, bool? enabled)
         {
-            bool? airplane = ReadAirplaneMode();
-            airplaneState.Text = airplane.HasValue ? (airplane.Value ? "Açık" : "Kapalı") : "Ayarlar";
-            SetTileActive(airplaneTile, airplane == true);
+            label.Text = enabled.HasValue ? (enabled.Value ? "Açık" : "Kapalı") : "—";
+            SetTileActive(tile, enabled == true);
+        }
 
-            bool? nightLight = ReadNightLightEnabled();
-            nightLightState.Text = nightLight.HasValue ? (nightLight.Value ? "Açık" : "Kapalı") : "Ayarlar";
-            SetTileActive(nightLightTile, nightLight == true);
+        private static string ReadConnectedWifi()
+        {
+            try
+            {
+                var profile = NetworkInformation.GetInternetConnectionProfile();
+                return profile != null && profile.IsWlanConnectionProfile ? profile.WlanConnectionProfileDetails.GetConnectedSsid() : null;
+            }
+            catch (Exception) { return null; }
+        }
 
-            projectState.Text = ActiveDisplayTopologyLabel();
+        private void StartMonitoring()
+        {
+            try { NetworkInformation.NetworkStatusChanged += OnNetworkChanged; networkSubscribed = true; }
+            catch (COMException) { }
+            catch (UnauthorizedAccessException) { }
+            StartVolumeMonitoring();
+        }
 
-            bool? hotspot = ReadHotspotEnabled();
-            hotspotState.Text = hotspot.HasValue ? (hotspot.Value ? "Açık" : "Kapalı") : "Ayarlar";
-            SetTileActive(hotspotTile, hotspot == true);
+        private void StopMonitoring()
+        {
+            if (networkSubscribed)
+            {
+                networkSubscribed = false;
+                try { NetworkInformation.NetworkStatusChanged -= OnNetworkChanged; }
+                catch (COMException) { }
+            }
+            StopVolumeMonitoring();
+        }
 
-            int? nearShare = ReadNearSharePolicy();
-            nearShareState.Text = nearShare == 1 ? "Cihazlarım" : (nearShare == 2 ? "Herkes" : (nearShare == 0 ? "Kapalı" : "Ayarlar"));
-            SetTileActive(nearShareTile, nearShare.HasValue && nearShare.Value > 0);
+        private void OnNetworkChanged(object sender)
+        {
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(async () => await RefreshQuickTilesAsync()));
+        }
 
-            bool captionsOn = IsLiveCaptionsRunning();
-            captionsState.Text = captionsOn ? "Açık" : "Kapalı";
-            SetTileActive(captionsTile, captionsOn);
-
+        internal async void OnDisplayChanged()
+        {
+            if (!IsVisible || closed) return;
+            int revision = generation;
+            await RefreshQuickTilesAsync();
+            if (!Current(revision) || writing || pendingBrightness.HasValue) return;
+            int edit = brightnessEdit;
+            int? updated = await readBrightness();
+            if (edit == brightnessEdit && !writing && !pendingBrightness.HasValue) ApplyBrightness(updated, revision);
         }
 
         private void ArrangeTiles(int columns)
@@ -331,19 +391,19 @@ namespace Widgates
         private void PositionPanel()
         {
             if (placement == null) return;
-            double availableForTiles = MaxHeight - (mediaCard.Visibility == Visibility.Visible ? 240 : 143);
-            tileScroll.MaxHeight = Math.Max(80, availableForTiles);
             surface.Measure(new Size(Width, MaxHeight));
             placement.Position(this, Math.Min(MaxHeight, IsVisible && ActualHeight > 0 ? ActualHeight : surface.DesiredSize.Height));
         }
 
         private async Task LoadControls(int revision)
         {
-            Task<VolumeState> level = audio.ReadAsync();
+            Task level = RefreshVolumeCoreAsync();
             Task<int?> light = readBrightness();
             Task<IReadOnlyList<Radio>> available = ReadRadios();
-            ApplyVolume(await level, revision);
-            ApplyBrightness(await light, revision);
+            Task tileState = RefreshQuickTilesAsync();
+            int lightEdit = brightnessEdit;
+            int? brightnessState = await light;
+            if (lightEdit == brightnessEdit && !pendingBrightness.HasValue && !writing) ApplyBrightness(brightnessState, revision);
             var items = await available;
             if (!Current(revision)) return;
             DetachRadios();
@@ -358,6 +418,8 @@ namespace Widgates
                 catch (COMException) { }
             }
             UpdateRadios();
+            await tileState;
+            await level;
         }
 
         private bool Current(int revision) { return !closed && IsVisible && revision == generation; }
@@ -382,17 +444,23 @@ namespace Widgates
 
         private void UpdateRadios()
         {
-            wifiState.Text = RadioStatus(radios.Where(radio => radio.Kind == RadioKind.WiFi));
-            bluetoothState.Text = RadioStatus(radios.Where(radio => radio.Kind == RadioKind.Bluetooth));
-            SetTileActive(wifiTile, wifiState.Text == "Açık");
-            SetTileActive(bluetoothTile, bluetoothState.Text == "Açık");
+            string wifi = RadioStatus(radios.Where(radio => radio.Kind == RadioKind.WiFi));
+            string bluetooth = RadioStatus(radios.Where(radio => radio.Kind == RadioKind.Bluetooth));
+            wifiOn = wifi == "Açık";
+            bluetoothOn = bluetooth == "Açık";
+            wifiState.Text = wifiOn && !string.IsNullOrWhiteSpace(connectedWifi) ? SafeDeviceName(connectedWifi) : wifi;
+            bluetoothState.Text = bluetooth;
+            wifiTile.IsEnabled = !radioBusy && wifi.Length > 0;
+            bluetoothTile.IsEnabled = !radioBusy && bluetooth.Length > 0;
+            SetTileActive(wifiTile, wifiOn);
+            SetTileActive(bluetoothTile, bluetoothOn);
             UpdateDetailRadio();
         }
 
         private static string RadioStatus(IEnumerable<Radio> items)
         {
             var states = items.Select(ReadRadioState).ToArray();
-            return states.Contains(RadioState.On) ? "Açık" : (states.Contains(RadioState.Off) ? "Kapalı" : "Windows ayarları");
+            return states.Contains(RadioState.On) ? "Açık" : (states.Contains(RadioState.Off) ? "Kapalı" : "");
         }
 
         private static RadioState ReadRadioState(Radio radio)
@@ -401,23 +469,20 @@ namespace Widgates
             catch (COMException) { return RadioState.Unknown; }
         }
 
-        private async Task<bool> ToggleRadioAsync(RadioKind kind)
+        private async Task<bool?> ToggleRadioAsync(RadioKind kind)
         {
-            if (radioBusy) return false;
+            if (radioBusy) return null;
             var candidates = radios.Where(item => item.Kind == kind && (ReadRadioState(item) == RadioState.On || ReadRadioState(item) == RadioState.Off)).ToArray();
-            if (candidates.Length == 0)
-            {
-                await OpenSettings(kind == RadioKind.WiFi ? "ms-settings:network-wifi" : "ms-settings:bluetooth");
-                return false;
-            }
+            if (candidates.Length == 0) return null;
             int revision = generation;
             var access = RadioAccessStatus.Unspecified;
             bool turnedOn = false;
             radioBusy = true;
+            wifiTile.IsEnabled = bluetoothTile.IsEnabled = false;
             try
             {
                 access = await Complete(Radio.RequestAccessAsync(), 30000);
-                if (!Current(revision)) return false;
+                if (!Current(revision)) return null;
                 bool anyOn = candidates.Any(item => ReadRadioState(item) == RadioState.On);
                 RadioState target = anyOn ? RadioState.Off : RadioState.On;
                 turnedOn = target == RadioState.On;
@@ -425,6 +490,7 @@ namespace Widgates
                 {
                     foreach (var radio in candidates)
                     {
+                        if (!Current(revision)) return null;
                         var result = await Complete(radio.SetStateAsync(target));
                         if (result != RadioAccessStatus.Allowed) access = result;
                     }
@@ -432,39 +498,59 @@ namespace Widgates
                 else access = RadioAccessStatus.Unspecified;
             }
             catch (Exception) { access = RadioAccessStatus.Unspecified; }
-            finally { radioBusy = false; }
-            if (!Current(revision)) return false;
+            finally
+            {
+                radioBusy = false;
+                DismissAfterDeactivation();
+                if (!closed && IsVisible) UpdateRadios();
+            }
+            if (!Current(revision)) return null;
             if (access == RadioAccessStatus.Allowed)
             {
-                UpdateRadios();
                 return turnedOn;
             }
-            await OpenSettings(kind == RadioKind.WiFi ? "ms-settings:network-wifi" : "ms-settings:bluetooth");
-            return false;
+            return null;
+        }
+
+        private async Task ToggleOverviewRadioAsync(RadioKind kind)
+        {
+            if (radioBusy || deviceAction || !IsVisible) return;
+            int revision = generation;
+            var label = kind == RadioKind.WiFi ? wifiState : bluetoothState;
+            label.Text = "Bekleyin…";
+            bool? changed = await ToggleRadioAsync(kind);
+            if (Current(revision) && !changed.HasValue) label.Text = "Değiştirilemedi";
+            else if (Current(revision) && kind == RadioKind.WiFi) await RefreshQuickTilesAsync();
         }
 
         private async Task ToggleHotspotAsync()
         {
-            if (hotspotBusy || closed) return;
+            if (hotspotBusy || closed || !IsVisible) return;
             int revision = generation;
             hotspotBusy = true;
+            hotspotTile.IsEnabled = false;
+            hotspotState.Text = "Bekleyin…";
             bool fallback = false;
             try
             {
-                var profile = NetworkInformation.GetInternetConnectionProfile();
-                if (profile == null)
+                var manager = await Task.Run(() =>
                 {
-                    fallback = true;
-                    return;
-                }
-                var manager = NetworkOperatorTetheringManager.CreateFromConnectionProfile(profile);
+                    var profile = NetworkInformation.GetInternetConnectionProfile();
+                    return profile == null ? null : NetworkOperatorTetheringManager.CreateFromConnectionProfile(profile);
+                });
+                if (!Current(revision)) return;
                 if (manager == null)
                 {
-                    fallback = true;
+                    hotspotState.Text = "İnternet bağlantısı gerekli";
                     return;
                 }
-                bool isOn = manager.TetheringOperationalState == TetheringOperationalState.On
-                    || manager.TetheringOperationalState == TetheringOperationalState.InTransition;
+                var state = manager.TetheringOperationalState;
+                if (state != TetheringOperationalState.On && state != TetheringOperationalState.Off)
+                {
+                    hotspotState.Text = "Windows meşgul";
+                    return;
+                }
+                bool isOn = state == TetheringOperationalState.On;
                 hotspotState.Text = isOn ? "Kapatılıyor…" : "Açılıyor…";
                 var result = await Complete(isOn ? manager.StopTetheringAsync() : manager.StartTetheringAsync(), 10000);
                 if (!Current(revision)) return;
@@ -478,75 +564,58 @@ namespace Widgates
                 fallback = true;
             }
             catch (Exception) { fallback = true; }
-            finally { hotspotBusy = false; }
+            finally
+            {
+                hotspotBusy = false;
+                hotspotTile.IsEnabled = true;
+                DismissAfterDeactivation();
+            }
             if (fallback && Current(revision))
-                await OpenSettings("ms-settings:network-mobilehotspot");
+                hotspotState.Text = "Değiştirilemedi";
         }
 
-        private Task ToggleLiveCaptionsAsync()
+        private async Task ToggleLiveCaptionsAsync()
         {
-            if (closed) return Task.CompletedTask;
+            if (closed || !IsVisible || !captionsTile.IsEnabled) return;
+            int revision = generation;
+            captionsTile.IsEnabled = false;
+            captionsState.Text = "Bekleyin…";
+            try
+            {
+                bool? running = await Task.Run(() => ToggleLiveCaptions());
+                if (!Current(revision)) return;
+                if (running.HasValue) SetTileState(captionsTile, captionsState, running);
+                else captionsState.Text = "Kullanılamıyor";
+            }
+            finally { captionsTile.IsEnabled = true; }
+        }
+
+        private static bool? ToggleLiveCaptions()
+        {
+            string exe = Path.Combine(Environment.SystemDirectory, "LiveCaptions.exe");
             try
             {
                 var running = Process.GetProcessesByName("LiveCaptions");
-                if (running.Length > 0)
+                try
                 {
-                    bool closedAny = false;
+                    using (var current = Process.GetCurrentProcess())
                     foreach (var process in running)
                     {
-                        using (process)
+                        try
                         {
-                            try { if (process.CloseMainWindow()) closedAny = true; }
-                            catch (InvalidOperationException) { }
-                            catch (System.ComponentModel.Win32Exception) { }
+                            if (process.SessionId != current.SessionId || process.MainModule == null
+                                || !string.Equals(process.MainModule.FileName, exe, StringComparison.OrdinalIgnoreCase)) continue;
+                            return !process.CloseMainWindow() || !process.WaitForExit(800);
                         }
+                        catch (InvalidOperationException) { }
+                        catch (System.ComponentModel.Win32Exception) { }
                     }
-                    captionsState.Text = closedAny ? "Kapalı" : "Açık";
-                    SetTileActive(captionsTile, !closedAny);
-                    return Task.CompletedTask;
                 }
-                string exe = Path.Combine(Environment.SystemDirectory, "LiveCaptions.exe");
-                if (File.Exists(exe) && TaskbarWindows.Launch(exe))
-                {
-                    captionsState.Text = "Açık";
-                    SetTileActive(captionsTile, true);
-                    return Task.CompletedTask;
-                }
+                finally { foreach (var process in running) process.Dispose(); }
+                if (File.Exists(exe) && TaskbarWindows.Launch(exe)) return true;
             }
             catch (Exception) { }
-            return OpenSettings("ms-settings:easeofaccess-closedcaptioning");
-        }
-
-        private static bool? ReadAirplaneMode()
-        {
-            try
-            {
-                using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\RadioManagement\SystemRadioState"))
-                {
-                    object value = key == null ? null : key.GetValue("");
-                    return value is int ? (bool?)((int)value == 1) : null;
-                }
-            }
-            catch (SecurityException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
-            catch (IOException) { return null; }
-        }
-
-        private static bool? ReadNightLightEnabled()
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate"))
-                {
-                    var data = key == null ? null : key.GetValue("Data") as byte[];
-                    if (data == null || data.Length < 25) return null;
-                    // Windows CloudStore Night Light state encodes 0x15 when active (2 bytes longer) vs 0x13 when inactive.
-                    return data[18] == 0x15 ? (bool?)true : (data[18] == 0x13 ? (bool?)false : null);
-                }
-            }
-            catch (SecurityException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
-            catch (IOException) { return null; }
+            return null;
         }
 
         private static bool? ReadHotspotEnabled()
@@ -562,22 +631,7 @@ namespace Widgates
             catch (Exception) { return null; }
         }
 
-        private static int? ReadNearSharePolicy()
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\CDP"))
-                {
-                    object value = key == null ? null : key.GetValue("NearShareChannelUserAuthzPolicy");
-                    return value is int ? (int?)((int)value) : null;
-                }
-            }
-            catch (SecurityException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
-            catch (IOException) { return null; }
-        }
-
-        private static bool IsLiveCaptionsRunning()
+        private static bool? IsLiveCaptionsRunning()
         {
             try
             {
@@ -586,10 +640,11 @@ namespace Widgates
                 foreach (var process in processes) process.Dispose();
                 return any;
             }
-            catch (Exception) { return false; }
+            catch (Exception) { return null; }
         }
 
-        private static Task<T> Complete<T>(Windows.Foundation.IAsyncOperation<T> operation, int deadline = 5000)
+        private static async Task<T> Complete<T>(Windows.Foundation.IAsyncOperation<T> operation, int deadline = 5000,
+            CancellationToken cancellation = default(CancellationToken))
         {
             var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             operation.Completed = (value, state) =>
@@ -597,15 +652,33 @@ namespace Widgates
                 try { completion.TrySetResult(value.GetResults()); }
                 catch (Exception error) { completion.TrySetException(error); }
             };
-            return OperationDeadline.Run(completion.Task, operation.Cancel, deadline);
+            using (cancellation.Register(() =>
+            {
+                completion.TrySetCanceled();
+                try { operation.Cancel(); } catch (COMException) { }
+            }))
+                return await OperationDeadline.Run(completion.Task, operation.Cancel, deadline, "Windows işlemi zamanında yanıt vermedi.");
         }
 
         private void QueueEdit(double value, bool audioLevel)
         {
             if (adjusting || closed || !IsVisible) return;
             int level = (int)Math.Round(value);
-            if (audioLevel) { pendingVolume = level; volumeValue.Text = "%" + level; }
-            else { pendingBrightness = level; brightnessValue.Text = "%" + level; }
+            if (audioLevel)
+            {
+                volumeEdit++;
+                pendingVolume = level;
+                pendingVolumeEndpoint = volumeEndpointId;
+                volumeValue.Text = "%" + level;
+                UpdateVolumeIcon(level / 100f, level == 0, true);
+            }
+            else
+            {
+                brightnessEdit++;
+                pendingBrightness = level;
+                brightnessValue.Text = "%" + level;
+                if (draggingBrightness) return;
+            }
             edits.Stop();
             edits.Start();
         }
@@ -616,22 +689,34 @@ namespace Widgates
             writing = true;
             try
             {
-                while (!closed && (pendingVolume.HasValue || pendingBrightness.HasValue))
+                while (!closed && (pendingVolume.HasValue || pendingBrightness.HasValue && !draggingBrightness))
                 {
                     int revision = generation;
-                    int? sound = pendingVolume, light = pendingBrightness;
-                    pendingVolume = pendingBrightness = null;
+                    int? sound = pendingVolume, light = draggingBrightness ? null : pendingBrightness;
+                    int soundEdit = volumeEdit, lightEdit = brightnessEdit;
+                    string soundEndpoint = pendingVolumeEndpoint;
+                    pendingVolume = null;
+                    if (light.HasValue) pendingBrightness = null;
                     if (sound.HasValue)
                     {
-                        var state = await audio.SetLevelAsync(sound.Value / 100f);
-                        if (!pendingVolume.HasValue) ApplyVolume(state, revision);
-                        if (onVolumeChanged != null) onVolumeChanged();
+                        volumeWrites++;
+                        try
+                        {
+                            var state = await audio.SetLevelAsync(sound.Value / 100f, soundEndpoint);
+                            if (soundEdit == volumeEdit)
+                            {
+                                if (Current(revision)) ApplyVolume(state, revision);
+                                else ReportVolume(state);
+                            }
+                        }
+                        finally { volumeWrites--; }
+                        if (volumeRefreshNeeded || !Current(revision)) RefreshVolumeAsync();
                     }
-                    if (light.HasValue)
+                    if (light.HasValue && lightEdit == brightnessEdit)
                     {
                         var result = await writeBrightness(light.Value);
                         if (Current(revision) && result.HasValue) confirmedBrightness = result;
-                        if (!pendingBrightness.HasValue)
+                        if (lightEdit == brightnessEdit)
                             ApplyBrightness(result ?? confirmedBrightness, revision, !result.HasValue);
                     }
                 }
@@ -644,10 +729,19 @@ namespace Widgates
             if (!volume.IsEnabled) return;
             // Cancel any queued slider edit so the debounce timer cannot immediately unmute.
             pendingVolume = null;
-            int revision = generation;
-            var state = await audio.ToggleMuteAsync();
-            ApplyVolume(state, revision);
-            if (onVolumeChanged != null) onVolumeChanged();
+            int revision = generation, edit = ++volumeEdit;
+            volumeWrites++;
+            try
+            {
+                var state = await audio.ToggleMuteAsync(volumeEndpointId);
+                if (edit == volumeEdit)
+                {
+                    if (Current(revision)) ApplyVolume(state, revision);
+                    else ReportVolume(state);
+                }
+            }
+            finally { volumeWrites--; }
+            if (volumeRefreshNeeded || !Current(revision)) RefreshVolumeAsync();
         }
 
         private static void AdjustOnWheel(Slider slider, MouseWheelEventArgs e, double step)
@@ -666,13 +760,29 @@ namespace Widgates
         {
             if (!Current(revision)) return;
             adjusting = true;
+            volumeEndpointId = state.EndpointId;
             volume.IsEnabled = state.Available;
             volume.Value = Math.Round(state.Level * 100);
             volumeValue.Text = state.Available ? (state.Muted ? "Sessiz" : "%" + volume.Value) : "—";
-            volumeIcon.Text = !state.Available || state.Muted || state.Level <= 0.005f ? "\uE74F"
-                : (state.Level < 0.34f ? "\uE993" : (state.Level < 0.67f ? "\uE994" : "\uE767"));
-            volumeIcon.Foreground = state.Available && !state.Muted ? ThemePalette.Accent : ThemePalette.Muted;
+            UpdateVolumeIcon(state.Level, state.Muted, state.Available);
             adjusting = false;
+            ReportVolume(state);
+        }
+
+        private void ReportVolume(VolumeState state)
+        {
+            if (onVolumeChanged == null || closed) return;
+            if (reportedVolume.HasValue && reportedVolume.Value.Available == state.Available
+                && reportedVolume.Value.Muted == state.Muted && Math.Abs(reportedVolume.Value.Level - state.Level) < 0.0001f) return;
+            reportedVolume = state;
+            onVolumeChanged(state);
+        }
+
+        private void UpdateVolumeIcon(float level, bool muted, bool available)
+        {
+            volumeIcon.Text = !available || muted || level <= 0.005f ? "\uE74F"
+                : (level < 0.34f ? "\uE993" : (level < 0.67f ? "\uE994" : "\uE767"));
+            volumeIcon.Foreground = available && !muted ? ThemePalette.Accent : ThemePalette.Muted;
         }
 
         private void ApplyBrightness(int? value, int revision, bool failedWrite = false)
@@ -688,48 +798,25 @@ namespace Widgates
             adjusting = false;
         }
 
-        private Task OpenSettings(string uri)
+        private void AddSettingsMenu(FrameworkElement target, string uri, string label = "Ayrıntılı ayarlar")
         {
-            if (TaskbarWindows.Launch(uri)) Dismiss();
-            return Task.CompletedTask;
-        }
-
-        private Button MediaButton(string label, string glyph, string command)
-        {
-            var button = SettingsWindow.Button(label, async () => { if (media != null) await media.CommandAsync(command); }, navigation: true);
-            button.Content = Glyph(glyph, 13);
-            button.Padding = new Thickness(7, 4, 7, 4);
-            button.ToolTip = label;
-            AutomationProperties.SetName(button, label);
-            return button;
-        }
-
-        private void UpdateMedia()
-        {
-            if (closed) return;
-            bool wasVisible = mediaCard.Visibility == Visibility.Visible;
-            bool hasMedia = media != null && media.Active != null && !string.IsNullOrWhiteSpace(media.Title);
-            mediaCard.Visibility = hasMedia ? Visibility.Visible : Visibility.Collapsed;
-            if (hasMedia)
+            var menu = new ContextMenu();
+            PopupTheme.ApplyMenu(menu);
+            menu.Opened += (_, __) => activeMenu = menu;
+            menu.Closed += (_, __) =>
             {
-                mediaSource.Text = MediaSourceNames.Friendly(media.Active.SourceAppUserModelId);
-                mediaTitle.Text = media.Title;
-                mediaArtist.Text = media.Artist;
-                mediaArtwork.Source = media.Thumbnail;
-                mediaArtwork.Visibility = media.Thumbnail == null ? Visibility.Collapsed : Visibility.Visible;
-                var controls = media.Playback == null ? null : media.Playback.Controls;
-                previous.IsEnabled = !media.Busy && controls != null && controls.IsPreviousEnabled;
-                next.IsEnabled = !media.Busy && controls != null && controls.IsNextEnabled;
-                play.IsEnabled = !media.Busy && controls != null && (controls.IsPlayPauseToggleEnabled
-                    || (media.IsPlaying ? controls.IsPauseEnabled : controls.IsPlayEnabled));
-                ((TextBlock)play.Content).Text = media.IsPlaying ? "\uE769" : "\uE768";
-            }
-            if (IsVisible && wasVisible != hasMedia) PositionPanel();
+                if (activeMenu == menu) activeMenu = null;
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(DismissAfterDeactivation));
+            };
+            menu.Items.Add(SettingsMenuItem(label, uri));
+            target.ContextMenu = menu;
         }
 
-        private static TextBlock MediaText(double size, Brush color)
+        private MenuItem SettingsMenuItem(string label, string uri)
         {
-            return new TextBlock { FontSize = size, Foreground = color, TextTrimming = TextTrimming.CharacterEllipsis };
+            var item = new MenuItem { Header = label, CommandParameter = uri };
+            item.Click += (_, __) => { if (TaskbarWindows.Launch((string)item.CommandParameter)) Dismiss(); };
+            return item;
         }
 
         private static void SetTileActive(Button tile, bool active)
@@ -737,17 +824,78 @@ namespace Widgates
             if (tile == null) return;
             tile.Background = active ? ThemePalette.AccentDark : ThemePalette.Card;
             tile.BorderBrush = active ? ThemePalette.Accent : ThemePalette.Stroke;
+            tile.Tag = active;
+            var body = tile.Content as StackPanel;
+            if (body != null && body.Children.Count > 0)
+            {
+                var header = body.Children[0] as DockPanel;
+                if (header != null)
+                    ((TextBlock)header.Children[header.Children.Count - 1]).Foreground = active ? ThemePalette.Accent : ThemePalette.Text;
+            }
         }
 
-        private static Button Tile(string label, string glyph, Func<Task> action, out TextBlock status)
+        private static Button QuickButton(string label, Action action, bool navigation = false, bool accentTile = false)
+        {
+            var button = SettingsWindow.Button(label, action, navigation: navigation, accentTile: accentTile);
+            button.SetResourceReference(FocusVisualStyleProperty, "RoundedFocusVisual");
+            return button;
+        }
+
+        private Button FooterButton(string label, string glyph, string uri)
+        {
+            var button = QuickButton(label, () => { if (TaskbarWindows.Launch(uri)) Dismiss(); }, navigation: true);
+            button.Content = Glyph(glyph, 14);
+            button.Width = 28; button.Height = 27; button.Padding = new Thickness(0);
+            button.ToolTip = label;
+            AutomationProperties.SetName(button, label);
+            DockPanel.SetDock(button, Dock.Right);
+            return button;
+        }
+
+        private Grid RadioTile(Button toggle, string label, Func<Task> showDetails)
+        {
+            var tile = new Grid { Margin = toggle.Margin };
+            toggle.Margin = new Thickness(0);
+            toggle.Padding = new Thickness(9, 6, 32, 6);
+            AutomationProperties.SetName(toggle, label);
+            AutomationProperties.SetHelpText(toggle, label + " aç veya kapat");
+            tile.Children.Add(toggle);
+            string detailLabel = label + " ayrıntıları";
+            var detailsButton = QuickButton(detailLabel, async () => { if (!editingTiles) await showDetails(); }, navigation: true);
+            detailsButton.Content = Glyph("\uE76C", 11);
+            detailsButton.Padding = new Thickness(0);
+            detailsButton.Width = 26;
+            detailsButton.Height = 32;
+            detailsButton.HorizontalAlignment = HorizontalAlignment.Right;
+            detailsButton.VerticalAlignment = VerticalAlignment.Center;
+            detailsButton.Margin = new Thickness(0, 0, 3, 0);
+            detailsButton.ToolTip = detailLabel;
+            AutomationProperties.SetName(detailsButton, detailLabel);
+            tile.Children.Add(detailsButton);
+            return tile;
+        }
+
+        private Button Tile(string label, string glyph, Func<Task> action, out TextBlock status, string settingsUri, bool opensDetails = false)
         {
             var body = new StackPanel();
-            body.Children.Add(Glyph(glyph, 19));
+            var header = new DockPanel();
+            if (opensDetails)
+            {
+                var arrow = Glyph("\uE76C", 10);
+                arrow.Foreground = ThemePalette.Muted;
+                arrow.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(arrow, Dock.Right);
+                header.Children.Add(arrow);
+            }
+            var icon = Glyph(glyph, 19);
+            icon.Foreground = ThemePalette.Text;
+            header.Children.Add(icon);
+            body.Children.Add(header);
             body.Children.Add(new TextBlock { Text = label, Foreground = ThemePalette.Text, FontSize = 12,
                 FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 5, 0, 1), TextTrimming = TextTrimming.CharacterEllipsis });
             status = new TextBlock { Foreground = ThemePalette.Muted, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
             body.Children.Add(status);
-            var button = SettingsWindow.Button(label, async () => await action());
+            var button = QuickButton(label, async () => { if (!editingTiles) await action(); }, accentTile: true);
             button.Content = body;
             button.Background = ThemePalette.Card;
             button.BorderBrush = ThemePalette.Stroke;
@@ -756,31 +904,47 @@ namespace Widgates
             button.MinHeight = 62;
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             AutomationProperties.SetName(button, label);
+            AddSettingsMenu(button, settingsUri);
             return button;
         }
 
         private DockPanel SliderRow(string label, string glyph, out Slider slider, out TextBlock value, out TextBlock iconGlyph,
-            Func<Task> buttonAction, Action details = null)
+            Func<Task> buttonAction, string settingsUri, Func<Task> details = null)
         {
             var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
             iconGlyph = Glyph(glyph, 15);
-            var button = SettingsWindow.Button(label, async () => await buttonAction(), navigation: true);
-            button.Content = iconGlyph; button.ToolTip = label;
-            button.Padding = new Thickness(0); button.Width = 28; button.Height = 27;
-            AutomationProperties.SetName(button, label);
-            DockPanel.SetDock(button, Dock.Left);
-            row.Children.Add(button);
+            AddSettingsMenu(row, settingsUri);
+            if (buttonAction != null)
+            {
+                var button = QuickButton(label, async () => await buttonAction(), navigation: true);
+                button.Content = iconGlyph; button.ToolTip = label;
+                button.Padding = new Thickness(0); button.Width = 28; button.Height = 27;
+                AutomationProperties.SetName(button, label);
+                AddSettingsMenu(button, settingsUri);
+                DockPanel.SetDock(button, Dock.Left);
+                row.Children.Add(button);
+            }
+            else
+            {
+                var icon = new Border { Width = 28, Height = 27, Child = iconGlyph,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                iconGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+                iconGlyph.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(icon, Dock.Left);
+                row.Children.Add(icon);
+            }
             if (details != null)
             {
-                var output = SettingsWindow.Button("Ses çıkışları", () => { Dismiss(); details(); }, navigation: true);
+                var output = QuickButton("Ses çıkışları", async () => await details(), navigation: true);
                 output.Content = Glyph("\uE9E9", 13);
                 output.Width = 27; output.Height = 27; output.Padding = new Thickness(0);
-                output.ToolTip = "Morf Ses Karıştırıcısı ve çıkışlar";
+                output.ToolTip = "Ses çıkışları";
                 AutomationProperties.SetName(output, "Ses çıkışları");
+                AddSettingsMenu(output, "ms-settings:sound");
                 DockPanel.SetDock(output, Dock.Right);
                 row.Children.Add(output);
             }
-            else if (showOutputButton)
+            else
             {
                 var space = new Border { Width = 27, IsHitTestVisible = false };
                 DockPanel.SetDock(space, Dock.Right);

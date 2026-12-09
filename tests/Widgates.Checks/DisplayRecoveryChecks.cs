@@ -20,7 +20,7 @@ namespace Widgates
         {
             Console.WriteLine("OS " + Environment.OSVersion.VersionString + "; synthetic display events and native window resizing; no OS display changes or media commands");
             var settings = new WidgetSettings { HideWhenIdle = false, HideInGames = false, HideInFullscreen = false,
-                AutoPauseOthers = false, Lightweight = LightweightMode.Always };
+                AutoPauseOthers = false, Lightweight = LightweightMode.Always, ShowPinButton = true };
             var widget = new IslandWindow(settings);
             try
             {

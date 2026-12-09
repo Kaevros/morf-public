@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 
 namespace Widgates
 {
@@ -29,10 +28,6 @@ namespace Widgates
             // the bound track identity prevents a later metadata update from reusing this toast.
             string body = message.Body ?? "";
             return string.IsNullOrWhiteSpace(artist) || body.IndexOf(artist, StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-        internal static string Detail(string artist, string album)
-        {
-            return string.Join(" · ", new[] { artist, album }.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase));
         }
     }
 }

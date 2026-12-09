@@ -92,9 +92,10 @@ namespace Widgates
                 new[] { firstStart, secondStart });
             Check(startLayout != null && startLayout.SequenceEqual(new[] { secondStart, firstStart }),
                 "Start pins follow the exported Windows order and do not duplicate entries");
-            Check(TaskbarNativeShell.MatchesQuickActionName("Gece ışığı, Kapalı", new[] { "Gece ışığı" })
-                && !TaskbarNativeShell.MatchesQuickActionName("Gece ışığı ayarları", new[] { "Gece ışığı" }),
-                "Native quick actions match a precise control label and avoid similar Settings links");
+            var tileOrder = QuickTileOrder.Read("bluetooth,wifi,bluetooth,obsolete");
+            Check(tileOrder.Take(3).SequenceEqual(new[] { "bluetooth", "wifi", "airplane" })
+                && tileOrder.Distinct().Count() == QuickTileOrder.Read(null).Length,
+                "Quick Settings keeps saved tile positions, dropping duplicates and obsolete IDs");
             Check(TaskbarQuickSettingsWindow.WheelValue(98, 120, 5) == 100
                 && TaskbarQuickSettingsWindow.WheelValue(15, -120, 2) == 13
                 && TaskbarQuickSettingsWindow.WheelValue(1, -120, 5) == 0,
@@ -131,6 +132,22 @@ namespace Widgates
             var dupConnected = new TaskbarWifi.Network { Adapter = adapterId, Data = new TaskbarWifi.AvailableNetwork { Ssid = ssid, Signal = 78, Flags = 3 } };
             var dupBeacon = new TaskbarWifi.Network { Adapter = adapterId, Data = new TaskbarWifi.AvailableNetwork { Ssid = ssid, Signal = 92, Flags = 0 } };
             var dedupedWifi = TaskbarWifi.Deduplicate(new[] { dupBeacon, dupConnected });
+            var securedTwin = new TaskbarWifi.Network { Adapter = adapterId, Data = new TaskbarWifi.AvailableNetwork
+                { Ssid = ssid, Secure = true, Auth = 7, Cipher = 4 } };
+            Check(TaskbarWifi.Deduplicate(new[] { dupBeacon, securedTwin }).Count == 2,
+                "Wi-Fi keeps open and secured networks with the same SSID distinct");
+            var unknownByteA = new TaskbarWifi.Network { Adapter = adapterId, Data = new TaskbarWifi.AvailableNetwork
+                { Ssid = new TaskbarWifi.Ssid { Bytes = new byte[] { 0xFF }, Length = 1 } } };
+            var unknownByteB = new TaskbarWifi.Network { Adapter = adapterId, Data = new TaskbarWifi.AvailableNetwork
+                { Ssid = new TaskbarWifi.Ssid { Bytes = new byte[] { 0xFE }, Length = 1 } } };
+            Check(unknownByteA.Name == unknownByteB.Name && TaskbarWifi.Deduplicate(new[] { unknownByteA, unknownByteB }).Count == 2,
+                "Wi-Fi distinguishes raw SSIDs that decode to the same display text");
+            string manualProfile = TaskbarWifi.ProtectedNetworkProfile(securedTwin, "example<&", false);
+            string autoProfile = TaskbarWifi.ProtectedNetworkProfile(securedTwin, "example<&", true);
+            Check(manualProfile.Contains("<connectionMode>manual</connectionMode>")
+                && autoProfile.Contains("<connectionMode>auto</connectionMode>")
+                && manualProfile.Contains("<keyMaterial>example&lt;&amp;</keyMaterial>"),
+                "Wi-Fi profile XML escapes credentials and selects the requested connection mode");
             Check(dedupedWifi.Count == 1 && dedupedWifi[0].IsConnected,
                 "Wi-Fi list deduplicates identical SSIDs on the same adapter and preserves the connected entry");
 
@@ -160,6 +177,19 @@ namespace Widgates
                 Check(hint.CustomPopupPlacementCallback(new Size(100, 22), new Size(20, 33), new Point())[0].Point == new Point(-40, -30),
                     "Taskbar tooltips are horizontally centered and separated from their anchor");
                 Check(!TaskbarWindows.Activate(new TaskbarEntry()), "A stale taskbar window is rejected without trying to activate it");
+                var trayBtn = (Button)typeof(TaskbarIslandWindow).GetField("trayOverflowButton", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(island);
+                var trayReqField = typeof(TaskbarIslandWindow).GetField("trayRequest", BindingFlags.Instance | BindingFlags.NonPublic);
+                using (var activeTrayRequest = new System.Threading.CancellationTokenSource())
+                {
+                    trayReqField.SetValue(island, activeTrayRequest);
+                    try
+                    {
+                        trayBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Check(!activeTrayRequest.IsCancellationRequested && ReferenceEquals(trayReqField.GetValue(island), activeTrayRequest),
+                            "Repeated hidden-icon clicks let an in-flight Explorer tray read finish instead of cancelling it");
+                    }
+                    finally { trayReqField.SetValue(island, null); }
+                }
             }
             finally { island.Close(); }
         }
@@ -202,10 +232,29 @@ namespace Widgates
                 }
                 finally { subscription.Release(); }
                 await VerifyHiddenStatusAsync(island, output);
+                await VerifyNetworkRefreshAsync();
                 island.SetAvailable(false);
                 Check(!island.IsVisible, "Taskbar suppression hides the isolated WPF window");
                 VerifyWindowsTaskbarStatus();
                 VerifyDesktopThumbnail();
+                island.SetAvailable(true);
+                island.RevealFromShortcut();
+                Check(island.IsVisible, "The tray click fixture reveals the smart-hidden taskbar before pressing its button");
+                var trayButton = Descendants(island).OfType<Button>().Single(button => Equals(button.ToolTip, "Gizli simgeleri göster")
+                    || AutomationProperties.GetName(button) == "Gizli simgeleri göster");
+                trayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var fields = BindingFlags.Instance | BindingFlags.NonPublic;
+                var request = typeof(TaskbarIslandWindow).GetField("trayRequest", fields);
+                for (int attempt = 0; attempt < 100 && request.GetValue(island) != null; attempt++) await Task.Delay(50);
+                var panel = (TaskbarTrayWindow)typeof(TaskbarIslandWindow).GetField("trayPanel", fields).GetValue(island);
+                Check(request.GetValue(island) == null && island.IsVisible && panel != null && panel.IsVisible,
+                    "Clicking hidden icons completes the normal tray flow with the Morf bar and icon panel visible"
+                    + " (request=" + (request.GetValue(island) != null) + ", bar=" + island.IsVisible
+                    + ", panel=" + (panel == null ? "none" : panel.IsVisible.ToString()) + ", fullscreen=" + typeof(TaskbarIslandWindow).GetProperty("InFullscreen", fields).GetValue(island, null)
+                    + ", closed=" + typeof(TaskbarIslandWindow).GetField("closed", fields).GetValue(island)
+                    + ", tracker=" + (typeof(TaskbarIslandWindow).GetField("tracker", fields).GetValue(island) != null) + ")");
+                Capture(panel, Path.Combine(output, "live-hidden-tray.png"));
+                panel.Dismiss();
             }
             finally { island.Close(); }
         }
@@ -220,6 +269,17 @@ namespace Widgates
             island.ApplySurface(settings);
             var foreground = GetForegroundWindow();
             overlap.SetValue(island, true);
+            var requestField = type.GetField("trayRequest", fields);
+            using (var request = new System.Threading.CancellationTokenSource())
+            {
+                requestField.SetValue(island, request);
+                try
+                {
+                    visibility.Invoke(island, null);
+                    Check(island.IsVisible, "Smart hide keeps the tray anchor visible while Explorer is reading hidden icons");
+                }
+                finally { requestField.SetValue(island, null); }
+            }
             visibility.Invoke(island, null);
             var summary = (TaskbarStatusWindow)type.GetField("statusPeek", fields).GetValue(island);
             Check(!island.IsVisible && summary != null && summary.IsVisible && GetForegroundWindow() == foreground,
@@ -237,11 +297,20 @@ namespace Widgates
             var wifi = (System.Windows.Shapes.Path[])summaryType.GetField("statusWifiBars", fields).GetValue(summary);
             var battery = (System.Windows.Shapes.Path)summaryType.GetField("statusPower", fields).GetValue(summary);
             Check(wifi.Count(bar => bar.Opacity == 1) == 2 && wifi.All(bar => bar.IsVisible),
-                "The summary shows two highlighted Wi-Fi arcs for a two-bar signal");
+                "The summary shows two highlighted Wi-Fi arcs for a two-bar signal (lit "
+                + wifi.Count(bar => bar.Opacity == 1) + ", visible " + wifi.Count(bar => bar.IsVisible)
+                + ", summary active " + summary.Active + ", bar visible " + island.IsVisible
+                + ", foreground overlap " + overlap.GetValue(island) + ")");
             double center = clock.TranslatePoint(new Point(clock.ActualWidth / 2, 0), surface).X;
             Check(Math.Abs(center - surface.ActualWidth / 2) <= 1 && surface.Background == null && surface.Children.Count == 3,
                 "Three separate status items share no background and the clock is centered");
-            summaryType.GetMethod("UpdateHiddenBatteryNumber", fields).Invoke(summary, new object[] { "82" });
+            var updateBattery = summaryType.GetMethod("UpdateHiddenBatteryNumber", fields);
+            updateBattery.Invoke(summary, new object[] { "82", true });
+            var chargingLabel = (GeometryGroup)battery.Data;
+            Check(chargingLabel.Children.Count == 2 && chargingLabel.Children[0].Bounds.Right < chargingLabel.Children[1].Bounds.Left
+                && Math.Abs(chargingLabel.Bounds.Left + chargingLabel.Bounds.Width / 2 - 13) < 0.01,
+                "The plugged-in battery keeps its digits and centers them with the lightning symbol");
+            updateBattery.Invoke(summary, new object[] { "82", false });
             var ink = battery.Data.Bounds;
             Check(Math.Abs(ink.Left + ink.Width / 2 - 13) < 0.01 && Math.Abs(ink.Top + ink.Height / 2 - 8) < 0.01,
                 "The visible battery digits are optically centered in the battery outline");
@@ -260,6 +329,31 @@ namespace Widgates
             island.SetAvailable(true, true);
             Check(!summary.IsVisible && !island.IsVisible, "True fullscreen immediately hides both the summary and the bar");
             island.SetAvailable(true, false);
+        }
+
+        private static Task VerifyNetworkRefreshAsync()
+        {
+            var oldWifi = new TaskCompletionSource<TaskbarNetwork>();
+            var ethernet = new TaskCompletionSource<TaskbarNetwork>();
+            int reads = 0;
+            var summary = new TaskbarStatusWindow(() => ++reads == 1 ? oldWifi.Task : ethernet.Task);
+            try
+            {
+                var anchor = new Rect(20, 100, 200, 32);
+                summary.Present(anchor, 1);
+                summary.Dismiss();
+                summary.Present(anchor, 1);
+
+                oldWifi.SetResult(new TaskbarNetwork { Wifi = true, Online = true, Bars = 2 });
+                var connection = (FrameworkElement)typeof(TaskbarStatusWindow)
+                    .GetField("statusConnection", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(summary);
+                Check(reads == 2 && !AutomationProperties.GetName(connection).StartsWith("Wi-Fi", StringComparison.Ordinal),
+                    "A previous summary session cannot show stale Wi-Fi after the device changed");
+                ethernet.SetResult(new TaskbarNetwork { Ethernet = true, Online = true });
+                Check(AutomationProperties.GetName(connection) == "Ethernet", "The reopened summary shows the new Ethernet connection");
+            }
+            finally { summary.Close(); }
+            return Task.CompletedTask;
         }
 
         private static async Task VerifyHiddenStatusContrastAsync(TaskbarStatusWindow summary)
@@ -484,12 +578,13 @@ namespace Widgates
                 .SetValue(listener, new[] { sample });
             var start = new TaskbarStartMenuWindow(() => fixtures, _ => { }, () => { }, _ => Task.FromResult(liveStart ?? fixtures));
             int requestedBrightness = -1;
+            string orderPath = Path.Combine(output, "quick-settings-order.settings");
             var quick = new TaskbarQuickSettingsWindow(() => null, openMixer: () => { }, readBrightness: () => Task.FromResult<int?>(5),
                 writeBrightness: value =>
                 {
                     requestedBrightness = value;
                     return Task.FromResult<int?>(value > 0 ? (int?)value : null);
-                });
+                }, saveTileOrder: () => settings.Save(orderPath));
             var calendar = new TaskbarCalendarWindow(listener, null);
             var tray = new TaskbarTrayWindow();
             try
@@ -523,18 +618,69 @@ namespace Widgates
                 start.Dismiss();
                 quick.ApplySurface(settings); await quick.ToggleAt(end); quick.UpdateLayout();
                 Check(quick.IsVisible && Descendants(quick).OfType<TextBlock>().Any(label => label.Text == "Bluetooth"), "Morf Quick Settings renders hardware controls");
+                Check(!Descendants(quick).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Oynat veya duraklat"),
+                    "Quick Settings keeps media controls in the island");
                 Capture(quick, Path.Combine(output, "quick-settings.png"));
-                var tiles = Descendants(quick).OfType<ScrollViewer>().Single(view => AutomationProperties.GetAutomationId(view) == "MorfQuickTiles");
-                var tileButtons = Descendants(tiles).OfType<Button>().ToArray();
+                var tileScroll = Descendants(quick).OfType<ScrollViewer>().Single(view => AutomationProperties.GetAutomationId(view) == "MorfQuickTiles");
+                var tileGrid = Descendants(tileScroll).OfType<Grid>().Single(grid => AutomationProperties.GetAutomationId(grid) == "MorfQuickTileGrid");
+                var tileButtons = tileGrid.Children.Cast<UIElement>().Select(element => element as Button
+                    ?? ((Grid)element).Children.OfType<Button>().First()).ToArray();
                 var names = new[] { "Wi-Fi", "Bluetooth", "Uçak modu", "Enerji tasarrufu", "Gece ışığı", "Yayınla", "Yansıt",
-                    "Mobil etkin alan", "Yakın paylaşım", "Erişilebilirlik", "Canlı alt yazı" };
+                    "Mobil etkin nokta", "Yakın paylaşım", "Erişilebilirlik", "Canlı alt yazı" };
                 if (Environment.OSVersion.Version.Build >= 26100) names = names.Concat(new[] { "Renk profili" }).ToArray();
-                var tileGrid = (Grid)tiles.Content;
-                var lastRow = tileButtons.Where(button => Grid.GetRow(button) == tileGrid.RowDefinitions.Count - 1).ToArray();
+                var lastRow = tileGrid.Children.Cast<UIElement>().Where(tile => Grid.GetRow(tile) == tileGrid.RowDefinitions.Count - 1).ToArray();
                 Check(tileButtons.Select(AutomationProperties.GetName).SequenceEqual(names)
                     && Grid.GetColumn(lastRow[0]) == tileGrid.ColumnDefinitions.Count - Grid.GetColumn(lastRow.Last()) - 2
-                    && (quick.MaxHeight < 470 || tiles.ScrollableHeight == 0),
+                    && tileButtons.All(button => button.FocusVisualStyle != null)
+                    && (quick.MaxHeight < 470 || tileScroll.ScrollableHeight == 0),
                     "Quick Settings shows the platform's control order and centers the last row");
+                Check(!Descendants(tileScroll).OfType<ScrollViewer>().Any(view => AutomationProperties.GetAutomationId(view) == "MorfQuickDetailList"),
+                    "Quick Settings has a single overview viewport outside the details list");
+                Check(Descendants(quick).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Odak ayarları")
+                    && Descendants(quick).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Windows Ayarları"),
+                    "Focus and Windows Settings shortcuts remain visible without a battery");
+                var wifiTile = tileButtons.Single(button => AutomationProperties.GetName(button) == "Wi-Fi");
+                var bluetoothTile = tileButtons.Single(button => AutomationProperties.GetName(button) == "Bluetooth");
+                foreach (var radio in new[] { wifiTile, bluetoothTile })
+                {
+                    var card = (Grid)radio.Parent;
+                    var arrow = card.Children.OfType<Button>().Last();
+                    Check(radio.Margin == new Thickness(0) && card.ColumnDefinitions.Count == 0
+                        && Math.Abs(radio.ActualWidth - card.ActualWidth) < 1 && arrow.Background == Brushes.Transparent,
+                        "The radio toggle and details arrow share a single full-width tile");
+                }
+                Check(Equals(wifiTile.ContextMenu.Items.OfType<MenuItem>().Single().CommandParameter, "ms-settings:network-wifi")
+                    && Equals(bluetoothTile.ContextMenu.Items.OfType<MenuItem>().Single().CommandParameter, "ms-settings:bluetooth")
+                    && tileButtons.All(button => button.ContextMenu != null),
+                    "Quick Settings tiles route advanced settings through their context menus");
+                bluetoothTile.ContextMenu.PlacementTarget = bluetoothTile;
+                bluetoothTile.ContextMenu.IsOpen = true;
+                await Task.Delay(60);
+                Check(quick.IsVisible && bluetoothTile.ContextMenu.IsOpen,
+                    "Opening a tile context menu keeps Morf Quick Settings visible");
+                bluetoothTile.ContextMenu.IsOpen = false;
+                var edit = Descendants(quick).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Kartları düzenle");
+                edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var tileType = typeof(TaskbarQuickSettingsWindow);
+                const BindingFlags tileFlags = BindingFlags.Instance | BindingFlags.NonPublic;
+                tileType.GetMethod("MoveTile", tileFlags).Invoke(quick, new object[] { 0, 2 });
+                Check(AutomationProperties.GetAutomationId(tileGrid.Children[2]) == "wifi"
+                    && WidgetSettings.Load(orderPath).TaskbarQuickTileOrder.StartsWith("bluetooth,airplane,wifi,", StringComparison.Ordinal),
+                    "Reordering a Quick Settings tile updates the grid and persists its ID order");
+                quick.UpdateLayout();
+                Capture(quick, Path.Combine(output, "quick-settings-edit.png"));
+                edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                quick.ApplySurface(WidgetSettings.Load(orderPath));
+                Check(AutomationProperties.GetAutomationId(tileGrid.Children[2]) == "wifi",
+                    "Refreshing Quick Settings restores the saved tile positions");
+                var energy = tileButtons.Single(button => AutomationProperties.GetName(button) == "Enerji tasarrufu");
+                energy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                quick.UpdateLayout();
+                Check(quick.IsVisible && Descendants(quick).OfType<Button>().Any(button => button.IsVisible
+                    && AutomationProperties.GetName(button).StartsWith("Enerji tasarrufu ayarlarını aç", StringComparison.Ordinal)),
+                    "Energy Saver opens a Morf status view without opening or invoking the Windows flyout");
+                Descendants(quick).OfType<Button>().Single(button => button.IsVisible && AutomationProperties.GetName(button) == "Hızlı Ayarlar'a dön")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var brightness = Descendants(quick).OfType<Slider>().Single(slider => AutomationProperties.GetName(slider) == "Dahili ekran parlaklığı");
                 var sound = Descendants(quick).OfType<Slider>().Single(slider => AutomationProperties.GetName(slider) == "Sistem sesi");
                 Check(Math.Abs(brightness.ActualWidth - sound.ActualWidth) < 1
@@ -548,28 +694,70 @@ namespace Widgates
                 await Task.Delay(300);
                 Check(requestedBrightness == 10 && brightness.IsEnabled && brightness.Value == 10,
                     "Brightness accepts a new adjustment after a rejected zero");
-                Descendants(quick).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Bluetooth")
+                var brightnessThumb = Descendants(brightness).OfType<System.Windows.Controls.Primitives.Thumb>().Single();
+                brightnessThumb.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0)
+                    { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragStartedEvent });
+                brightness.Value = 15;
+                brightness.Value = 35;
+                await Task.Delay(250);
+                Check(requestedBrightness == 10, "Dragging the brightness thumb does not write intermediate WMI levels");
+                brightnessThumb.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false)
+                    { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
+                Check(requestedBrightness == 35 && brightness.Value == 35, "Releasing the brightness thumb applies the latest level");
+                var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var quickType = typeof(TaskbarQuickSettingsWindow);
+                var deviceAction = quickType.GetField("deviceAction", flags);
+                deviceAction.SetValue(quick, true);
+                Descendants(quick).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Ses çıkışları")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (int attempt = 0; attempt < 20 && !Descendants(quick).OfType<Button>().Any(button => button.IsVisible
+                    && AutomationProperties.GetName(button) == "Morf Ses Karıştırıcısı"); attempt++)
+                    await Task.Delay(25);
+                Check(quick.IsVisible && Descendants(quick).OfType<Button>().Any(button => button.IsVisible
+                    && AutomationProperties.GetName(button) == "Morf Ses Karıştırıcısı"),
+                    "Quick Settings can show audio outputs and the mixer link while a previous detail action finishes");
+                deviceAction.SetValue(quick, false);
+                Descendants(quick).OfType<Button>().Single(button => button.IsVisible && AutomationProperties.GetName(button) == "Hızlı Ayarlar'a dön")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Descendants(tileGrid).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Bluetooth ayrıntıları")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 quick.UpdateLayout();
-                Check(Descendants(quick).OfType<CheckBox>().Any(toggle => toggle.IsVisible
-                    && AutomationProperties.GetName(toggle) == "Bluetooth aç veya kapat"),
+                var toggle = Descendants(quick).OfType<CheckBox>().Single(item => item.IsVisible
+                    && AutomationProperties.GetName(item) == "Bluetooth aç veya kapat");
+                var list = Descendants(quick).OfType<ScrollViewer>().Single(view => AutomationProperties.GetAutomationId(view) == "MorfQuickDetailList");
+                Check(!Descendants(list).Contains(toggle) && list.MaxHeight <= 330
+                    && !Descendants(quick).OfType<Button>().Any(button => button.IsVisible && Equals(button.Content, "Windows Bluetooth Ayarları")),
                     "Clicking the Bluetooth tile opens its detail view with the radio switch inside");
+                Capture(quick, Path.Combine(output, "quick-settings-bluetooth.png"));
+                Descendants(quick).OfType<Button>().Single(button => button.IsVisible && AutomationProperties.GetName(button) == "Hızlı Ayarlar'a dön")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Descendants(tileGrid).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Wi-Fi ayrıntıları")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                quick.UpdateLayout();
+                Check(Descendants(quick).OfType<CheckBox>().Any(item => item.IsVisible && AutomationProperties.GetName(item) == "Wi-Fi aç veya kapat")
+                    && !Descendants(quick).OfType<Button>().Any(button => button.IsVisible && Equals(button.Content, "Windows Wi-Fi Ayarları")),
+                    "The Wi-Fi tile opens the Morf panel without an inline Windows settings link");
                 Descendants(quick).OfType<Button>().Single(button => button.IsVisible && AutomationProperties.GetName(button) == "Hızlı Ayarlar'a dön")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Descendants(quick).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Yayınla")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 quick.UpdateLayout();
                 Check(Descendants(quick).OfType<TextBlock>().Any(label => label.IsVisible && label.Text == "Ekran paylaşımı")
-                    && Descendants(quick).OfType<Button>().Any(button => button.IsVisible && Equals(button.Content, "Kablosuz ekran seç (Win+K)")),
-                    "Screen sharing opens an in-panel view with display modes and the Windows receiver picker");
+                    && Descendants(quick).OfType<Button>().Any(button => button.IsVisible && AutomationProperties.GetName(button) == "Kablosuz ekran seç")
+                    && !Descendants(quick).OfType<Button>().Any(button => button.IsVisible && AutomationProperties.GetName(button).StartsWith("Yalnızca bilgisayar ekranı")),
+                    "Screen sharing exposes the Windows receiver picker while display modes stay in Project");
                 Capture(quick, Path.Combine(output, "quick-settings-display.png"));
                 Descendants(quick).OfType<Button>().Single(button => button.IsVisible && AutomationProperties.GetName(button) == "Hızlı Ayarlar'a dön")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Descendants(quick).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Yansıt")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (int attempt = 0; attempt < 20 && !Descendants(quick).OfType<Button>().Any(button => button.IsVisible
+                    && AutomationProperties.GetName(button).StartsWith("Yalnızca bilgisayar ekranı")); attempt++)
+                    await Task.Delay(25);
                 quick.UpdateLayout();
                 Check(Descendants(quick).OfType<TextBlock>().Any(label => label.IsVisible && label.Text == "Ekran modu")
-                    && Descendants(quick).OfType<Button>().Any(button => button.IsVisible && Equals(button.Content, "Windows Ekran Ayarları")),
+                    && Descendants(quick).OfType<Button>().Any(button => button.IsVisible && AutomationProperties.GetName(button).StartsWith("Yalnızca bilgisayar ekranı"))
+                    && !Descendants(quick).OfType<Button>().Any(button => button.IsVisible && Equals(button.Content, "Windows Ekran Ayarları")),
                     "Project tile opens its own Display Mode view separately from Cast");
                 Descendants(quick).OfType<Button>().Single(button => button.IsVisible && AutomationProperties.GetName(button) == "Hızlı Ayarlar'a dön")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -586,10 +774,31 @@ namespace Widgates
                     Descendants(quick).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Renk profili")
                         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     quick.UpdateLayout();
-                    Check(Descendants(quick).OfType<TextBlock>().Any(label => label.IsVisible && label.Text == "Sonraki renk profiline geç"),
-                        "Color Profile opens its Morf control without changing the active profile");
+                    Check(Descendants(quick).OfType<TextBlock>().Any(label => label.IsVisible && label.Text == "Renk profili ayarlarını aç"),
+                        "Color Profile shows its explicit Settings action without changing the active profile");
                 }
+                Check(quickType.GetField("volumeWatch", flags).GetValue(quick) != null,
+                    "Quick Settings holds its Core Audio watch only within the visible session");
+                var otherWindow = new Window { Width = 80, Height = 50, ShowInTaskbar = false };
+                try
+                {
+                    quick.Activate();
+                    deviceAction.SetValue(quick, true);
+                    otherWindow.Show();
+                    if (!quick.IsActive && otherWindow.IsActive)
+                    {
+                        await Task.Delay(35);
+                        Check(quick.IsVisible, "Deactivation lets an in-progress device action finish");
+                        deviceAction.SetValue(quick, false);
+                        quickType.GetMethod("DismissAfterDeactivation", flags).Invoke(quick, null);
+                        Check(!quick.IsVisible, "Quick Settings dismisses after the action when Windows focus moved elsewhere");
+                    }
+                    else Console.WriteLine("UNVERIFIED Quick Settings deactivation (desktop did not grant activation)");
+                }
+                finally { deviceAction.SetValue(quick, false); otherWindow.Close(); }
                 quick.Dismiss();
+                Check(quickType.GetField("volumeWatch", flags).GetValue(quick) == null,
+                    "Closing Quick Settings immediately detaches the volume watch from the panel");
                 calendar.ApplySurface(settings); calendar.ToggleAt(end); calendar.UpdateLayout();
                 var text = Descendants(calendar).OfType<TextBlock>().Select(label => label.Text).ToArray();
                 Check(text.Contains("Yeni bildirim") && !text.Contains("Test private title") && !text.Contains("Test private body"),
@@ -667,6 +876,21 @@ namespace Widgates
                 Check(TaskbarNativeShell.IsTrayCellVisible(handle, first)
                     && !TaskbarNativeShell.IsTrayCellVisible(handle, new Rect(bounds.Right + 2, bounds.Top, cellWidth, bounds.Height)),
                     "Tray pixels are accepted only where the target window owns the icon cell");
+                var occluder = new Window { Width = host.Width, Height = host.Height, Left = host.Left, Top = host.Top,
+                    ShowInTaskbar = false, ShowActivated = false, Topmost = true, WindowStyle = WindowStyle.None,
+                    WindowStartupLocation = WindowStartupLocation.Manual, Background = Brushes.Black };
+                try
+                {
+                    occluder.Show();
+                    SetWindowPos(new WindowInteropHelper(occluder).Handle, new IntPtr(-1), (int)bounds.Left, (int)bounds.Top,
+                        (int)bounds.Width, (int)bounds.Height, 0x0010);
+                    Check(!TaskbarNativeShell.IsTrayCellVisible(handle, first), "Another topmost window can cover the tray icon cells");
+                    var foreground = GetForegroundWindow();
+                    Check(TaskbarNativeShell.ShowOverflowForCapture(handle, bounds, false)
+                        && TaskbarNativeShell.IsTrayCellVisible(handle, first) && GetForegroundWindow() == foreground,
+                        "Tray capture raises a covered overflow without taking foreground focus");
+                }
+                finally { occluder.Close(); }
                 var icons = Enumerable.Range(0, 2).Select(index => TaskbarNativeShell.CropTrayIcon(pixels, (int)bounds.Width * 4,
                     (int)bounds.Height, new Rect(cellWidth * index, 0, cellWidth, bounds.Height))).ToArray();
                 Check(icons.All(icon => icon != null && icon.IsFrozen), "Neighboring tray cells yield distinct renderable icon images");

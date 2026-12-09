@@ -8,22 +8,22 @@ namespace Widgates
         internal const string RestoreNotice = "Windows görev çubuğunun geri döndüğü doğrulanamadı. Morf sonraki açılışta tekrar deneyecek.";
         private readonly TaskbarAutoHideSession autoHide = new TaskbarAutoHideSession();
         private readonly Action openSettings, openMixer, onSystemVolumeChanged;
+        private readonly Func<bool> saveQuickTileOrder;
         private readonly AppNotificationListener notifications;
         private readonly Func<AppMessage, Task<string>> openNotification;
-        private readonly MediaController media;
         private TaskbarIslandWindow window;
         private WindowsTaskbarStatus windowsStatus;
         private string notice;
 
         internal TaskbarIslandFeature(Action openSettings, Action openMixer, AppNotificationListener notifications,
-            Func<AppMessage, Task<string>> openNotification, MediaController media, Action onSystemVolumeChanged = null)
+            Func<AppMessage, Task<string>> openNotification, Action onSystemVolumeChanged = null, Func<bool> saveQuickTileOrder = null)
         {
             this.openSettings = openSettings;
             this.openMixer = openMixer;
             this.notifications = notifications;
             this.openNotification = openNotification;
-            this.media = media;
             this.onSystemVolumeChanged = onSystemVolumeChanged;
+            this.saveQuickTileOrder = saveQuickTileOrder;
         }
 
         internal bool Enabled { get { return window != null; } }
@@ -35,7 +35,7 @@ namespace Widgates
             if (!Enabled)
                 window = new TaskbarIslandWindow(openSettings, openMixer, SetReplacement,
                     autoHide.RevealTray, autoHide.FinishTrayReveal, notifications: notifications,
-                    openNotification: openNotification, media: media, onSystemVolumeChanged: onSystemVolumeChanged);
+                    openNotification: openNotification, onSystemVolumeChanged: onSystemVolumeChanged, saveQuickTileOrder: saveQuickTileOrder);
             ApplySurface(settings);
             SetAvailable(available, fullscreen);
             return notice ?? "";

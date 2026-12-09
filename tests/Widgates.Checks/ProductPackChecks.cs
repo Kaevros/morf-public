@@ -52,6 +52,24 @@ namespace Widgates
             queue.Write(data, 48); Check(queue.Count == 32 && queue.Read(read, 32) == 32 && read.SequenceEqual(data.Skip(16)), "Audio queues bound latency by retaining only the newest whole stereo frames");
             queue.Read(read, 32); Check(read.All(x => x == 0) && queue.Count == 0, "Audio underruns return silence instead of repeating stale samples");
             Check(!AudioMirror.ValidTargets("a", new[] { "A" }) && !AudioMirror.ValidTargets("a", new[] { "b", "b" }) && AudioMirror.ValidTargets("a", new[] { "b", "c" }), "Audio mirroring rejects feedback paths and duplicate targets");
+            using (var mirror = new AudioMirror())
+            {
+                mirror.SetSourceLevel(0.46f, false);
+                Check(mirror.HasSourceLevel && mirror.GetLevel("a") == 0.46f && mirror.GetLevel("b") == 0.46f,
+                    "New mirrored outputs inherit the active endpoint level");
+                mirror.SetLevel("a", 0.32f);
+                mirror.SetSourceLevel(0.61f, false);
+                Check(mirror.GetLevel("a") == 0.32f && mirror.GetLevel("b") == 0.61f,
+                    "Only untouched mirrored outputs follow a later master volume change");
+                mirror.ResetLevel("a");
+                Check(mirror.GetLevel("a") == 0.61f, "Reselecting an output uses the current main level");
+                mirror.SetLevel("b", 0.28f);
+                mirror.ResetLevels();
+                Check(!mirror.HasSourceLevel, "Turning off sharing forgets overrides and invalidates the source snapshot");
+                mirror.SetSourceLevel(0.54f, false);
+                Check(mirror.GetLevel("a") == 0.54f && mirror.GetLevel("b") == 0.54f,
+                    "A fresh sharing session starts every output at the current master level");
+            }
             using (var peek = new AppMessagePeek(System.Windows.Threading.Dispatcher.CurrentDispatcher))
             {
                 var now = DateTimeOffset.UtcNow;
@@ -68,10 +86,10 @@ namespace Widgates
             Console.WriteLine("OS " + Environment.OSVersion.VersionString + (visualOnly
                 ? "; synthetic mixer and player UI; no audio capture or volume writes"
                 : "; synthetic mixer UI plus this test process's silent Windows audio session; no user audio volume writes"));
-            var mirror = new AudioMirror(); var device = new AudioDevice { Id = "test-device", Name = "Hoparlör / Kulaklık", Default = true };
+            var device = new AudioDevice { Id = "test-device", Name = "Hoparlör / Kulaklık", Default = true };
             var entries = Enumerable.Range(0, 7).Select(i => new MixerChannel { DeviceId = device.Id, Master = i == 0, InstanceId = "test-" + i,
                 Name = new[] { "Ana ses", "Spotify", "Apple Music", "Chrome", "Discord", "Windows sesleri", "Uzun uygulama adı" }[i], State = new VolumeState { Available = true, Level = 0.35f + i * 0.06f } }).ToArray();
-            var window = new AudioMixerWindow(mirror, () => new[] { device, new AudioDevice { Id = "second", Name = "Bluetooth kulaklık" } }, id => entries,
+            var window = new AudioMixerWindow(() => new[] { device, new AudioDevice { Id = "second", Name = "Bluetooth kulaklık" } }, id => entries,
                 (channel, level, muted) => new VolumeState { Available = true, Level = level ?? channel.State.Level, Muted = muted ?? channel.State.Muted });
             try
             {
@@ -104,8 +122,12 @@ namespace Widgates
                 Check(Descendants(stack).OfType<Slider>().Contains(oldSlider) && oldSlider.IsKeyboardFocusWithin && Math.Abs(scroller.HorizontalOffset - offset) < 1,
                     "Mixer refresh preserves slider identity, keyboard focus and horizontal position");
             }
-            finally { window.Close(); mirror.Dispose(); }
+            finally { window.Close(); }
+            await AudioOutputsAsync(output);
             if (visualOnly) { await PlayerVisualAsync(output); await SettingsVisualAsync(output); QuickSettingsVisual(output); return; }
+            var devices = await Task.Run(() => AudioDevices.List());
+            if (devices.Length > 1) { await AudioMirror.ProbeAsync(devices[0].Id, devices[1].Id); Check(true, "WASAPI initializes loopback, an extra render stream and stream-local volume without starting playback or capture"); }
+            else Console.WriteLine("UNVERIFIED Two-output native format probe: only one output device is connected");
             var prefs = new WidgetSettings { WindowsNotifications = true }; int saves = 0;
             var choices = new[] { new SourceChoice { Id = "Chat.Test!App", Name = "Sohbet" }, new SourceChoice { Id = "Music.Test!App", Name = "Müzik" } };
             var dialog = new SettingsWindow(prefs, new SettingsActions { Apply = _ => saves++, NotificationSources = () => choices, MediaSources = () => choices,
@@ -130,7 +152,7 @@ namespace Widgates
                 Render(dialog, Path.Combine(output, "media-rules-Dark.png"));
             }
             finally { dialog.Close(); }
-            var devices = await Task.Run(() => AudioDevices.List()); Check(devices.Length > 0 && devices.All(x => !string.IsNullOrEmpty(x.Id)), "Native Windows output devices expose stable endpoint identities");
+            Check(devices.Length > 0 && devices.All(x => !string.IsNullOrEmpty(x.Id)), "Native Windows output devices expose stable endpoint identities");
             using (var silent = new NativePlayerVolumeChecks.SilentStream())
             {
                 await Task.Delay(180); string id = devices.First(x => x.Default).Id;
@@ -158,10 +180,88 @@ namespace Widgates
                     Task.Run(() => AudioDevices.Use(own, original.Level, original.Muted)).GetAwaiter().GetResult();
                 }
             }
-            if (devices.Length > 1) { await AudioMirror.ProbeAsync(devices[0].Id, devices[1].Id); Check(true, "WASAPI source and second-output streams initialize without starting or capturing audio"); }
-            else Console.WriteLine("UNVERIFIED Two-output native format probe: only one output device is connected");
             Console.WriteLine("UNVERIFIED Physical Bluetooth plus speaker playback, latency and long-duration drift");
         }
+        private static async Task AudioOutputsAsync(string output)
+        {
+            var widget = new IslandWindow(new WidgetSettings
+            {
+                DisplayMode = DisplayMode.DynamicIsland, HideInGames = false, HideWhenIdle = false, Lightweight = LightweightMode.Always
+            });
+            try
+            {
+                widget.Show();
+                typeof(IslandWindow).GetMethod("SetExpanded", Private).Invoke(widget, new object[] { true });
+                await Task.Delay(200);
+                var field = typeof(IslandWindow).GetField("audioOutputPage", Private);
+                var viewport = (ScrollViewer)typeof(IslandWindow).GetField("panelViewport", Private).GetValue(widget);
+                var player = viewport.Content;
+                var mirror = (AudioMirror)typeof(IslandWindow).GetField("audioMirror", Private).GetValue(widget);
+                var trigger = Descendants(widget).OfType<Button>().Single(x => AutomationProperties.GetName(x) == "Ses çıkışları");
+                trigger.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                await Task.Delay(200);
+                var page = (AudioOutputPage)field.GetValue(widget);
+                Check(page != null && page.IsVisible && ReferenceEquals(viewport.Content, page) && Window.GetWindow(page) == widget,
+                    "The audio icon replaces the player page in the same island window");
+
+                var setDevices = typeof(AudioOutputPage).GetMethod("SetDevices", Private);
+                var headset = new AudioDevice { Id = "headphones", Name = "Bluetooth kulaklık", Default = true };
+                var speaker = new AudioDevice { Id = "speaker", Name = "PC hoparlörü" };
+                var input = new AudioDevice { Id = "mic", Name = "Steam Streaming Microphone", Input = true };
+                setDevices.Invoke(page, new object[] { new[] { speaker, input, headset } });
+                widget.UpdateLayout();
+                var labels = Descendants(page).OfType<TextBlock>().Where(text => text.IsVisible).Select(text => text.Text).ToArray();
+                Check(labels.Contains("Etkin") && Array.IndexOf(labels, headset.Name) < Array.IndexOf(labels, speaker.Name) &&
+                    !labels.Contains(input.Name) && AudioDevices.IsMicrophoneFeed("Hoparlör (Steam Streaming Microphone)") &&
+                    !AudioDevices.IsMicrophoneFeed("Hoparlör (Steam Streaming Speakers)"),
+                    "The real default leads the list and the Steam microphone feed is excluded");
+                var toggle = Descendants(page).OfType<CheckBox>().Single();
+                var back = Descendants(page).OfType<Button>().Single(x => AutomationProperties.GetName(x) == "Oynatıcıya dön");
+                Check(toggle.IsChecked == false && toggle.IsEnabled && mirror.Completion.IsCompleted &&
+                    Descendants(page).OfType<Button>().Where(x => x.IsVisible).SequenceEqual(new[] { back }) &&
+                    !Descendants(page).OfType<Slider>().Any(x => x.IsVisible),
+                    "Single-output mode changes no volume, starts no capture and shows no device selection marks or Windows link");
+
+                typeof(ToggleButton).GetMethod("OnClick", Private).Invoke(toggle, null);
+                widget.UpdateLayout();
+                var choice = Descendants(page).OfType<Button>().Single(x => AutomationProperties.GetName(x) == speaker.Name && x.IsVisible);
+                Check(mirror.Completion.IsCompleted && toggle.IsChecked == true,
+                    "Enabling multi-output makes the extra row selectable and waits for the user to pick a device");
+                choice.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                widget.UpdateLayout();
+                var gain = Descendants(page).OfType<Slider>().Single(x => x.IsVisible);
+                mirror.SetSourceLevel(0.46f, false);
+                var refresh = typeof(AudioOutputPage).GetMethod("RefreshLevels", Private);
+                refresh.Invoke(page, null);
+                Check(gain.IsEnabled && Math.Abs(gain.Value - 46) < 0.001, "The extra output slider starts at the current main level");
+                mirror.SetSourceLevel(0.59f, false);
+                refresh.Invoke(page, null);
+                Check(Math.Abs(gain.Value - 59) < 0.001, "The untouched slider follows changes from the main endpoint");
+                gain.Value = 40;
+                mirror.SetSourceLevel(0.53f, false);
+                refresh.Invoke(page, null);
+                Check(gain.Value == 40 && Math.Abs(mirror.GetLevel(speaker.Id) - 0.4f) < 0.001 && mirror.GetLevel(headset.Id) == 0.53f,
+                    "The selected extra row exposes its own mirrored-stream gain");
+                Render(widget, Path.Combine(output, "audio-outputs.png"));
+
+                typeof(ToggleButton).GetMethod("OnClick", Private).Invoke(toggle, null);
+                await mirror.Completion;
+                headset.Default = false;
+                speaker.Default = true;
+                setDevices.Invoke(page, new object[] { new[] { headset, input, speaker } });
+                widget.UpdateLayout();
+                labels = Descendants(page).OfType<TextBlock>().Where(text => text.IsVisible).Select(text => text.Text).ToArray();
+                Check(Array.IndexOf(labels, speaker.Name) < Array.IndexOf(labels, headset.Name) && !gain.IsVisible,
+                    "A Windows default change moves the speaker to the first row and turning off sharing hides its gain");
+                back.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Check(!page.IsOpen && ReferenceEquals(viewport.Content, player),
+                    "Back restores the same player content and releases the output device watcher");
+                widget.UpdateLayout();
+                Check(trigger.IsVisible, "The player controls are visible after returning from audio outputs");
+            }
+            finally { widget.Close(); }
+        }
+
         private static async Task PlayerVisualAsync(string output)
         {
             var settings = new WidgetSettings { DisplayMode = DisplayMode.DynamicIsland, AutoPauseOthers = false, HideInGames = false, HideWhenIdle = false, Lightweight = LightweightMode.Always };
@@ -215,6 +315,11 @@ namespace Widgates
                 settings.ScrollVolume = false; call("ApplySettings", new object[] { false });
                 Check(((Button)field("volumeButton")).Visibility == Visibility.Visible && volume.Visibility == Visibility.Collapsed,
                     "Mixer access remains available when inline volume adjustment is disabled");
+                settings.DisplayMode = DisplayMode.Capsule;
+                typeof(MediaController).GetProperty("Thumbnail", Private).SetValue(media, BrandAssets.WindowIcon, null);
+                call("SetExpanded", new object[] { false });
+                call("ApplySettings", new object[] { false });
+                Render(shell, Path.Combine(output, "player-capsule-Dark.png"));
             }
             finally { widget.Close(); }
         }
@@ -251,7 +356,7 @@ namespace Widgates
                 var panel = typeof(TaskbarQuickSettingsWindow);
                 window.ApplySurface(new WidgetSettings());
                 panel.GetMethod("ArrangeTiles", Private).Invoke(window, new object[] { 4 });
-                foreach (var name in new[] { "bluetoothState", "airplaneState", "saverState", "nightLightState", "hotspotState", "nearShareState", "captionsState" })
+                foreach (var name in new[] { "bluetoothState", "saverState", "hotspotState", "captionsState" })
                     ((TextBlock)panel.GetField(name, Private).GetValue(window)).Text = "Kapalı";
                 ((TextBlock)panel.GetField("wifiState", Private).GetValue(window)).Text = "Açık";
                 ((TextBlock)panel.GetField("projectState", Private).GetValue(window)).Text = "Tek ekran";

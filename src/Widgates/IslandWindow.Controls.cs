@@ -24,6 +24,7 @@ namespace Widgates
     {
         private static readonly ControlTemplate NormalButtonTemplate = CreateButtonTemplate(false, false);
         private static readonly ControlTemplate SubtleButtonTemplate = CreateButtonTemplate(false, true);
+        private static readonly ControlTemplate SubtleRowTemplate = CreateButtonTemplate(false, true, true);
         private static readonly ControlTemplate AccentButtonTemplate = CreateButtonTemplate(true, false);
 
         private static TextBlock Label(string text, double size, Brush color, bool bold = false)
@@ -92,7 +93,7 @@ namespace Widgates
             return button;
         }
 
-        private static Button CreateCustomButton(
+        internal static Button CreateCustomButton(
             UIElement content,
             Action action,
             string tooltip,
@@ -100,7 +101,8 @@ namespace Widgates
             double width,
             double height,
             bool accent = false,
-            bool subtle = false)
+            bool subtle = false,
+            bool stretchContent = false)
         {
             var button = new Button
             {
@@ -112,7 +114,7 @@ namespace Widgates
             if (!double.IsNaN(width)) button.Width = width;
             if (!double.IsNaN(height)) button.Height = height;
 
-            button.Template = accent ? AccentButtonTemplate : subtle ? SubtleButtonTemplate : NormalButtonTemplate;
+            button.Template = accent ? AccentButtonTemplate : subtle ? (stretchContent ? SubtleRowTemplate : SubtleButtonTemplate) : NormalButtonTemplate;
             ToolTipService.SetShowOnDisabled(button, true);
             PopupTheme.DelayTooltip(button);
             AutomationProperties.SetName(button, accessibleName);
@@ -120,7 +122,7 @@ namespace Widgates
             return button;
         }
 
-        private static ControlTemplate CreateButtonTemplate(bool accent, bool subtle)
+        private static ControlTemplate CreateButtonTemplate(bool accent, bool subtle, bool stretchContent = false)
         {
             Brush normalBg = accent ? ThemePalette.PlaySurface : (subtle ? Brushes.Transparent : ThemePalette.Button);
             Brush hoverBg = accent ? ThemePalette.AccentHover : ThemePalette.Hover;
@@ -137,7 +139,7 @@ namespace Widgates
             borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(accent ? 22 : 14));
 
             var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-            presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, stretchContent ? HorizontalAlignment.Stretch : HorizontalAlignment.Center);
             presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
             presenter.SetValue(ContentPresenter.MarginProperty, new TemplateBindingExtension(Control.PaddingProperty));
             borderFactory.AppendChild(presenter);

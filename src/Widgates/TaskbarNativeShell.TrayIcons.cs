@@ -160,28 +160,35 @@ namespace Widgates
                 if (Environment.OSVersion.Version.Build < 19041 || region.IsEmpty) return null;
                 int x = (int)region.Left, y = (int)region.Top, width = (int)region.Width, height = (int)region.Height;
                 if (width < 1 || height < 1 || (long)width * height > 24000000) return null;
-                var pixels = ReadComposedPixels(x, y, width, height);
-                if (pixels == null) return null;
-                var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
-                image.Freeze();
-                var parameters = new HwndSourceParameters("Morf tray capture")
+                TrayCaptureCover cover = null;
+                try
                 {
-                    PositionX = x, PositionY = y, Width = width, Height = height,
-                    WindowStyle = unchecked((int)0x80000000), // WS_POPUP
-                    ExtendedWindowStyle = 0x080000a8, // NOACTIVATE, TOOLWINDOW, TRANSPARENT, TOPMOST
-                    UsesPerPixelOpacity = true
-                };
-                var source = new HwndSource(parameters);
-                var cover = new TrayCaptureCover(source);
-                if (!SetWindowDisplayAffinity(source.Handle, 0x11)) // WDA_EXCLUDEFROMCAPTURE
-                {
+                    var pixels = ReadComposedPixels(x, y, width, height);
+                    if (pixels == null) return null;
+                    var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
+                    image.Freeze();
+                    var parameters = new HwndSourceParameters("Morf tray capture")
+                    {
+                        PositionX = x, PositionY = y, Width = width, Height = height,
+                        WindowStyle = unchecked((int)0x80000000), // WS_POPUP
+                        ExtendedWindowStyle = 0x080000a8, // NOACTIVATE, TOOLWINDOW, TRANSPARENT, TOPMOST
+                        UsesPerPixelOpacity = true
+                    };
+                    var source = new HwndSource(parameters);
+                    cover = new TrayCaptureCover(source);
+                    if (!SetWindowDisplayAffinity(source.Handle, 0x11)) // WDA_EXCLUDEFROMCAPTURE
+                    {
+                        cover.Dispose();
+                        return null;
+                    }
+                    source.RootVisual = new Image { Source = image, Stretch = Stretch.Fill, IsHitTestVisible = false };
+                    if (cover.Raise()) return cover;
                     cover.Dispose();
                     return null;
                 }
-                source.RootVisual = new Image { Source = image, Stretch = Stretch.Fill, IsHitTestVisible = false };
-                if (cover.Raise()) return cover;
-                cover.Dispose();
-                return null;
+                catch (System.ComponentModel.Win32Exception) { if (cover != null) cover.Dispose(); return null; }
+                catch (COMException) { if (cover != null) cover.Dispose(); return null; }
+                catch (InvalidOperationException) { if (cover != null) cover.Dispose(); return null; }
             }
 
             internal bool Raise()

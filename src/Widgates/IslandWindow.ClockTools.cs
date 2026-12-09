@@ -59,7 +59,7 @@ namespace Widgates
             compactClockTools.HorizontalAlignment = HorizontalAlignment.Center;
             compactClockTools.VerticalAlignment = VerticalAlignment.Center;
             compactClockTools.Visibility = Visibility.Collapsed;
-            compact.Children.Add(compactClockTools);
+            compactContent.Children.Add(compactClockTools);
         }
 
         private Border CreateClockPanel()

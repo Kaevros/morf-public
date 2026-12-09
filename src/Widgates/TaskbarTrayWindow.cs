@@ -15,7 +15,8 @@ namespace Widgates
         private readonly StackPanel entries = new StackPanel();
         private readonly TextBlock status;
         private TaskbarPanelPlacement placement;
-        private DateTime closedAt;
+        private DateTime closedAt, openedAt;
+        private bool showing;
         private bool nativeContextOpening;
         private bool keepOpenForNativeMenu;
         private const int TransparentInput = 0x20;
@@ -49,7 +50,23 @@ namespace Widgates
             root.Children.Add(viewport);
             Content = new Border { Background = ThemePalette.PopupSurface, BorderBrush = ThemePalette.PopupBorder,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(13), Child = root };
-            Deactivated += (_, __) => { if (!nativeContextOpening && !keepOpenForNativeMenu) Dismiss(); };
+            Deactivated += (_, __) =>
+            {
+                if (showing || nativeContextOpening || keepOpenForNativeMenu) return;
+                if ((DateTime.UtcNow - openedAt).TotalMilliseconds < 280)
+                {
+                    IntPtr foreground = TaskbarNativeShell.ForegroundWindow;
+                    if (foreground == IntPtr.Zero || TaskbarNativeShell.IsNativeShellHost(foreground) || TaskbarWindows.IsOwnProcess(foreground))
+                    {
+                        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+                        {
+                            if (IsVisible && !nativeContextOpening && !keepOpenForNativeMenu) Activate();
+                        }));
+                        return;
+                    }
+                }
+                Dismiss();
+            };
             Activated += (_, __) => { if (!nativeContextOpening) keepOpenForNativeMenu = false; };
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; } };
             SizeChanged += (_, __) => { if (IsVisible && placement != null) placement.Position(this, ActualHeight); };
@@ -105,13 +122,24 @@ namespace Widgates
                 row.Children.Add(item);
                 if (first == null) first = item;
             }
-            ((FrameworkElement)Content).Measure(new Size(Width, MaxHeight));
-            placement.Position(this, ((FrameworkElement)Content).DesiredSize.Height);
-            Show();
-            UpdateLayout();
-            placement.Position(this, ActualHeight);
-            Activate();
-            if (first != null) first.Focus();
+            showing = true;
+            openedAt = DateTime.UtcNow;
+            try
+            {
+                ((FrameworkElement)Content).Measure(new Size(Width, MaxHeight));
+                placement.Position(this, ((FrameworkElement)Content).DesiredSize.Height);
+                Show();
+                UpdateLayout();
+                placement.Position(this, ActualHeight);
+                Activate();
+                if (first != null) first.Focus();
+            }
+            finally { showing = false; }
+            if (!IsActive)
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+                {
+                    if (IsVisible && !nativeContextOpening && !keepOpenForNativeMenu && !IsActive) Activate();
+                }));
         }
 
         internal void BeginNativeContext()
@@ -140,6 +168,7 @@ namespace Widgates
         internal void Dismiss()
         {
             if (!IsVisible) return;
+            showing = false;
             nativeContextOpening = false;
             keepOpenForNativeMenu = false;
             SetClickThrough(false);

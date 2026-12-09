@@ -10,11 +10,11 @@ Morf is preparing its first public preview release. The current code version is 
 - Light/dark/system themes, surface transparency and reduced-motion behavior.
 - Per-application audio mixer and experimental multi-output playback.
 - Opt-in Windows notification previews in the identity-bearing MSIX build.
-- Notifications inside the expanded hub, content-first headings and matched media artwork/album details.
+- Notifications inside the expanded hub, content-first headings and title-only track previews.
 - Per-user preferences, optional startup, tray actions and configurable shortcuts.
 - In-panel countdown and stopwatch, compact indicators and local paused stopwatch restoration.
 - Opt-in browser PiP development preview and matched expanded-artwork action; see [actual scope and verification](PICTURE-IN-PICTURE.md).
-- Independent Morf Taskbar Island with fullscreen work-area release, island synchronization, and native Quick Settings, Start, and Calendar panels; see [validation notes](TASKBAR-ISLAND-SYNC-VALIDATION.md).
+- Independent Morf Taskbar Island with fullscreen work-area release, island synchronization, and native Quick Settings, Start, and Calendar panels. See the [validation notes](TASKBAR-ISLAND-SYNC-VALIDATION.md) and the [Quick Settings review](QUICK-SETTINGS-REVIEW.md).
 
 ## Release priorities
 

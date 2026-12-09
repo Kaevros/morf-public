@@ -15,7 +15,8 @@ namespace Widgates
         {
             shellServices = true;
             taskbarIsland = new TaskbarIslandFeature(OpenSettings, OpenAudioMixer, appNotifications,
-                message => applicationLauncher.OpenNotificationAppAsync(message.AppId, message.AppName), media, OnTaskbarSystemVolumeChanged);
+                message => applicationLauncher.OpenNotificationAppAsync(message.AppId, message.AppName), OnTaskbarSystemVolumeChanged,
+                () => settings.Save(WidgetSettings.DefaultPath));
             appNotifications.Snapshot += _ => taskbarIsland.RefreshNotifications();
             ConfigurePictureInPicture();
             bannerRouting = new NotificationBannerRouting(Dispatcher);

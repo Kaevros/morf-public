@@ -101,6 +101,7 @@ namespace Widgates
             resources["MenuStroke"] = ThemePalette.Stroke;
             resources["MenuHover"] = ThemePalette.Hover;
             resources["MenuAccent"] = ThemePalette.Accent;
+            resources["MenuCard"] = ThemePalette.Card;
             target.MergedDictionaries.Add(resources);
         }
         internal static void ApplyScrollBars(ResourceDictionary target)
@@ -202,6 +203,17 @@ namespace Widgates
   <Style x:Key='RoundedFocusVisual'>
     <Setter Property='Control.Template'><Setter.Value><ControlTemplate>
       <Border BorderBrush='{DynamicResource MenuAccent}' BorderThickness='1' CornerRadius='6' IsHitTestVisible='False'/>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key='MorfPasswordBox' TargetType='{x:Type PasswordBox}'>
+    <Setter Property='Foreground' Value='{DynamicResource MenuText}'/>
+    <Setter Property='CaretBrush' Value='{DynamicResource MenuText}'/>
+    <Setter Property='Padding' Value='7,3'/>
+    <Setter Property='FocusVisualStyle' Value='{StaticResource RoundedFocusVisual}'/>
+    <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='{x:Type PasswordBox}'>
+      <Border Background='{DynamicResource MenuCard}' BorderBrush='{DynamicResource MenuStroke}' BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+        <ScrollViewer x:Name='PART_ContentHost' VerticalScrollBarVisibility='Hidden' HorizontalScrollBarVisibility='Hidden'/>
+      </Border>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType='{x:Type Slider}'>

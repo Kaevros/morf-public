@@ -88,7 +88,7 @@ namespace Widgates
         internal TaskbarIslandWindow(Action openSettings, Action openMixer, Func<bool, bool, bool, bool> setReplacement,
             Func<IntPtr> revealTray, Action finishTrayReveal, IEnumerable<TaskbarPinItem> initialPins = null,
             AppNotificationListener notifications = null, Func<AppMessage, Task<string>> openNotification = null,
-            MediaController media = null, Action onSystemVolumeChanged = null)
+            Action onSystemVolumeChanged = null, Func<bool> saveQuickTileOrder = null)
         {
             this.openSettings = openSettings;
             this.openMixer = openMixer;
@@ -117,7 +117,8 @@ namespace Widgates
             pins.AddRange(initialPins ?? TaskbarPins.Load());
             startMenu = new TaskbarStartMenuWindow(() => new List<TaskbarPinItem>(pins), TogglePin, openSettings);
             calendar = new TaskbarCalendarWindow(notifications, openNotification);
-            quickSettings = new TaskbarQuickSettingsWindow(ReadPower, openMixer, media, onVolumeChanged: HandleQuickSettingsVolumeChanged);
+            quickSettings = new TaskbarQuickSettingsWindow(ReadPower, openMixer, onVolumeChanged: HandleQuickSettingsVolumeChanged,
+                saveTileOrder: saveQuickTileOrder);
             InitializeAutoHide();
 
             // 1. Start button (real Windows 11 Start Menu by default, or Morf Start Menu)
@@ -180,6 +181,7 @@ namespace Widgates
             trayOverflowButton.Click += (_, __) =>
             {
                 bool wasOpen = trayPanel != null && (trayPanel.IsVisible || trayPanel.RecentlyClosed);
+                if (!wasOpen && trayRequest != null) return;
                 DismissPanels();
                 if (wasOpen) return;
                 OpenTrayOverflow();
@@ -285,7 +287,7 @@ namespace Widgates
                     return;
                 }
                 if (quickSettings.RecentlyClosed || monitor == null) return;
-                await quickSettings.ToggleAt(CenteredPanelPlacement());
+                await quickSettings.ToggleAt(new TaskbarPanelPlacement(monitor, surface, true));
             };
             quickSettingsButton.MouseRightButtonUp += (_, e) => { ShowQuickSettingsContextMenu(); e.Handled = true; };
 
@@ -562,10 +564,10 @@ namespace Widgates
             if (quickSettings.IsVisible) quickSettings.RefreshVolumeAsync();
         }
 
-        private void HandleQuickSettingsVolumeChanged()
+        private void HandleQuickSettingsVolumeChanged(VolumeState state)
         {
             if (closed) return;
-            RefreshVolumeGlyphAsync();
+            ApplyVolumeGlyph(state);
             if (onSystemVolumeChanged != null) onSystemVolumeChanged();
         }
 
@@ -616,6 +618,7 @@ namespace Widgates
             await RunTrayRequest(async token =>
             {
                 var items = await TaskbarNativeShell.ReadTrayIconsAsync(revealTray, finishTrayReveal, token);
+                await Dispatcher.Yield(DispatcherPriority.Background);
                 if (token.IsCancellationRequested || !IsVisible || InFullscreen || closed || monitor == null) return;
                 if (trayPanel == null)
                 {
@@ -661,7 +664,10 @@ namespace Widgates
                 trayRequest = request;
                 try { await action(request.Token); }
                 catch (OperationCanceledException) { }
-                finally { trayRequest = null; }
+                catch (System.ComponentModel.Win32Exception) { }
+                catch (COMException) { }
+                catch (UnauthorizedAccessException) { }
+                finally { trayRequest = null; ScheduleEdgeHide(); }
             }
         }
 
@@ -732,8 +738,9 @@ namespace Widgates
                 do
                 {
                     networkPending = false;
+                    var currentTracker = tracker;
                     var state = await Task.Run(() => TaskbarNetwork.Read());
-                    if (!closed && tracker != null) ApplyNetwork(state);
+                    if (!closed && tracker == currentTracker && !networkPending) ApplyNetwork(state);
                 }
                 while (networkPending && !closed && tracker != null);
             }
@@ -931,6 +938,8 @@ namespace Widgates
                 foreach (var button in row.Children.OfType<Button>()) button.Height = buttonHeight;
                 for (int i = 0; i < shownApps; i++) ((FrameworkElement)displayOrder[i].Button.Content).Height = buttonHeight;
                 PlaceIsland();
+                if (quickSettings.IsVisible && monitor != null && surface.IsVisible)
+                    quickSettings.RepositionAt(new TaskbarPanelPlacement(monitor, surface, true));
             }
             ReconcilePreview(reposition);
             UpdateAutoHide();
@@ -1528,6 +1537,8 @@ namespace Widgates
             }
             if (message == 0x001A || message == 0x007E || message == 0x02E0)
                 RefreshGeometry();
+            if (message == 0x007E && quickSettings.IsVisible) // WM_DISPLAYCHANGE
+                quickSettings.OnDisplayChanged();
             if (message == 0x001E && ShowClock) // WM_TIMECHANGE
             {
                 clockTimer.Stop();

@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Widgates
@@ -12,14 +13,20 @@ namespace Widgates
     {
         private const uint Acm = 8;
         private const uint ScanComplete = 7, ScanFailed = 8, ConnectionComplete = 10, ConnectionFailed = 11;
+        private const uint Disconnected = 21;
         private const uint Connected = 1, HasProfile = 2;
         private const uint RsnPersonal = 7, Wpa3Sae = 9, Aes = 4;
+        private const uint CurrentUserProfile = 2;
+        private static readonly SemaphoreSlim scanGate = new SemaphoreSlim(1);
+
+        internal enum ConnectResult { Failed, Connected, ConnectedProfileNotSaved }
 
         internal sealed class Network
         {
             internal Guid Adapter;
             internal AvailableNetwork Data;
             internal string Name { get { return Encoding.UTF8.GetString(Data.Ssid.Bytes, 0, (int)Data.Ssid.Length); } }
+            internal string Identity { get { return Adapter.ToString("N") + ":" + SsidKey(Data.Ssid) + ":" + Data.Secure + ":" + Data.Auth + ":" + Data.Cipher; } }
             internal bool IsConnected { get { return (Data.Flags & Connected) != 0; } }
             internal bool Saved { get { return (Data.Flags & HasProfile) != 0; } }
             internal bool NeedsPassword { get { return !Saved && Data.Secure; } }
@@ -27,16 +34,23 @@ namespace Widgates
                 ((Data.Auth == RsnPersonal || Data.Auth == Wpa3Sae) && Data.Cipher == Aes)); } }
         }
 
-        internal static async Task<List<Network>> ReadAsync(bool scan)
+        internal static async Task<List<Network>> ReadAsync(bool scan, CancellationToken cancellation = default(CancellationToken))
         {
-            using (var session = new Session())
+            cancellation.ThrowIfCancellationRequested();
+            bool ownsScan = scan && await scanGate.WaitAsync(0, cancellation).ConfigureAwait(false);
+            try
             {
-                var interfaces = session.Adapters();
-                if (scan) await session.ScanAsync(interfaces);
-                var results = new List<Network>();
-                foreach (Guid adapter in interfaces) session.ReadNetworks(adapter, results);
-                return Deduplicate(results);
+                using (var session = new Session())
+                {
+                    var interfaces = session.Adapters();
+                    if (ownsScan) await session.ScanAsync(interfaces).ConfigureAwait(false);
+                    cancellation.ThrowIfCancellationRequested();
+                    var results = new List<Network>();
+                    foreach (Guid adapter in interfaces) session.ReadNetworks(adapter, results);
+                    return Deduplicate(results);
+                }
             }
+            finally { if (ownsScan) scanGate.Release(); }
         }
 
         internal static List<Network> Deduplicate(IEnumerable<Network> networks)
@@ -47,7 +61,7 @@ namespace Widgates
                 if (network == null) continue;
                 string name = network.Name;
                 if (string.IsNullOrWhiteSpace(name)) continue;
-                string key = network.Adapter.ToString("N") + "\0" + name;
+                string key = network.Identity;
                 Network existing;
                 if (!bestByKey.TryGetValue(key, out existing) || IsBetter(network, existing))
                     bestByKey[key] = network;
@@ -66,6 +80,19 @@ namespace Widgates
             return deduped;
         }
 
+        private static string SsidKey(Ssid ssid)
+        {
+            return BitConverter.ToString(ssid.Bytes, 0, (int)ssid.Length).Replace("-", "");
+        }
+
+        private static bool SameSsid(Ssid left, Ssid right)
+        {
+            if (left.Length != right.Length) return false;
+            for (int index = 0; index < left.Length; index++)
+                if (left.Bytes[index] != right.Bytes[index]) return false;
+            return true;
+        }
+
         private static bool IsBetter(Network candidate, Network current)
         {
             if (candidate.IsConnected != current.IsConnected) return candidate.IsConnected;
@@ -73,10 +100,10 @@ namespace Widgates
             return candidate.Data.Signal > current.Data.Signal;
         }
 
-        internal static async Task<bool> ConnectAsync(Network network, string password)
+        internal static async Task<ConnectResult> ConnectAsync(Network network, string password, bool save, bool autoConnect)
         {
             if (!network.CanConnect || (network.NeedsPassword && (password == null || password.Length < 8 || password.Length > 63)))
-                return false;
+                return ConnectResult.Failed;
             using (var session = new Session())
             {
                 Guid adapter = network.Adapter;
@@ -89,7 +116,7 @@ namespace Widgates
                         if (network.NeedsPassword)
                         {
                             parameters.Mode = 1; // wlan_connection_mode_temporary_profile
-                            parameters.Profile = TemporaryProfile(network, password);
+                            parameters.Profile = ProtectedNetworkProfile(network, password, false);
                         }
                         else
                         {
@@ -100,27 +127,40 @@ namespace Widgates
                             parameters.Ssid = ssid;
                         }
                     }
-                    return await session.ConnectAsync(adapter, parameters, network.Data.Ssid);
+                    if (!await session.ConnectAsync(adapter, parameters, network.Data.Ssid).ConfigureAwait(false))
+                        return ConnectResult.Failed;
+                    if (save && network.NeedsPassword)
+                    {
+                        uint reason;
+                        uint error = WlanSetProfile(session.Handle, ref adapter, CurrentUserProfile,
+                            ProtectedNetworkProfile(network, password, autoConnect), null, false, IntPtr.Zero, out reason);
+                        if (error != 0) return ConnectResult.ConnectedProfileNotSaved;
+                    }
+                    return ConnectResult.Connected;
                 }
                 finally { if (ssid != IntPtr.Zero) Marshal.FreeHGlobal(ssid); }
             }
         }
 
-        internal static void Disconnect(Network network)
+        internal static async Task<bool> DisconnectAsync(Network network)
         {
             using (var session = new Session())
             {
-                Guid adapter = network.Adapter;
-                Check(WlanDisconnect(session.Handle, ref adapter, IntPtr.Zero));
+                var current = new List<Network>();
+                session.ReadNetworks(network.Adapter, current);
+                if (!current.Exists(item => item.IsConnected && SameSsid(item.Data.Ssid, network.Data.Ssid)
+                    && item.Data.Auth == network.Data.Auth && item.Data.Cipher == network.Data.Cipher))
+                    return false;
+                return await session.DisconnectAsync(network.Adapter, network.Data.Ssid).ConfigureAwait(false);
             }
         }
 
-        private static string TemporaryProfile(Network network, string password)
+        internal static string ProtectedNetworkProfile(Network network, string password, bool autoConnect)
         {
-            string hex = BitConverter.ToString(network.Data.Ssid.Bytes, 0, (int)network.Data.Ssid.Length).Replace("-", "");
-            return "<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>Morf-" + hex +
+            string hex = SsidKey(network.Data.Ssid);
+            return "<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>Morf-" + network.Data.Auth + "-" + hex +
                 "</name><SSIDConfig><SSID><hex>" + hex + "</hex></SSID></SSIDConfig><connectionType>ESS</connectionType>" +
-                "<connectionMode>manual</connectionMode><MSM><security><authEncryption><authentication>" +
+                "<connectionMode>" + (autoConnect ? "auto" : "manual") + "</connectionMode><MSM><security><authEncryption><authentication>" +
                 (network.Data.Auth == Wpa3Sae ? "WPA3SAE" : "WPA2PSK") +
                 "</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>" +
                 "<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>" +
@@ -139,6 +179,8 @@ namespace Widgates
             private TaskCompletionSource<bool> connection;
             private Guid connectingAdapter;
             private Ssid connectingSsid;
+            private string connectingProfile;
+            private bool disconnecting;
             internal readonly IntPtr Handle;
 
             internal Session()
@@ -207,15 +249,32 @@ namespace Widgates
 
             internal async Task<bool> ConnectAsync(Guid adapter, ConnectionParameters parameters, Ssid ssid)
             {
+                connectingProfile = parameters.Mode == 0 ? parameters.Profile : null;
+                RegisterConnection(adapter, ssid);
+                Check(WlanConnect(Handle, ref adapter, ref parameters, IntPtr.Zero));
+                return await WaitForConnectionAsync().ConfigureAwait(false);
+            }
+
+            internal async Task<bool> DisconnectAsync(Guid adapter, Ssid ssid)
+            {
+                disconnecting = true;
+                RegisterConnection(adapter, ssid);
+                Check(WlanDisconnect(Handle, ref adapter, IntPtr.Zero));
+                return await WaitForConnectionAsync().ConfigureAwait(false);
+            }
+
+            private void RegisterConnection(Guid adapter, Ssid ssid)
+            {
                 connection = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 connectingAdapter = adapter;
                 connectingSsid = ssid;
                 uint previous;
                 Check(WlanRegisterNotification(Handle, Acm, false, callback, IntPtr.Zero, IntPtr.Zero, out previous));
-                Check(WlanConnect(Handle, ref adapter, ref parameters, IntPtr.Zero));
-                if (await Task.WhenAny(connection.Task, Task.Delay(12000)) != connection.Task)
-                    throw new TimeoutException();
-                return await connection.Task;
+            }
+
+            private async Task<bool> WaitForConnectionAsync()
+            {
+                return await OperationDeadline.Run(connection.Task, () => { }, 12000, "Wi-Fi sonucu zamanında bildirilmedi.");
             }
 
             private void OnNotification(ref Notification value, IntPtr context)
@@ -227,13 +286,13 @@ namespace Widgates
                     lock (scans) scans.TryGetValue(value.Adapter, out pending);
                     if (pending != null) pending.TrySetResult(value.Code == ScanComplete);
                 }
-                if ((value.Code != ConnectionComplete && value.Code != ConnectionFailed) || connection == null
+                bool expected = disconnecting ? value.Code == Disconnected : value.Code == ConnectionComplete || value.Code == ConnectionFailed;
+                if (!expected || connection == null
                     || value.Adapter != connectingAdapter || value.Data == IntPtr.Zero || value.Size < Marshal.SizeOf(typeof(ConnectionNotification))) return;
                 var data = (ConnectionNotification)Marshal.PtrToStructure(value.Data, typeof(ConnectionNotification));
-                if (data.Ssid.Length != connectingSsid.Length) return;
-                for (int index = 0; index < connectingSsid.Length; index++)
-                    if (data.Ssid.Bytes[index] != connectingSsid.Bytes[index]) return;
-                connection.TrySetResult(value.Code == ConnectionComplete && data.Reason == 0);
+                if (!SameSsid(data.Ssid, connectingSsid) || connectingProfile != null
+                    && !string.Equals(data.Profile, connectingProfile, StringComparison.Ordinal)) return;
+                connection.TrySetResult(disconnecting || (value.Code == ConnectionComplete && data.Reason == 0));
             }
 
             public void Dispose()
@@ -309,6 +368,8 @@ namespace Widgates
         [DllImport("wlanapi.dll")] private static extern uint WlanScan(IntPtr handle, ref Guid adapter, IntPtr ssid, IntPtr ieData, IntPtr reserved);
         [DllImport("wlanapi.dll")] private static extern uint WlanConnect(IntPtr handle, ref Guid adapter, ref ConnectionParameters parameters, IntPtr reserved);
         [DllImport("wlanapi.dll")] private static extern uint WlanDisconnect(IntPtr handle, ref Guid adapter, IntPtr reserved);
+        [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] private static extern uint WlanSetProfile(IntPtr handle, ref Guid adapter,
+            uint flags, string profile, string security, [MarshalAs(UnmanagedType.Bool)] bool overwrite, IntPtr reserved, out uint reason);
         [DllImport("wlanapi.dll")] private static extern void WlanFreeMemory(IntPtr memory);
         [DllImport("wlanapi.dll")] private static extern uint WlanRegisterNotification(IntPtr handle, uint source,
             [MarshalAs(UnmanagedType.Bool)] bool ignoreDuplicate, NotificationCallback callback, IntPtr context, IntPtr reserved, out uint previous);

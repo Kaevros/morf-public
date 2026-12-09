@@ -153,21 +153,27 @@ namespace Widgates
                 media.Changed -= (Action)Delegate.CreateDelegate(typeof(Action), widget, typeof(IslandWindow).GetMethod("UpdateMedia", Private));
                 typeof(MediaController).GetProperty("Title", Private).SetValue(media, "Yeni parça · Geceye bir şarkı", null);
                 typeof(MediaController).GetProperty("Artist", Private).SetValue(media, "Örnek sanatçı", null);
-                settings.EdgeOnly = true;
                 typeof(IslandWindow).GetProperty("pinned", Private).SetValue(widget, false);
                 typeof(IslandWindow).GetMethod("SetExpanded", Private).Invoke(widget, new object[] { false });
                 var peek = (TrackPeek)typeof(IslandWindow).GetField("peek", Private).GetValue(widget);
+                var shell = (Border)typeof(IslandWindow).GetField("shell", Private).GetValue(widget);
+                var title = (TextBlock)typeof(IslandWindow).GetField("trackPreviewTitle", Private).GetValue(widget);
+                var compact = (Grid)typeof(IslandWindow).GetField("compactContent", Private).GetValue(widget);
+                var allowed = typeof(IslandWindow).GetProperty("PeekAllowed", Private);
                 foreach (var preference in new[] { DockPreference.Top, DockPreference.Bottom })
+                foreach (var mode in new[] { DisplayMode.Capsule, DisplayMode.AutoHide, DisplayMode.DynamicIsland, DisplayMode.Line })
                 {
-                    peek.Cancel(false); settings.Dock = preference;
+                    peek.Cancel(false); settings.Dock = preference; settings.DisplayMode = mode;
                     typeof(IslandWindow).GetMethod("ApplySettings", Private).Invoke(widget, new object[] { false });
-                    peek.Observe("native-baseline-" + preference, false, false); peek.Observe("native-track-" + preference, true, true);
+                    peek.Observe("native-baseline-" + preference + mode, false, false);
+                    peek.Observe("native-track-" + preference + mode, true, (bool)allowed.GetValue(widget));
                     await Task.Delay(300);
-                    var shell = (Border)typeof(IslandWindow).GetField("shell", Private).GetValue(widget);
-                    if (!peek.Active || shell.ActualHeight < 47 || shell.ActualWidth < 239) throw new InvalidOperationException("Peek did not reveal its mini capsule");
-                    var artist = (TextBlock)typeof(IslandWindow).GetField("compactArtist", Private).GetValue(widget);
-                    if (artist.Visibility != Visibility.Visible || artist.Text != "Örnek sanatçı") throw new InvalidOperationException("Peek artist is missing");
-                    Verify(widget, placement.Edge, "Synthetic track peek " + preference);
+                    double inset = preference == DockPreference.Top ? shell.Margin.Top : shell.Margin.Bottom;
+                    if (!peek.Active || Math.Abs(shell.ActualHeight - 36) > 0.5 || shell.CornerRadius != new CornerRadius(18)
+                        || inset != (mode == DisplayMode.DynamicIsland ? (preference == DockPreference.Top ? 8 : 16) : 4)
+                        || !title.IsVisible || title.Text != media.Title || compact.IsVisible || shell.HasAnimatedProperties)
+                        throw new InvalidOperationException("Track preview did not settle on a title-only capsule for " + preference + " " + mode);
+                    Verify(widget, placement.Edge, "Synthetic track peek " + preference + " " + mode, false);
                     foreach (var theme in new[] { ThemePreference.Dark, ThemePreference.Light })
                     {
                         typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, theme);
@@ -175,7 +181,7 @@ namespace Widgates
                         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(shell.ActualWidth), (int)Math.Ceiling(shell.ActualHeight), 96, 96, PixelFormats.Pbgra32);
                         var drawing = new DrawingVisual(); using (var canvas = drawing.RenderOpen()) canvas.DrawRectangle(new VisualBrush(shell), null, new Rect(0, 0, shell.ActualWidth, shell.ActualHeight));
                         bitmap.Render(drawing); var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
-                        using (var stream = File.Create(Path.Combine(output, "peek-" + theme + "-" + preference + ".png"))) png.Save(stream);
+                        using (var stream = File.Create(Path.Combine(output, "peek-" + theme + "-" + preference + "-" + mode + ".png"))) png.Save(stream);
                     }
                 }
                 await Task.Delay(4250);
@@ -195,7 +201,7 @@ namespace Widgates
             }
         }
 
-        private static void Verify(IslandWindow widget, DockEdge edge, string label)
+        private static void Verify(IslandWindow widget, DockEdge edge, string label, bool attached = true)
         {
             if (!widget.IsVisible) throw new InvalidOperationException(label + ": test window was not visible");
             var monitorArgs = new object[] { null };
@@ -214,7 +220,7 @@ namespace Widgates
             int actual = edge == DockEdge.Top ? top : bottom;
             if (actual != expected) throw new InvalidOperationException(label + ": edge gap " + (actual - expected));
             var shell = (Border)typeof(IslandWindow).GetField("shell", Private).GetValue(widget);
-            if ((edge == DockEdge.Top ? shell.BorderThickness.Top : shell.BorderThickness.Bottom) != 0)
+            if (attached && (edge == DockEdge.Top ? shell.BorderThickness.Top : shell.BorderThickness.Bottom) != 0)
                 throw new InvalidOperationException(label + ": attached edge retained an outline");
             Log("PASS " + label + "; edge=" + edge + "; physical top=" + top + "; bottom=" + bottom
                 + "; shell height DIP=" + shell.ActualHeight);
