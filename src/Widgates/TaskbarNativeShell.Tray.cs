@@ -16,6 +16,7 @@ namespace Widgates
         internal sealed class TrayItem
         {
             internal string Name, AutomationId;
+            internal int Occurrence;
             internal BitmapSource Icon;
             internal string Label
             {
@@ -73,7 +74,7 @@ namespace Widgates
                 int x = (int)Math.Round(anchor.X), y = (int)Math.Round(anchor.Y);
                 int dx = x - (int)Math.Round(bounds.X + bounds.Width / 2);
                 int dy = y - (int)Math.Round(bounds.Y + bounds.Height / 2);
-                if (!SetTrayWindowPos(window, IntPtr.Zero, old.Left + dx, old.Top + dy, 0, 0, 0x0215)) return false;
+                if (!SetTrayWindowPos(window, new IntPtr(-1), old.Left + dx, old.Top + dy, 0, 0, 0x0211u)) return false;
                 var point = new TrayPoint { X = x, Y = y };
                 TrayPoint current;
                 if (cancellation.IsCancellationRequested || !GetCursorPos(out current)
@@ -83,7 +84,7 @@ namespace Widgates
                 if (positioned == null || !positioned.Bounds.Contains(new Point(x, y)) || cancellation.IsCancellationRequested)
                     return false;
                 IntPtr foreground = GetForegroundWindow();
-                if (foreground != foregroundAtRequest && foreground != window) return false;
+                if (foreground != foregroundAtRequest && foreground != window && !IsNativeShellHost(foreground)) return false;
                 return SendTrayRightClick(point);
             }, false, contextAnchor: anchor);
         }
@@ -92,7 +93,19 @@ namespace Widgates
         {
             var exact = actions.Where(action => action.Item.Name == target.Name
                 && action.Item.AutomationId == target.AutomationId).ToArray();
-            return exact.Length == 1 ? exact[0] : null;
+            if (exact.Length == 1) return exact[0];
+            if (exact.Length > 1 && target.Occurrence >= 0 && target.Occurrence < exact.Length)
+                return exact[target.Occurrence];
+            return null;
+        }
+
+        internal static Rect TrayCoverBounds(Rect monitorBounds)
+        {
+            if (monitorBounds.IsEmpty || monitorBounds.Width < 8 || monitorBounds.Height < 8) return monitorBounds;
+            // Keep strictly shorter than the full monitor so Explorer never mistakes the cover for a fullscreen app.
+            double maxHeight = Math.Max(1, monitorBounds.Height - 40);
+            double height = Math.Min(maxHeight, Math.Max(420, Math.Round(monitorBounds.Height * 0.55)));
+            return new Rect(monitorBounds.Left, monitorBounds.Bottom - height, monitorBounds.Width, height);
         }
 
         private static async Task<T> UseTrayOverflowAsync<T>(Func<IntPtr> reveal, Action finishReveal, CancellationToken cancellation,
@@ -116,12 +129,12 @@ namespace Widgates
                     var monitors = MonitorCatalog.All();
                     var primary = monitors.FirstOrDefault(item => item.Primary) ?? monitors.FirstOrDefault();
                     if (primary == null) return unavailable;
-                    cover = TrayCaptureCover.TryShow(primary.Bounds);
+                    cover = TrayCaptureCover.TryShow(TrayCoverBounds(primary.Bounds));
                     if (contextAnchor.HasValue && !primary.Bounds.Contains(contextAnchor.Value))
                     {
                         var target = monitors.FirstOrDefault(monitor => monitor.Bounds.Contains(contextAnchor.Value));
                         if (target == null) return unavailable;
-                        contextCover = TrayCaptureCover.TryShow(target.Bounds);
+                        contextCover = TrayCaptureCover.TryShow(TrayCoverBounds(target.Bounds));
                         if (contextCover != null) await contextCover.PresentAsync();
                     }
                     if (cover != null) await cover.PresentAsync();
@@ -167,12 +180,23 @@ namespace Widgates
                         {
                             var matches = retry.Where(other => other.Name == item.Name && other.AutomationId == item.AutomationId).ToArray();
                             if (matches.Length == 1) item.Icon = matches[0].Icon;
+                            else if (matches.Length > 1 && item.Occurrence >= 0 && item.Occurrence < matches.Length)
+                                item.Icon = matches[item.Occurrence].Icon;
                         }
                     }
                 }
+                // Release the cover before waiting for a native context menu so the menu appears immediately.
+                if (contextAnchor.HasValue)
+                {
+                    if (contextCover != null) { contextCover.Dispose(); contextCover = null; }
+                    if (cover != null) { cover.Dispose(); cover = null; }
+                }
                 // Let Explorer's notification area finish dispatching the invoked/context action before hiding.
                 if (result is bool && (bool)(object)result)
-                    await Task.Delay(contextAnchor.HasValue ? 150 : 90);
+                {
+                    try { await Task.Delay(contextAnchor.HasValue ? 150 : 90, cancellation); }
+                    catch (OperationCanceledException) { }
+                }
                 return result;
             }
             finally
@@ -240,6 +264,7 @@ namespace Widgates
                     if (element == null) continue;
                     var children = element.FindAll(TreeScope.Descendants, icons);
                     var result = new List<TrayAction>();
+                    var counts = new Dictionary<string, int>(StringComparer.Ordinal);
                     for (int i = 0; i < Math.Min(children.Count, 100) && !cancellation.IsCancellationRequested; i++)
                     {
                         var item = children[i];
@@ -248,7 +273,11 @@ namespace Widgates
                         if (string.IsNullOrWhiteSpace(name) || !item.Current.IsEnabled) continue;
                         Action invoke = AccessibleTrayAction(item);
                         if (invoke == null) continue;
-                        var identity = new TrayItem { Name = name, AutomationId = id };
+                        string key = (id ?? "") + "\0" + name;
+                        int occurrence;
+                        counts.TryGetValue(key, out occurrence);
+                        counts[key] = occurrence + 1;
+                        var identity = new TrayItem { Name = name, AutomationId = id, Occurrence = occurrence };
                         if (identity.Label.Length > 0)
                             result.Add(new TrayAction { Item = identity, Invoke = invoke, Bounds = item.Current.BoundingRectangle });
                     }

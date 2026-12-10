@@ -27,6 +27,7 @@ namespace Widgates
             editTilesStatus = new TextBlock { Foreground = ThemePalette.Muted, FontSize = 11,
                 Margin = new Thickness(8, 0, 8, 5), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             AutomationProperties.SetLiveSetting(editTilesStatus, AutomationLiveSetting.Polite);
+            Grid.SetRow(editTilesStatus, 1);
             overview.Children.Add(editTilesStatus);
             editTilesButton = QuickButton("Kartları düzenle", () => SetTileEditing(!editingTiles), navigation: true);
             editTilesButton.Width = 28;
@@ -51,7 +52,7 @@ namespace Widgates
             tiles.Cursor = enabled ? Cursors.SizeAll : null;
             tiles.ForceCursor = enabled;
             string label = enabled ? "Düzenlemeyi bitir" : "Kartları düzenle";
-            editTilesButton.Content = Glyph(enabled ? "\uE73E" : "\uE70F", 14);
+            editTilesButton.Content = enabled ? Glyph("\uE73E", 14) : NeutralGlyph("\uE70F", 14);
             editTilesButton.ToolTip = label;
             AutomationProperties.SetName(editTilesButton, label);
             editTilesStatus.Text = enabled ? "Kartları sürükle veya ok tuşlarını kullan." : "";
@@ -60,6 +61,7 @@ namespace Widgates
 
         private void ApplyTileOrder(string value)
         {
+            ClearTileDrag();
             var current = tiles.Children.Cast<UIElement>().ToArray();
             var byId = current.ToDictionary(element => AutomationProperties.GetAutomationId(element), StringComparer.Ordinal);
             var ordered = QuickTileOrder.Read(value).Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
@@ -107,10 +109,10 @@ namespace Widgates
         {
             if (!editingTiles) return;
             var source = draggedTile;
-            var target = destinationTile == null ? null : TileAt(e.GetPosition(tiles));
+            var target = destinationTile == null ? null : (TileAt(e.GetPosition(tiles)) ?? destinationTile);
             ClearTileDrag();
             e.Handled = true;
-            if (source != null && target != null)
+            if (source != null && target != null && !ReferenceEquals(source, target))
                 MoveTile(tiles.Children.IndexOf(source), tiles.Children.IndexOf(target));
         }
 

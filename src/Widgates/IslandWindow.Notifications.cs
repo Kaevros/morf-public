@@ -228,7 +228,12 @@ namespace Widgates
         {
             hidingMessage = false;
             bool fresh = renderedMessage != messages.Current.Key;
-            if (fresh) notificationActionNotice = null;
+            if (fresh)
+            {
+                notificationActionNotice = null;
+                notificationTranslation.BeginAnimation(TranslateTransform.XProperty, null);
+                notificationTranslation.X = 0;
+            }
             renderedMessage = messages.Current.Key;
             if (fresh) messageScroll.ScrollToTop();
             string appName = string.IsNullOrWhiteSpace(messages.Current.AppName) ? "Bildirim" : messages.Current.AppName;
@@ -275,7 +280,7 @@ namespace Widgates
 
         private Brush NotificationOutline
         {
-            get { return messageOpen.IsKeyboardFocusWithin ? Accent : (SystemParameters.HighContrast || settings.Style == SurfaceStyle.LiquidGlass) ? material.Edge : Brushes.Transparent; }
+            get { return messageOpen.IsKeyboardFocusWithin ? Accent : material.Edge; }
         }
 
         private double MeasureNotificationHeight(double width, double heightLimit)
@@ -497,6 +502,7 @@ namespace Widgates
         }
         private void PreviewNotification()
         {
+            if (closed || !MessageContextAllowed) { ShowSettingsNotice("Bildirim şu an gizleme tercihleriniz nedeniyle gösterilemiyor."); return; }
             CloseSettings();
             if (closed || !MessageAllowed) { ShowSettingsNotice("Bildirim şu an gizleme tercihleriniz nedeniyle gösterilemiyor."); return; }
             messages.Cancel(false);

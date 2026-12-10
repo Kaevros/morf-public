@@ -10,6 +10,7 @@ namespace Widgates
     {
         private const uint EventObjectShow = 0x8002, EventObjectHide = 0x8003, EventObjectLocationChange = 0x800B;
         private const uint EventSystemForeground = 3, EventSystemScrollingEnd = 0x0013, EventObjectContentScrolled = 0x8015;
+        private const uint WinEventSkipOwnProcess = 2;
         private readonly TaskbarAppBar appBar = new TaskbarAppBar();
         private readonly HwndSource source;
         private readonly DispatcherTimer refresh;
@@ -109,9 +110,9 @@ namespace Widgates
             if (process == 0) return;
             visibilityHook = SetWinEventHook(EventObjectShow, EventObjectHide, IntPtr.Zero, onWinEvent, process, 0, 0);
             locationHook = SetWinEventHook(EventObjectLocationChange, EventObjectLocationChange, IntPtr.Zero, onWinEvent, process, 0, 0);
-            foregroundHook = SetWinEventHook(EventSystemForeground, EventSystemForeground, IntPtr.Zero, onWinEvent, 0, 0, 0);
-            scrollingHook = SetWinEventHook(EventSystemScrollingEnd, EventSystemScrollingEnd, IntPtr.Zero, onWinEvent, 0, 0, 0);
-            contentScrolledHook = SetWinEventHook(EventObjectContentScrolled, EventObjectContentScrolled, IntPtr.Zero, onWinEvent, 0, 0, 0);
+            foregroundHook = SetWinEventHook(EventSystemForeground, EventSystemForeground, IntPtr.Zero, onWinEvent, 0, 0, WinEventSkipOwnProcess);
+            scrollingHook = SetWinEventHook(EventSystemScrollingEnd, EventSystemScrollingEnd, IntPtr.Zero, onWinEvent, 0, 0, WinEventSkipOwnProcess);
+            contentScrolledHook = SetWinEventHook(EventObjectContentScrolled, EventObjectContentScrolled, IntPtr.Zero, onWinEvent, 0, 0, WinEventSkipOwnProcess);
         }
 
         private static void RemoveHook(ref IntPtr hook)
@@ -152,7 +153,7 @@ namespace Widgates
                 appBar.Subscribe(window, callback, true);
                 UpdateTaskbarHooks(0);
             }
-            if (message == taskbarCreated || message == callback || message == 0x001A || message == 0x007E) QueueUpdate();
+            if (message == taskbarCreated || message == callback || message == 0x001A || message == 0x007E || message == 0x02E0) QueueUpdate();
             return IntPtr.Zero;
         }
 

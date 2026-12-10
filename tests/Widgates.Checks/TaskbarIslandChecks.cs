@@ -54,6 +54,35 @@ namespace Widgates
                 && TaskbarIslandWindow.BottomAlignedTop(screen, false, 48) == 1012,
                 "Taskbar island sits flush with the relevant bottom edge without a floating gap");
             var work = new Rect(-1440, 0, 1440, 960);
+            var coverBounds = TaskbarNativeShell.TrayCoverBounds(new Rect(0, 0, 1920, 1080));
+            Check(coverBounds.Width == 1920 && coverBounds.Height < 1080 && coverBounds.Bottom == 1080,
+                "Tray capture cover stays strictly shorter than the full monitor so Explorer does not treat it as fullscreen");
+            var trayGuardIsland = CreateIsland((_, __, ___) => true);
+            try
+            {
+                const BindingFlags privateFlags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var islandType = typeof(TaskbarIslandWindow);
+                var trayRequestField = islandType.GetField("trayRequest", privateFlags);
+                var shellFullscreenField = islandType.GetField("shellFullscreen", privateFlags);
+                var hasPanelProp = islandType.GetProperty("HasTaskbarPanel", privateFlags);
+                var callbackMsg = (uint)islandType.GetField("appBarCallback", privateFlags).GetValue(trayGuardIsland);
+                var windowMsg = islandType.GetMethod("WindowMessage", privateFlags);
+                using (var activeTrayRequest = new System.Threading.CancellationTokenSource())
+                {
+                    trayRequestField.SetValue(trayGuardIsland, activeTrayRequest);
+                    try
+                    {
+                        object[] args = new object[] { IntPtr.Zero, unchecked((int)callbackMsg), new IntPtr(2), new IntPtr(1), false };
+                        windowMsg.Invoke(trayGuardIsland, args);
+                        Check(!(bool)shellFullscreenField.GetValue(trayGuardIsland),
+                            "ABN_FULLSCREENAPP is ignored while a hidden-tray reveal request is active");
+                        Check((bool)hasPanelProp.GetValue(trayGuardIsland, null),
+                            "Hidden-tray reveal request counts as an active taskbar panel to prevent auto-hide");
+                    }
+                    finally { trayRequestField.SetValue(trayGuardIsland, null); }
+                }
+            }
+            finally { trayGuardIsland.Close(); }
             var leading = new TaskbarPanelPlacement(work, new Rect(-1290, 960, 48, 40), 1.5, false);
             var trailing = new TaskbarPanelPlacement(work, new Rect(-210, 960, 150, 40), 1.5, true);
             Check(leading.Origin(400, 300) == new Point(-860, 332), "Start panel anchors left above its own button at mixed DPI with negative screen coordinates");
@@ -800,6 +829,9 @@ namespace Widgates
                 Check(quickType.GetField("volumeWatch", flags).GetValue(quick) == null,
                     "Closing Quick Settings immediately detaches the volume watch from the panel");
                 calendar.ApplySurface(settings); calendar.ToggleAt(end); calendar.UpdateLayout();
+                var calendarSurface = (Border)typeof(TaskbarCalendarWindow).GetField("surface", flags).GetValue(calendar);
+                Check(calendarSurface.CornerRadius == new CornerRadius(TaskbarPanelPlacement.PanelRadius),
+                    "Calendar panel uses the unified taskbar panel corner radius");
                 var text = Descendants(calendar).OfType<TextBlock>().Select(label => label.Text).ToArray();
                 Check(text.Contains("Yeni bildirim") && !text.Contains("Test private title") && !text.Contains("Test private body"),
                     "Notifications and Calendar respects hidden notification content");
@@ -826,7 +858,11 @@ namespace Widgates
                 var center = new byte[4];
                 trayItem.Icon.CopyPixels(new Int32Rect(trayItem.Icon.PixelWidth / 2, trayItem.Icon.PixelHeight / 2, 1, 1), center, 4, 0);
                 Check(center[2] == 255 && center[3] == 255, "An off-center tray glyph is centered in its transparent canvas");
+                tray.ApplySurface(settings);
                 tray.ShowAt(end, new[] { trayItem }, item => selected = item, (_, __) => { });
+                var traySurface = (Border)typeof(TaskbarTrayWindow).GetField("surface", flags).GetValue(tray);
+                Check(traySurface.CornerRadius == new CornerRadius(TaskbarPanelPlacement.PanelRadius),
+                    "Hidden tray panel uses the unified taskbar panel corner radius");
                 var trayButton = Descendants(tray).OfType<Button>().Single(button => AutomationProperties.GetName(button) == trayItem.Label);
                 Check(tray.IsVisible && tray.ItemCount == 1 && trayItem.Icon != null && trayButton.Content is Image,
                     "Morf renders the hidden tray icon as an image tile with an accessible name");
@@ -844,6 +880,14 @@ namespace Widgates
                     Check(tray.IsVisible, "The hidden-icon panel survives activation changes during the native menu handoff");
                 }
                 finally { other.Close(); tray.EndNativeContext(false); }
+                var previewSurfaceCheck = new TaskbarPreviewWindow();
+                try
+                {
+                    Check(ReferenceEquals(previewSurfaceCheck.Background, ThemePalette.Surface)
+                        && ((Border)previewSurfaceCheck.Content).CornerRadius == new CornerRadius(TaskbarPanelPlacement.PanelRadius),
+                        "Taskbar preview uses opaque ThemePalette.Surface and unified corner radius");
+                }
+                finally { previewSurfaceCheck.Close(); }
             }
             finally { start.Close(); quick.Close(); calendar.Close(); tray.Close(); listener.Dispose(); }
         }

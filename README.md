@@ -16,7 +16,7 @@
 
 Open Morf with **Ctrl + Alt + M** to control the current track, adjust application audio or copy local files between windows. The media island can float or dock to a screen edge. The optional **Taskbar Island** adds Start, Quick Settings, notifications and a calendar at the bottom of the screen.
 
-**`0.3.3-preview`** · The public repository contains the source and build instructions. Binary release preparation is tracked in [release readiness](docs/RELEASING.md).
+**`1.0.0`** · [Download the Windows x64 installer](https://mustafagunay.com/en/morf/).
 
 ## A look at Morf
 

@@ -48,8 +48,7 @@ namespace Widgates
             var modeRow = new DockPanel { Margin = new Thickness(0, 0, 0, 5), MinHeight = 26 };
             mode = new CheckBox
             {
-                Width = 36, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,
-                LayoutTransform = new ScaleTransform(0.8, 0.8)
+                Width = 40, Height = 24, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand
             };
             AutomationProperties.SetName(mode, "Çoklu çıkış");
             mode.Click += (_, __) => ChangeMode();
@@ -66,7 +65,7 @@ namespace Widgates
             };
             modeRow.Children.Add(modeLabel);
             Children.Add(modeRow);
-            Children.Add(new Border { Height = 1, Background = ThemePalette.PopupBorder, Margin = new Thickness(0, 0, 0, 5) });
+            Children.Add(new Border { Height = 1, Background = ThemePalette.Stroke, Margin = new Thickness(0, 0, 0, 5) });
             devices = new StackPanel();
             Children.Add(devices);
             notice = Label("", 11, ThemePalette.Muted);
@@ -82,6 +81,12 @@ namespace Widgates
         internal void Open()
         {
             if (watch != null || disposed) return;
+            if (mode.IsChecked == true && !applying && mirror.Completion.IsCompleted && selected.Count > 0)
+            {
+                selected.Clear();
+                mode.IsChecked = false;
+                UpdateRows();
+            }
             watch = new AudioOutputWatch(QueueRefresh);
             QueueRefresh();
             RefreshLevels();
@@ -136,6 +141,8 @@ namespace Widgates
             if (loaded && list.Length == rows.Count && list.Zip(rows, (device, row) =>
                 device.Id == row.Device.Id && device.Name == row.Device.Name && device.Default == row.Device.Default).All(same => same)) return;
             loaded = true;
+            string previousPrimary = primary == null ? null : primary.Id;
+            int previousSelected = selected.Count;
             primary = list.FirstOrDefault(device => device.Default);
             selected.IntersectWith(list.Where(device => !device.Default).Select(device => device.Id));
             rows.Clear();
@@ -153,6 +160,9 @@ namespace Widgates
                 devices.Children.Add(row.Level);
             }
             UpdateRows();
+            if (mode.IsChecked == true && (!mirror.Completion.IsCompleted || previousSelected != selected.Count)
+                && ((primary == null ? null : primary.Id) != previousPrimary || previousSelected != selected.Count))
+                ApplySelection();
             layoutChanged();
         }
 
@@ -205,11 +215,21 @@ namespace Widgates
             if (Dispatcher.HasShutdownStarted) return;
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (disposed || applying || !mirror.Completion.IsCompleted || mirror.Failure == null) return;
-                selected.Clear();
-                routingError = mode.IsChecked == true ? mirror.Failure : null;
-                UpdateRows();
-                if (IsOpen) layoutChanged();
+                if (disposed || applying || !mirror.Completion.IsCompleted) return;
+                if (mirror.Failure != null)
+                {
+                    selected.Clear();
+                    routingError = mode.IsChecked == true ? mirror.Failure : null;
+                    UpdateRows();
+                    if (IsOpen) layoutChanged();
+                }
+                else if (mode.IsChecked == true && selected.Count > 0)
+                {
+                    selected.Clear();
+                    mode.IsChecked = false;
+                    UpdateRows();
+                    if (IsOpen) layoutChanged();
+                }
             }));
         }
 
@@ -233,7 +253,7 @@ namespace Widgates
                 {
                     if (!selected.Contains(row.Device.Id)) continue;
                     row.Level.IsEnabled = ready;
-                    row.Level.Value = mirror.GetLevel(row.Device.Id) * 100;
+                    if (!row.Level.IsMouseCaptureWithin) row.Level.Value = mirror.GetLevel(row.Device.Id) * 100;
                 }
             }
             finally { settingLevels = false; }
@@ -288,10 +308,12 @@ namespace Widgates
                 ReadOnly = Layout(device.Name, device.Default ? status : null, device.Default ? ThemePalette.Text : ThemePalette.Muted);
                 ReadOnly.MinHeight = 37;
                 ReadOnly.Margin = new Thickness(9, 0, 9, 0);
+                ReadOnly.Focusable = true;
+                ReadOnly.SetResourceReference(FrameworkElement.FocusVisualStyleProperty, "RoundedFocusVisual");
                 AutomationProperties.SetName(ReadOnly, device.Default ? device.Name + " · Etkin çıkış" : device.Name);
 
                 Level = new Slider { Maximum = 100, Value = level * 100, SmallChange = 2, LargeChange = 10,
-                    Height = 24, Margin = new Thickness(9, 0, 9, 4), IsMoveToPointEnabled = true };
+                    MinHeight = 28, Margin = new Thickness(9, 0, 9, 4), IsMoveToPointEnabled = true };
                 AutomationProperties.SetName(Level, device.Name + " ses düzeyi");
             }
 

@@ -36,13 +36,21 @@ namespace Widgates
                 {
                     if (process == null) return null;
                     Task<string> output = process.StandardOutput.ReadToEndAsync();
-                    Task completed = await Task.WhenAny(output, Task.Delay(5000));
-                    if (completed != output)
+                    using (var timeout = new System.Threading.CancellationTokenSource())
                     {
-                        if (!process.HasExited) process.Kill();
-                        return null;
+                        Task delay = Task.Delay(5000, timeout.Token);
+                        Task completed = await Task.WhenAny(output, delay);
+                        if (completed != output)
+                        {
+                            try { if (!process.HasExited) process.Kill(); }
+                            catch (InvalidOperationException) { }
+                            catch (System.ComponentModel.Win32Exception) { }
+                            ObserveFault(output);
+                            return null;
+                        }
+                        timeout.Cancel();
+                        return Parse(await output, catalog);
                     }
-                    return Parse(await output, catalog);
                 }
             }
             catch (System.ComponentModel.Win32Exception) { return null; }
@@ -55,6 +63,11 @@ namespace Widgates
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
+        }
+
+        private static void ObserveFault(Task task)
+        {
+            task.ContinueWith(completed => { if (completed.Exception != null) return; }, TaskContinuationOptions.OnlyOnFaulted);
         }
 
         internal static List<TaskbarPinItem> Parse(string json, IReadOnlyList<TaskbarPinItem> catalog)

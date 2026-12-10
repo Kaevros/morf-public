@@ -13,10 +13,10 @@ try {
     if ((& $Dotnet --version) -notmatch '^10\.') { throw '.NET 10 SDK is required.' }
     if ($DesktopShortcut -and -not $Install) { throw '-DesktopShortcut requires -Install.' }
     $versionSource = Get-Content -LiteralPath 'src/Widgates/BuildInfo.cs' -Raw
-    if ($versionSource -notmatch 'Version = "([0-9.]+)-preview"') { throw 'Cannot read product version.' }
+    if ($versionSource -notmatch 'Version = "([0-9.]+)"') { throw 'Cannot read product version.' }
     $version = $Matches[1]
     [xml]$project = Get-Content -LiteralPath 'src/Widgates/Widgates.csproj'
-    if ($project.Project.PropertyGroup.Version -ne "$version-preview") { throw 'SDK and inbox versions differ.' }
+    if ($project.Project.PropertyGroup.Version -ne "$version") { throw 'SDK and inbox versions differ.' }
     $results = Join-Path $packageRepo 'artifacts/lifecycle-checks'
     New-Item -ItemType Directory -Force -Path $results | Out-Null
     function Invoke-MorfCheck([string]$Label, [scriptblock]$Run) {
@@ -39,13 +39,13 @@ try {
     }
     $exe = Join-Path $packageRepo 'artifacts/inbox-refined-preview/WindowsWidgates.exe'
     if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne "$version.0") { throw 'Built EXE has an unexpected version.' }
-    $share = Join-Path $packageRepo "artifacts/share/Morf-$version-preview"
+    $share = Join-Path $packageRepo "artifacts/share/Morf-$version"
     New-Item -ItemType Directory -Force -Path $share | Out-Null
     # Exact allowlist: no source code, settings, history, build reports or SDK files enter the archive.
     Copy-Item -LiteralPath $exe -Destination (Join-Path $share 'WindowsWidgates.exe') -Force
     Copy-Item -LiteralPath (Join-Path $packageRepo 'LICENSE') -Destination (Join-Path $share 'LISANS.txt') -Force
     @"
-Morf $version-preview
+Morf $version
 
 Windows API tabanı: Windows 10 1809 (17763). .NET Framework 4.8 gerekir.
 Bu önizlemenin tüm Windows sürümlerinde uyumluluğu doğrulanmamıştır.
@@ -68,7 +68,7 @@ korumasını kapatmayın. SHA256.txt, EXE dosyasının doğrulama özetini içer
     ($hash + '  WindowsWidgates.exe') | Set-Content -LiteralPath (Join-Path $share 'SHA256.txt') -Encoding ASCII
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zipPath = Join-Path $packageRepo "artifacts/share/Morf-$version-preview-Windows.zip"
+    $zipPath = Join-Path $packageRepo "artifacts/share/Morf-$version-Windows.zip"
     $temporaryZip = $zipPath + '.tmp-' + [Guid]::NewGuid().ToString('N')
     try {
         $zip = [IO.Compression.ZipFile]::Open($temporaryZip, [IO.Compression.ZipArchiveMode]::Create)

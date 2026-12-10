@@ -29,7 +29,7 @@ namespace Widgates
             if (audioOutputPage == null)
             {
                 audioOutputPage = new AudioOutputPage(audioMirror, () => CloseAudioOutputs(true),
-                    () => { if (!closed && AudioOutputsOpen) UpdateState(false); });
+                    () => { if (!closed && AudioOutputsOpen) { audioOutputPage.UpdateLayout(); UpdateState(false); } });
             }
             panelViewport.Content = audioOutputPage;
             panelViewport.ScrollToTop();
@@ -64,7 +64,9 @@ namespace Widgates
                 UpdateState(false);
             }
             collapse.Stop(); messages.Cancel(false); CloseSourceDrawer(false);
-            var window = new AudioMixerWindow(appearance: settings, openOutputs: ToggleAudioOutputs) { Owner = this, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
+            var window = new AudioMixerWindow(appearance: settings, openOutputs: IsVisible ? (Action)ToggleAudioOutputs : null)
+                { WindowStartupLocation = System.Windows.WindowStartupLocation.Manual };
+            if (IsVisible) window.Owner = this;
             window.ContentRendered += (_, __) => MonitorCatalog.PlaceAudioMixer(window, this, settings.MonitorDevice, dockEdge == DockEdge.Top);
             bool repositioning = false;
             window.SizeChanged += (_, __) => {

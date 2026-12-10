@@ -113,19 +113,24 @@ namespace Widgates
             var icon = new byte[size * size * 4];
             int painted = 0;
             int firstColumn = size, firstRow = size, lastColumn = -1, lastRow = -1;
+            int minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
             for (int row = 0; row < size; row++)
             {
                 for (int column = 0; column < size; column++)
                 {
                     int pixel = (top + row) * stride + (left + column) * 4;
-                    int distance = Math.Max(Math.Abs(surface[pixel] - background[0]),
-                        Math.Max(Math.Abs(surface[pixel + 1] - background[1]), Math.Abs(surface[pixel + 2] - background[2])));
-                    if (distance <= 12) continue;
+                    byte b = surface[pixel], g = surface[pixel + 1], r = surface[pixel + 2];
+                    int distance = Math.Max(Math.Abs(b - background[0]),
+                        Math.Max(Math.Abs(g - background[1]), Math.Abs(r - background[2])));
+                    if (distance <= 10) continue;
                     int destination = (row * size + column) * 4;
-                    icon[destination] = surface[pixel];
-                    icon[destination + 1] = surface[pixel + 1];
-                    icon[destination + 2] = surface[pixel + 2];
+                    icon[destination] = b;
+                    icon[destination + 1] = g;
+                    icon[destination + 2] = r;
                     icon[destination + 3] = (byte)Math.Min(255, distance * 6);
+                    if (r < minR) minR = r; if (r > maxR) maxR = r;
+                    if (g < minG) minG = g; if (g > maxG) maxG = g;
+                    if (b < minB) minB = b; if (b > maxB) maxB = b;
                     firstColumn = Math.Min(firstColumn, column);
                     firstRow = Math.Min(firstRow, row);
                     lastColumn = Math.Max(lastColumn, column);
@@ -133,7 +138,8 @@ namespace Widgates
                     painted++;
                 }
             }
-            if (painted < size / 2 || painted > size * size * 0.9) return null;
+            int spread = Math.Max(maxR - minR, Math.Max(maxG - minG, maxB - minB));
+            if (painted < size / 2 || (painted > size * size * 0.96 && spread < 10)) return null;
             int inkWidth = lastColumn - firstColumn + 1, inkHeight = lastRow - firstRow + 1;
             int padding = Math.Max(1, size / 18);
             int canvas = Math.Max(size * 2 / 3, Math.Max(inkWidth, inkHeight)) + 2 * padding;

@@ -94,8 +94,8 @@ namespace Widgates
 
             var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
             var navPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            navPanel.Children.Add(NavButton("‹", () => ShiftMonth(-1)));
-            navPanel.Children.Add(NavButton("›", () => ShiftMonth(1)));
+            navPanel.Children.Add(NavButton("‹", "Önceki ay", () => ShiftMonth(-1)));
+            navPanel.Children.Add(NavButton("›", "Sonraki ay", () => ShiftMonth(1)));
             DockPanel.SetDock(navPanel, Dock.Right);
             header.Children.Add(navPanel);
 
@@ -123,7 +123,7 @@ namespace Widgates
             Grid.SetRow(calendar, 3);
             root.Children.Add(calendar);
 
-            surface = new Border { CornerRadius = new CornerRadius(20), BorderThickness = new Thickness(1), ClipToBounds = true,
+            surface = new Border { CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), BorderThickness = new Thickness(1), ClipToBounds = true,
                 Child = root };
             Content = surface;
             backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
@@ -154,11 +154,7 @@ namespace Widgates
         internal void ToggleAt(TaskbarPanelPlacement anchor)
         {
             if (IsVisible) { Dismiss(); return; }
-            placement = anchor;
-            placement.Fit(this, Math.Max(PopupWidth, Math.Min(468, placement.WorkWidth * 0.32)),
-                Math.Max(475, Math.Min(752, placement.AvailableHeight * 0.88)));
-            Height = MaxHeight;
-            daySize = Math.Max(14, Math.Min(32, Math.Min((Width - 36) / 7 - 4, (MaxHeight - 180) / 8)));
+            FitToAnchor(anchor);
             DateTime today = DateTime.Today;
             displayedMonth = new DateTime(today.Year, today.Month, 1);
             RenderCalendar();
@@ -170,6 +166,25 @@ namespace Widgates
             PositionPopup();
             Activate();
             backdrop.Refresh(true);
+        }
+
+        private void FitToAnchor(TaskbarPanelPlacement anchor)
+        {
+            placement = anchor;
+            placement.Fit(this, Math.Max(PopupWidth, Math.Min(468, placement.WorkWidth * 0.32)),
+                Math.Max(475, Math.Min(752, placement.AvailableHeight * 0.88)));
+            Height = MaxHeight;
+            daySize = Math.Max(20, Math.Min(32, Math.Min((Width - 36) / 7 - 4, (MaxHeight - 180) / 8)));
+        }
+
+        internal void RepositionAt(TaskbarPanelPlacement anchor)
+        {
+            if (closed || !IsVisible) return;
+            double previousDay = daySize;
+            FitToAnchor(anchor);
+            if (Math.Abs(previousDay - daySize) > 0.5) RenderCalendar();
+            RenderNotifications();
+            PositionPopup();
         }
 
         private void PositionPopup()
@@ -204,9 +219,11 @@ namespace Widgates
             }
             clearNotifications.IsEnabled = visible.Length > 0;
             notificationStatus.Visibility = visible.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            notificationStatus.Text = notifications == null || !notifications.ReadingReady
-                ? (notifications == null ? "Windows bildirimleri bu oturumda kullanılamıyor." : notifications.Status)
-                : "Gösterilecek bildirim yok.";
+            notificationStatus.Text = currentSettings != null && !currentSettings.WindowsNotifications
+                ? "Morf ayarlarında bildirimler kapalı."
+                : (notifications == null || !notifications.ReadingReady
+                    ? (notifications == null ? "Windows bildirimleri bu oturumda kullanılamıyor." : notifications.Status)
+                    : "Gösterilecek bildirim yok.");
             var rules = SourceRules.Parse(currentSettings == null ? "" : currentSettings.NotificationRules);
             foreach (var item in visible)
             {
@@ -224,7 +241,7 @@ namespace Widgates
                 if (show && !string.IsNullOrWhiteSpace(item.Body))
                     text.Children.Add(NotificationText(AppMessage.Clean(item.Body, 180), 11, ThemePalette.Muted));
                 var badge = new Grid { Width = 28, Height = 28, Margin = new Thickness(0, 1, 9, 0), VerticalAlignment = VerticalAlignment.Top };
-                var fallback = new TextBlock { Text = "\uEA8F", FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                var fallback = new TextBlock { Text = "\uEA8F", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
                     FontSize = 14, Foreground = ThemePalette.Muted, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 var icon = new Image { Width = 22, Height = 22, Stretch = Stretch.Uniform };
                 badge.Children.Add(fallback);
@@ -250,12 +267,16 @@ namespace Widgates
             }
         }
 
-        private static async void LoadNotificationIcon(AppMessage message, Image icon, UIElement fallback)
+        private async void LoadNotificationIcon(AppMessage message, Image icon, UIElement fallback)
         {
-            var logo = await MediaAppIcon.GetNotificationAsync(message);
-            if (logo == null) return;
-            icon.Source = logo;
-            fallback.Visibility = Visibility.Collapsed;
+            try
+            {
+                var logo = await MediaAppIcon.GetNotificationAsync(message);
+                if (closed || logo == null) return;
+                icon.Source = logo;
+                fallback.Visibility = Visibility.Collapsed;
+            }
+            catch (Exception) { }
         }
 
         private static TextBlock NotificationText(string text, double size, Brush color)
@@ -280,7 +301,7 @@ namespace Widgates
         private void RenderCalendar()
         {
             DateTime today = DateTime.Today;
-            var culture = CultureInfo.CurrentCulture;
+            var culture = CultureInfo.GetCultureInfo("tr-TR");
             string monthText = displayedMonth.ToString("MMMM yyyy", culture);
             monthTitle.Text = monthText.Length > 0 ? char.ToUpper(monthText[0], culture) + monthText.Substring(1) : monthText;
             string sub = today.ToString("dddd, d MMMM", culture);
@@ -305,9 +326,9 @@ namespace Widgates
                 var label = new TextBlock
                 {
                     Text = day.Day.ToString(CultureInfo.InvariantCulture),
-                    FontSize = 11.5,
+                    FontSize = daySize < 24 ? 10 : 11.5,
                     FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal,
-                    Foreground = isToday ? Brushes.White : (inMonth ? ThemePalette.Text : ThemePalette.Muted),
+                    Foreground = isToday ? ThemePalette.AccentInk : (inMonth ? ThemePalette.Text : ThemePalette.Muted),
                     Opacity = isToday ? 1.0 : (inMonth ? 0.94 : 0.38),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
@@ -323,13 +344,17 @@ namespace Widgates
                 ApplySurface(currentSettings);
         }
 
-        private static Button NavButton(string text, Action click)
+        private static Button NavButton(string text, string accessibleName, Action click)
         {
             var button = new Button
             {
                 Content = new TextBlock { Text = text, FontSize = 15, Foreground = ThemePalette.Muted, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-                Width = 26, Height = 26, Cursor = Cursors.Hand, Background = Brushes.Transparent, BorderThickness = new Thickness(0)
+                Width = 26, Height = 26, Cursor = Cursors.Hand, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+                ToolTip = accessibleName
             };
+            PopupTheme.DelayTooltip(button);
+            System.Windows.Automation.AutomationProperties.SetName(button, accessibleName);
+            button.SetResourceReference(FocusVisualStyleProperty, "RoundedFocusVisual");
             var template = new ControlTemplate(typeof(Button));
             var border = new FrameworkElementFactory(typeof(Border), "Cell");
             border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
@@ -342,6 +367,9 @@ namespace Widgates
             var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
             hover.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Hover, "Cell"));
             template.Triggers.Add(hover);
+            var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+            pressed.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Pressed, "Cell"));
+            template.Triggers.Add(pressed);
             button.Template = template;
             button.Click += (_, __) => click();
             return button;

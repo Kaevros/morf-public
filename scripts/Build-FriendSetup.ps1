@@ -10,14 +10,14 @@ try {
     $friendBuildDirectory = Join-Path $OutputDirectory 'msix-build'
     & (Join-Path $PSScriptRoot 'Build-NotificationPackage.ps1') -CertificateThumbprint $CertificateThumbprint -OutputDirectory $friendBuildDirectory -SdkToolsDirectory $SdkToolsDirectory -PackageRevision $PackageRevision
     $friendVersionSource = Get-Content src/Widgates/BuildInfo.cs -Raw
-    if ($friendVersionSource -notmatch 'Version = "([0-9.]+)-preview"') { throw 'Cannot read product version.' }
+    if ($friendVersionSource -notmatch 'Version = "([0-9.]+)"') { throw 'Cannot read product version.' }
     $friendVersion = $Matches[1]
     $friendVersionLabel = if ($PackageRevision -eq 0) { $friendVersion } else { "$friendVersion.$PackageRevision" }
     $friendLayout = Join-Path $friendOutput 'share'
     if (Test-Path -LiteralPath $friendLayout) { throw 'Choose a fresh output directory; existing share files are preserved.' }
     New-Item -ItemType Directory -Path $friendLayout | Out-Null
     $friendPackageName = "Morf-$friendVersionLabel-x64.msix"
-    Copy-Item -LiteralPath (Join-Path $friendOutput "msix-build/Morf-Notifications-$friendVersion-preview-x64.msix") -Destination (Join-Path $friendLayout $friendPackageName)
+    Copy-Item -LiteralPath (Join-Path $friendOutput "msix-build/Morf-Notifications-$friendVersion-x64.msix") -Destination (Join-Path $friendLayout $friendPackageName)
     $friendCertificate = Get-Item -LiteralPath ("Cert:\CurrentUser\My\" + $CertificateThumbprint)
     Export-Certificate -Cert $friendCertificate -FilePath (Join-Path $friendLayout 'Morf.cer') | Out-Null
     $friendPublicCertificate = New-Object Security.Cryptography.X509Certificates.X509Certificate2((Join-Path $friendLayout 'Morf.cer'))
@@ -29,7 +29,7 @@ using System.Reflection;
 [assembly: AssemblyVersion("$friendVersion.$PackageRevision")]
 [assembly: AssemblyFileVersion("$friendVersion.$PackageRevision")]
 internal static class SetupPayload {
- internal const string Version = "$friendVersionLabel-preview";
+ internal const string Version = "$friendVersionLabel";
  internal const string Package = "$friendPackageName";
  internal const string PackageHash = "$friendPackageHash";
  internal const string CertificateHash = "$friendCertificateHash";
@@ -52,7 +52,7 @@ internal static class SetupPayload {
     $friendVerifyProcess = Start-Process -FilePath (Join-Path $friendLayout 'Kurulum.exe') -ArgumentList '--verify' -WindowStyle Hidden -PassThru -Wait
     if ($friendVerifyProcess.ExitCode -ne 0) { throw 'Setup payload verification failed.' }
     @"
-Morf $friendVersionLabel-preview — arkadaş testi / Windows x64
+Morf $friendVersionLabel — arkadaş testi / Windows x64
 
 ZIP'in tamamını bir klasöre çıkarın ve Kurulum.exe dosyasını açın.
 Kurulum penceresi iki açık adım sunar: sertifika ve Windows MSIX kurulumu.

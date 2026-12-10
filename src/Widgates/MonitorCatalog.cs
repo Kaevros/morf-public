@@ -43,12 +43,19 @@ namespace Widgates
         {
             var monitor = Resolve(device, All()); if (monitor == null) return;
             double scale = monitor.Scale > 0 ? monitor.Scale : 1;
-            window.Width = Math.Min(760, Math.Max(240, monitor.Work.Width / scale - 24));
-            window.Height = Math.Min(640, Math.Max(240, monitor.Work.Height / scale - 24));
-            var handle = new WindowInteropHelper(window).Handle; NativeRect rect;
-            if (handle != IntPtr.Zero && GetWindowRect(handle, out rect))
-                SetWindowPos(handle, IntPtr.Zero, (int)(monitor.Work.Left + Math.Max(0, (monitor.Work.Width - (rect.Right - rect.Left)) / 2)),
-                    (int)(monitor.Work.Top + 12 * scale), 0, 0, 0x0015);
+            double widthDip = Math.Min(760, Math.Max(240, monitor.Work.Width / scale - 24));
+            double heightDip = Math.Min(640, Math.Max(240, monitor.Work.Height / scale - 24));
+            window.Width = widthDip;
+            window.Height = heightDip;
+            var handle = new WindowInteropHelper(window).Handle;
+            if (handle != IntPtr.Zero)
+            {
+                int widthPx = (int)Math.Round(widthDip * scale);
+                int heightPx = (int)Math.Round(heightDip * scale);
+                int x = (int)Math.Round(monitor.Work.Left + Math.Max(0, (monitor.Work.Width - widthPx) / 2.0));
+                int y = (int)Math.Round(monitor.Work.Top + Math.Max(12 * scale, (monitor.Work.Height - heightPx) / 2.0));
+                SetWindowPos(handle, IntPtr.Zero, x, y, 0, 0, 0x0015);
+            }
         }
         internal static void PlaceAudioMixer(Window window, Window owner, string device, bool below)
         {

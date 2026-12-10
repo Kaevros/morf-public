@@ -19,7 +19,7 @@ namespace Widgates
         private readonly Border surface, searchShell;
         private readonly GlassBackdrop backdrop;
         private readonly TextBox searchBox;
-        private readonly TextBlock searchPlaceholder, headerLabel, toggleAllLabel, emptyLabel;
+        private readonly TextBlock searchPlaceholder, headerLabel, toggleAllLabel, emptyLabel, statusBanner;
         private readonly Button toggleAllButton;
         private readonly Button powerButton;
         private readonly UniformGrid pinnedGrid;
@@ -34,7 +34,7 @@ namespace Widgates
         private readonly Border avatar;
         private List<TaskbarPinItem> catalog = new List<TaskbarPinItem>();
         private List<TaskbarPinItem> startPins = new List<TaskbarPinItem>();
-        private bool catalogLoaded, catalogLoading, startReady, showingAllApps, closed, powerActionPending;
+        private bool catalogLoaded, catalogLoading, startReady, showingAllApps, closed, powerActionPending, deactivated, avatarLoaded;
         private WidgetSettings currentSettings;
         private ContextMenu activeMenu;
         private DateTime closedAtUtc, catalogReadAt;
@@ -176,6 +176,12 @@ namespace Widgates
 
             // Footer
             var footerContainer = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            statusBanner = new TextBlock
+            {
+                Foreground = ThemePalette.Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 0, 4, 8), Visibility = Visibility.Collapsed
+            };
+            footerContainer.Children.Add(statusBanner);
             footerContainer.Children.Add(new Border { Height = 1, Background = ThemePalette.Stroke, Margin = new Thickness(0, 0, 0, 10) });
             var footer = new DockPanel();
 
@@ -185,7 +191,6 @@ namespace Widgates
             footer.Children.Add(powerButton);
 
             var winSettingsButton = FooterIconButton("Windows Ayarları", "\uE713");
-            winSettingsButton.Content = TaskbarQuickSettingsWindow.SettingsGlyph();
             winSettingsButton.Click += (_, __) => LaunchAndDismiss("ms-settings:");
             DockPanel.SetDock(winSettingsButton, Dock.Right);
             footer.Children.Add(winSettingsButton);
@@ -203,11 +208,12 @@ namespace Widgates
             {
                 Width = 28, Height = 28, CornerRadius = new CornerRadius(14),
                 Background = ThemePalette.Accent, Margin = new Thickness(2, 0, 10, 0),
-                Child = new TextBlock { Text = initial, Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                Child = new TextBlock { Text = initial, Foreground = ThemePalette.AccentInk, FontSize = 12, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
             };
-            var userRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var userRow = new DockPanel { VerticalAlignment = VerticalAlignment.Center, LastChildFill = true };
+            DockPanel.SetDock(avatar, Dock.Left);
             userRow.Children.Add(avatar);
-            userRow.Children.Add(new TextBlock { Text = userName, Foreground = ThemePalette.Text, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            userRow.Children.Add(new TextBlock { Text = userName, Foreground = ThemePalette.Text, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             footer.Children.Add(userRow);
             footerContainer.Children.Add(footer);
             Grid.SetRow(footerContainer, 3);
@@ -219,7 +225,12 @@ namespace Widgates
 
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; } };
             SizeChanged += (_, __) => { if (IsVisible && placement != null) placement.Position(this, Height); };
-            Deactivated += (_, __) => { if (activeMenu == null || !activeMenu.IsOpen) Dismiss(); };
+            Activated += (_, __) => deactivated = false;
+            Deactivated += (_, __) =>
+            {
+                deactivated = true;
+                if (activeMenu == null || !activeMenu.IsOpen) Dismiss();
+            };
             ThemePalette.SurfaceChanged += OnSurfaceChanged;
             Closed += (_, __) =>
             {
@@ -250,6 +261,9 @@ namespace Widgates
             placeLinks.Columns = Math.Max(1, Math.Min(3, (int)((Width - 36) / 118)));
             showingAllApps = false;
             visibleApps = 40;
+            deactivated = false;
+            statusBanner.Text = "";
+            statusBanner.Visibility = Visibility.Collapsed;
             searchBox.Text = "";
             scroll.ScrollToTop();
             RenderLists();
@@ -265,6 +279,23 @@ namespace Widgates
             backdrop.Refresh(true);
         }
 
+        internal void RepositionAt(TaskbarPanelPlacement anchor)
+        {
+            if (closed || !IsVisible) return;
+            placement = anchor;
+            placement.Fit(this, Math.Max(MenuWidth, Math.Min(640, placement.WorkWidth * 0.48)),
+                Math.Max(MenuHeight, Math.Min(660, placement.AvailableHeight * 0.84)));
+            Height = Math.Min(Height, MaxHeight);
+            placement.Position(this, Height);
+            backdrop.Refresh(true);
+        }
+
+        private void DismissAfterMenuClosed()
+        {
+            if (!closed && deactivated && !IsActive && (activeMenu == null || !activeMenu.IsOpen))
+                Dismiss();
+        }
+
         internal void Dismiss()
         {
             if (!IsVisible) return;
@@ -276,7 +307,7 @@ namespace Widgates
 
         private async void EnsureCatalogAsync()
         {
-            if (catalogLoading || (catalogLoaded && DateTime.UtcNow - catalogReadAt < TimeSpan.FromSeconds(30))) return;
+            if (catalogLoading || (catalogLoaded && DateTime.UtcNow - catalogReadAt < TimeSpan.FromMinutes(3))) return;
             catalogLoading = true;
             try
             {
@@ -286,22 +317,30 @@ namespace Widgates
                 catalogLoaded = true;
                 catalogReadAt = DateTime.UtcNow;
                 if (showingAllApps || !string.IsNullOrEmpty(searchBox.Text)) RenderLists();
-                Task avatarLoad = RefreshAvatarAsync();
-                var pins = await readStartPins(loaded);
+                if (!avatarLoaded) { Task avatarLoad = RefreshAvatarAsync(); }
+                List<TaskbarPinItem> pins = null;
+                try { pins = await readStartPins(loaded); }
+                catch (Exception) { }
                 if (closed) return;
                 if (pins != null) startPins = pins;
                 startReady = true;
-                RenderLists();
+                if (!showingAllApps && string.IsNullOrEmpty(searchBox.Text)) RenderLists();
             }
+            catch (Exception) { }
             finally { catalogLoading = false; }
         }
 
         private async Task RefreshAvatarAsync()
         {
-            var picture = await TaskbarAccountPicture.ReadAsync();
-            if (closed || picture == null) return;
-            avatar.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
-            avatar.Child = null;
+            try
+            {
+                var picture = await TaskbarAccountPicture.ReadAsync();
+                if (closed || picture == null) return;
+                avatarLoaded = true;
+                avatar.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
+                avatar.Child = null;
+            }
+            catch (Exception) { }
         }
 
         private void RenderLists()
@@ -466,7 +505,11 @@ namespace Widgates
             pin.Click += (_, __) => { if (togglePin != null) { togglePin(item); RenderLists(); } };
             if (!IsStorePin(item)) menu.Items.Add(pin);
             activeMenu = menu;
-            menu.Closed += (_, __) => { if (activeMenu == menu) activeMenu = null; };
+            menu.Closed += (_, __) =>
+            {
+                if (activeMenu == menu) activeMenu = null;
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(DismissAfterMenuClosed));
+            };
             menu.IsOpen = true;
         }
 
@@ -489,7 +532,11 @@ namespace Widgates
             }
             if (menu.Items.Count == 0) return;
             activeMenu = menu;
-            menu.Closed += (_, __) => { if (activeMenu == menu) activeMenu = null; };
+            menu.Closed += (_, __) =>
+            {
+                if (activeMenu == menu) activeMenu = null;
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(DismissAfterMenuClosed));
+            };
             menu.IsOpen = true;
         }
 
@@ -549,8 +596,8 @@ namespace Widgates
 
         private void ShowLaunchFailure(string message)
         {
-            emptyLabel.Text = message;
-            emptyLabel.Visibility = Visibility.Visible;
+            statusBanner.Text = message;
+            statusBanner.Visibility = Visibility.Visible;
         }
 
         private static bool IsStorePin(TaskbarPinItem item)
@@ -593,9 +640,10 @@ namespace Widgates
         {
             var button = new Button
             {
-                Content = content, Height = height, Cursor = Cursors.Hand, FocusVisualStyle = null,
+                Content = content, Height = height, Cursor = Cursors.Hand,
                 Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin = new Thickness(2)
             };
+            button.SetResourceReference(FocusVisualStyleProperty, "RoundedFocusVisual");
             if (!double.IsNaN(width)) button.Width = width;
             var template = new ControlTemplate(typeof(Button));
             var border = new FrameworkElementFactory(typeof(Border), "Tile");
@@ -613,9 +661,6 @@ namespace Widgates
             var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
             pressed.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Pressed, "Tile"));
             template.Triggers.Add(pressed);
-            var focused = new Trigger { Property = IsKeyboardFocusedProperty, Value = true };
-            focused.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Hover, "Tile"));
-            template.Triggers.Add(focused);
             button.Template = template;
             button.Click += (_, __) => click();
             return button;

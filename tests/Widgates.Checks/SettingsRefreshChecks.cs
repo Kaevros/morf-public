@@ -32,8 +32,33 @@ namespace Widgates
                 var glassCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(glassSlider));
                 Check(model.Style == SurfaceStyle.Solid && glassCard.Visibility == Visibility.Collapsed && saves == 1, "Solid surface selection commits once and hides irrelevant glass intensity");
                 var exit = Children((DependencyObject)window.Content).OfType<Button>().First(button => button.Content as string == "Morf'tan Çık");
-                Check(ReferenceEquals(exit.Background, ThemePalette.Danger) && ReferenceEquals(exit.Foreground, ThemePalette.DangerInk) && exits == 0,
-                    "Exit is a dedicated red action without triggering on settings creation");
+                Check(ReferenceEquals(exit.Background, ThemePalette.Settings.Danger) && ReferenceEquals(exit.Foreground, ThemePalette.Settings.DangerInk) && exits == 0,
+                    "Exit is a dedicated red action on the isolated Settings palette without triggering on settings creation");
+                var prevPref = ThemePalette.Preference;
+                var prevStyle = ThemePalette.ActiveSurfaceStyle;
+                var prevTrans = ThemePalette.ActiveLiquidTransparency;
+                try
+                {
+                    var settingsSurface = (Border)typeof(SettingsWindow).GetField("root", Private).GetValue(window);
+                    typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, ThemePreference.Light);
+                    ThemePalette.ApplySurface(SurfaceStyle.Solid, 0.85);
+                    window.ApplyWindowMaterial();
+                    var expectedMaterial = new MaterialSurface();
+                    expectedMaterial.Update(MaterialSurface.FixedSettingsAppearance, SystemParameters.HighContrast,
+                        baseColorOverride: ThemePalette.Settings.Surface.Color, strokeColorOverride: ThemePalette.Settings.Stroke.Color);
+                    Check(!ThemePalette.Settings.IsLight && ThemePalette.Settings.IsLiquidGlass
+                        && MaterialSurface.FixedSettingsAppearance.Style == SurfaceStyle.LiquidGlass
+                        && Math.Abs(MaterialSurface.FixedSettingsAppearance.LiquidTransparency - MaterialSurface.TransparencyForLevel(2)) < 0.001
+                        && Math.Abs(ThemePalette.Settings.LiquidBlurIntensity - 1f) < 0.001
+                        && settingsSurface.CornerRadius == new CornerRadius(22)
+                        && ((SolidColorBrush)settingsSurface.Background).Color == ((SolidColorBrush)expectedMaterial.Background).Color,
+                        "Settings window stays locked to Dark Liquid Glass Hafif Renkli when global theme and surface change");
+                }
+                finally
+                {
+                    typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, prevPref);
+                    ThemePalette.ApplySurface(prevStyle, prevTrans);
+                }
                 window.SelectPage(2);
                 Radio(window, "Uyku süresi · 60 dk").IsChecked = true; Click(Button(window, "Başlat")); Click(Button(window, "İptal et"));
                 Check(started == 60 && cancelled == 1 && Children(Page(window)).OfType<ComboBox>().All(picker => AutomationProperties.GetName(picker) != "Uyku süresi"), "The themed sleep choices start the selected duration and cancellation remains explicit");

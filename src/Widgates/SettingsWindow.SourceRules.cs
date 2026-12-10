@@ -13,12 +13,12 @@ namespace Widgates
             var content = Labels(notifications ? "Uygulamaya göre bildirim" : "Medya kaynak önceliği",
                 notifications ? "Yeni uygulamalar genel ayarı izler. Windows'ta bırakılan uygulamaların önceki başlık tercihleri korunur. Listede bu oturumda bildirimi görülen uygulamalar yer alır."
                 : "Öncelikli kaynak çalarken diğer kaynaklara karşı korunur. Hariç kaynaklar otomatik seçilmez veya duraklatılmaz; elle seçilebilir. Tarayıcı sekmeleri tek uygulamadır.");
-            var source = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 6), Foreground = ThemePalette.Text };
-            IslandWindow.StyleSessionPicker(source); AutomationProperties.SetName(source, notifications ? "Bildirim uygulaması" : "Medya uygulaması");
+            var source = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 6), Foreground = Palette.Text, FontSize = 12 };
+            IslandWindow.StyleSessionPicker(source, false, Palette); AutomationProperties.SetName(source, notifications ? "Bildirim uygulaması" : "Medya uygulaması");
             var mode = new ComboBox { ItemsSource = notifications ? new[] { "Genel ayarı izle", "Morf · İçeriği gizle", "Windows'ta bırak" }
-                : new[] { "Normal otomatik takip", "Öncelikli kaynak", "Otomatik kontrolden hariç" }, SelectedIndex = 0, MinHeight = 34, Foreground = ThemePalette.Text };
-            IslandWindow.StyleSessionPicker(mode); AutomationProperties.SetName(mode, "Uygulama tercihi");
-            var notice = Text("", 11); notice.Foreground = ThemePalette.Muted; notice.Margin = new Thickness(0, 6, 0, 0);
+                : new[] { "Normal otomatik takip", "Öncelikli kaynak", "Otomatik kontrolden hariç" }, SelectedIndex = 0, MinHeight = 34, Foreground = Palette.Text, FontSize = 12 };
+            IslandWindow.StyleSessionPicker(mode, false, Palette); AutomationProperties.SetName(mode, "Uygulama tercihi");
+            var notice = Text("", 11); notice.Foreground = Palette.Muted; notice.Margin = new Thickness(0, 6, 0, 0);
             var saved = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             Func<SourceRules> rules = () => SourceRules.Parse(notifications ? settings.NotificationRules : settings.MediaRules);
             Func<SourceChoice[]> available = () => {
@@ -39,8 +39,9 @@ namespace Widgates
                 saved.Children.Clear(); var current = rules(); var entries = available();
                 foreach (string id in current.Ids.ToArray())
                 {
-                    string selected = id; var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
-                    var clear = Button("Kaldır", () => { var next = rules(); next.Set(selected, 0); commit(next); render(); });
+                    string selected = id; var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+                    var clear = SettingsButton("Kaldır", () => { var next = rules(); next.Set(selected, 0); commit(next); render(); });
+                    clear.Margin = new Thickness(8, 0, 0, 0);
                     DockPanel.SetDock(clear, Dock.Right); row.Children.Add(clear);
                     var entry = entries.FirstOrDefault(x => x.Id == id);
                     var label = Text((entry == null ? MediaSourceNames.Friendly(id) : entry.Name) + " · " + mode.Items[current.Get(id)], 11);
@@ -51,16 +52,20 @@ namespace Widgates
             source.SelectionChanged += (_, __) => { var selected = source.SelectedItem as SourceChoice; if (selected != null) mode.SelectedIndex = rules().Get(selected.Id); };
             content.Children.Add(source); content.Children.Add(mode);
             var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-            buttons.Children.Add(Button("Uygula", () => {
+            var applyRule = SettingsButton("Uygula", () => {
                 var selected = source.SelectedItem as SourceChoice; if (selected == null) { refreshSources(); return; }
                 var next = rules();
                 if (!next.Set(selected.Id, mode.SelectedIndex, !notifications)) { notice.Text = "Uygulama sınırına ulaşıldı. Önce bir tercihi kaldırın."; return; }
                 commit(next); notice.Text = "Tercih uygulandı."; render();
-            }));
-            buttons.Children.Add(Button("Listeyi yenile", async () => {
+            });
+            applyRule.Margin = new Thickness(0, 0, 8, 6);
+            buttons.Children.Add(applyRule);
+            var refreshBtn = SettingsButton("Listeyi yenile", async () => {
                 if (notifications && actions.RefreshNotifications != null) await actions.RefreshNotifications();
                 refreshSources(); render();
-            }));
+            });
+            refreshBtn.Margin = new Thickness(0, 0, 0, 6);
+            buttons.Children.Add(refreshBtn);
             content.Children.Add(buttons); content.Children.Add(notice); content.Children.Add(saved);
             refreshSources(); render();
             if (target == null) Card(content); else target.Children.Add(content);

@@ -137,7 +137,7 @@ namespace Widgates
         }
         private void RequestExit()
         {
-            OpenSettings(); if (settingsWindow != null) settingsWindow.RequestExitConfirmation();
+            OpenSettings(true);
         }
         private async System.Threading.Tasks.Task<string> RefreshApplicationAsync()
         {
@@ -179,6 +179,7 @@ namespace Widgates
                 Grid.SetColumn(playbackControls, 1);
                 Grid.SetColumnSpan(playbackControls, 1);
                 playbackControls.HorizontalAlignment = HorizontalAlignment.Right;
+                if (extraControls != null) extraControls.HorizontalAlignment = HorizontalAlignment.Right;
             }
             else
             {
@@ -188,6 +189,7 @@ namespace Widgates
                 Grid.SetColumn(playbackControls, 0);
                 Grid.SetColumnSpan(playbackControls, 2);
                 playbackControls.HorizontalAlignment = HorizontalAlignment.Center;
+                if (extraControls != null) extraControls.HorizontalAlignment = HorizontalAlignment.Center;
                 Grid.SetRow(volumePanel, empty ? 0 : 1);
                 Grid.SetColumn(volumePanel, 0);
                 Grid.SetColumnSpan(volumePanel, 2);

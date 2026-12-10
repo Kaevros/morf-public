@@ -44,7 +44,7 @@ namespace Widgates
         {
             if (!hideSuspended) return;
             hideSuspended = false;
-            if (active && !SetNativeTaskbarsVisible(false, false)) Disable();
+            if (active) SetNativeTaskbarsVisible(false, false);
         }
 
         internal bool Enable(bool freeWorkArea)
@@ -333,8 +333,12 @@ namespace Widgates
                 {
                     var value = key == null ? null : key.GetValue(valueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
                     if (value == null) return true;
-                    pending = value is int && (int)value == 1;
-                    return pending;
+                    if (value is int && ((int)value == 0 || (int)value == 1))
+                    {
+                        pending = (int)value == 1;
+                        return true;
+                    }
+                    return false;
                 }
             }
             catch (IOException) { return false; }

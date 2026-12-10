@@ -88,9 +88,18 @@ namespace Widgates
             var choice = PictureInPictureSetup.Choose(settingsWindow);
             if (choice == null) return;
             ConfigurePictureInPicture();
-            if (!pipRegistered) { MessageBox.Show(pipSetupFailure, "Morf · PiP"); return; }
+            if (!pipRegistered)
+            {
+                if (settingsWindow != null && settingsWindow.IsVisible) MessageBox.Show(settingsWindow, pipSetupFailure, "Morf · PiP");
+                else MessageBox.Show(pipSetupFailure, "Morf · PiP");
+                return;
+            }
             PictureInPictureRegistration.OpenFolder();
-            if (!choice.Open()) MessageBox.Show("Tarayıcınızın uzantılar sayfasından açılan klasörü yükleyin.", "Morf · PiP");
+            if (!choice.Open())
+            {
+                if (settingsWindow != null && settingsWindow.IsVisible) MessageBox.Show(settingsWindow, "Tarayıcınızın uzantılar sayfasından açılan klasörü yükleyin.", "Morf · PiP");
+                else MessageBox.Show("Tarayıcınızın uzantılar sayfasından açılan klasörü yükleyin.", "Morf · PiP");
+            }
         }
     }
 }

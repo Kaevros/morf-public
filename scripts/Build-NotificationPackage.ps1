@@ -42,7 +42,7 @@ try {
     }
     $notificationPublisher = [Security.SecurityElement]::Escape($notificationPublisher)
     $notificationVersionSource = Get-Content -LiteralPath 'src/Widgates/BuildInfo.cs' -Raw
-    if ($notificationVersionSource -notmatch 'Version = "([0-9.]+)-preview"') { throw 'Cannot read product version.' }
+    if ($notificationVersionSource -notmatch 'Version = "([0-9.]+)"') { throw 'Cannot read product version.' }
     $notificationVersion = $Matches[1]
     @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -79,7 +79,7 @@ try {
 "@ | Set-Content -LiteralPath (Join-Path $notificationStage 'AppxManifest.xml') -Encoding UTF8
     $notificationFiles = @(Get-ChildItem -LiteralPath $notificationStage -File -Recurse | ForEach-Object { $_.FullName.Substring($notificationStage.Length + 1).Replace('\','/') } | Sort-Object)
     if (($notificationFiles -join ',') -ne 'AppxManifest.xml,Assets/logo-150.png,Assets/logo-44.png,Assets/logo-50.png,WindowsWidgates.exe') { throw 'Unexpected files in notification package layout.' }
-    $notificationPackage = Join-Path $notificationOutput "Morf-Notifications-$notificationVersion-preview-x64.msix"
+    $notificationPackage = Join-Path $notificationOutput "Morf-Notifications-$notificationVersion-x64.msix"
     & $notificationMakeAppx pack /o /d $notificationStage /p $notificationPackage
     if ($LASTEXITCODE -ne 0) { throw 'MSIX validation or packing failed.' }
     if ($CertificateThumbprint) {

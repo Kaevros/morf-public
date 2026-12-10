@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -29,7 +30,7 @@ namespace Widgates
             hideAfterLeave.Tick += (_, __) =>
             {
                 hideAfterLeave.Stop();
-                if (IsMouseOver || IsKeyboardFocusWithin || HasTaskbarPanel) return;
+                if (IsPointerOnBar() || IsKeyboardFocusWithin || HasTaskbarPanel) return;
                 revealedFromEdge = false;
                 UpdateAutoHide();
             };
@@ -39,6 +40,14 @@ namespace Widgates
             startMenu.IsVisibleChanged += (_, __) => ScheduleEdgeHide();
             calendar.IsVisibleChanged += (_, __) => ScheduleEdgeHide();
             quickSettings.IsVisibleChanged += (_, __) => ScheduleEdgeHide();
+        }
+
+        private bool IsPointerOnBar()
+        {
+            if (IsMouseOver) return true;
+            if (!IsVisible || barPixels.IsEmpty) return false;
+            NativeCursorPoint cursor;
+            return GetCursorPos(out cursor) && barPixels.Contains(new Point(cursor.X, cursor.Y));
         }
 
         private bool HasTaskbarPanel
@@ -62,9 +71,17 @@ namespace Widgates
                 StopAutoHide();
                 return;
             }
+            // Freeze overlap / reveal state while Explorer is transiently opened for hidden-tray capture.
+            if (trayRequest != null)
+            {
+                ApplyAutoHideVisibility();
+                return;
+            }
             IntPtr foreground = TaskbarNativeShell.ForegroundWindow;
             bool smart = currentSettings != null && !currentSettings.TaskbarReserveSpace;
-            if (!smart || !TaskbarWindows.IsOwnProcess(foreground))
+            bool skipOverlapUpdate = smart && (TaskbarWindows.IsOwnProcess(foreground)
+                || (HasTaskbarPanel && TaskbarNativeShell.IsNativeShellHost(foreground)));
+            if (!skipOverlapUpdate)
                 foregroundOverlaps = smart && !showingDesktop && !KeepTaskbarDuringTaskView()
                     && TaskbarWindows.OverlapsTaskbar(TaskbarWindows.ActiveWindow, barPixels);
             ApplyAutoHideVisibility();
@@ -77,7 +94,7 @@ namespace Widgates
                 revealedFromEdge = false;
                 hideAfterLeave.Stop();
             }
-            if (foregroundOverlaps && !revealedFromEdge && !IsMouseOver && !HasTaskbarPanel)
+            if (foregroundOverlaps && !revealedFromEdge && !IsPointerOnBar() && !HasTaskbarPanel)
             {
                 if (IsVisible)
                 {
@@ -91,7 +108,7 @@ namespace Widgates
                 UpdateHiddenStatus();
                 return;
             }
-            if (foregroundOverlaps && IsMouseOver) revealedFromEdge = true;
+            if (foregroundOverlaps && IsPointerOnBar()) revealedFromEdge = true;
             HideRevealEdge();
             if (statusPeek != null) statusPeek.Dismiss(animate: true);
             if (IsVisible) return;
@@ -123,7 +140,12 @@ namespace Widgates
             }
             var bounds = new Rect(barPixels.Left, barPixels.Bottom - 2, barPixels.Width, 2);
             bool changed = !revealEdge.IsVisible || bounds != revealPixels;
-            if (!changed) return;
+            if (!changed)
+            {
+                IntPtr existing = new WindowInteropHelper(revealEdge).Handle;
+                if (existing != IntPtr.Zero) SetWindowPos(existing, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
+                return;
+            }
             revealEdge.Width = bounds.Width / monitor.Scale;
             revealEdge.Height = bounds.Height / monitor.Scale;
             revealEdge.Left = bounds.Left / monitor.Scale;
@@ -170,5 +192,11 @@ namespace Widgates
             if (statusPeek == null) statusPeek = new TaskbarStatusWindow();
             statusPeek.Present(barPixels, monitor.Scale);
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeCursorPoint { internal int X, Y; }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out NativeCursorPoint point);
     }
 }

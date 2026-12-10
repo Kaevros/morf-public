@@ -430,6 +430,7 @@ namespace Widgates
             startMenu.ApplySurface(settings);
             calendar.ApplySurface(settings);
             quickSettings.ApplySurface(settings);
+            if (trayPanel != null) trayPanel.ApplySurface(settings);
             if (UseNativeFlyouts)
             {
                 startMenu.Dismiss();
@@ -546,6 +547,11 @@ namespace Widgates
                 return;
             }
             if (monitor != null && lastDisplayCount > 1 && MonitorFromWindow(fg, 2) != monitor.Handle)
+            {
+                shellFullscreen = false;
+                return;
+            }
+            if (monitor != null && !DesktopPlacement.IsWindowFullscreenOnMonitor(fg, monitor))
                 shellFullscreen = false;
         }
 
@@ -615,18 +621,27 @@ namespace Widgates
         private async void OpenTrayOverflow()
         {
             if (monitor == null || trayRequest != null || InFullscreen || !IsVisible) return;
-            await RunTrayRequest(async token =>
+            IntPtr externalBefore = lastActiveWindow;
+            bool wasRevealed = foregroundOverlaps || revealedFromEdge;
+            trayOverflowButton.Opacity = 0.65;
+            try
             {
-                var items = await TaskbarNativeShell.ReadTrayIconsAsync(revealTray, finishTrayReveal, token);
-                await Dispatcher.Yield(DispatcherPriority.Background);
-                if (token.IsCancellationRequested || !IsVisible || InFullscreen || closed || monitor == null) return;
-                if (trayPanel == null)
+                await RunTrayRequest(async token =>
                 {
-                    trayPanel = new TaskbarTrayWindow();
-                    trayPanel.IsVisibleChanged += (_, __) => ScheduleEdgeHide();
-                }
-                trayPanel.ShowAt(new TaskbarPanelPlacement(monitor, trayOverflowButton, false, centered: true), items, InvokeTrayItem, OpenTrayItemContext);
-            });
+                    var items = await TaskbarNativeShell.ReadTrayIconsAsync(revealTray, finishTrayReveal, token);
+                    if (token.IsCancellationRequested || !IsVisible || InFullscreen || closed || monitor == null) return;
+                    if (!trayOverflowButton.IsLoaded || !trayOverflowButton.IsVisible || PresentationSource.FromVisual(trayOverflowButton) == null) return;
+                    if (wasRevealed) revealedFromEdge = true;
+                    if (trayPanel == null)
+                    {
+                        trayPanel = new TaskbarTrayWindow();
+                        trayPanel.IsVisibleChanged += (_, __) => ScheduleEdgeHide();
+                    }
+                    if (currentSettings != null) trayPanel.ApplySurface(currentSettings);
+                    trayPanel.ShowAt(new TaskbarPanelPlacement(monitor, trayOverflowButton, false, centered: true), items, InvokeTrayItem, OpenTrayItemContext, externalBefore);
+                });
+            }
+            finally { if (!closed) trayOverflowButton.Opacity = 1; }
         }
 
         private async void InvokeTrayItem(TaskbarNativeShell.TrayItem item)
@@ -664,6 +679,7 @@ namespace Widgates
                 trayRequest = request;
                 try { await action(request.Token); }
                 catch (OperationCanceledException) { }
+                catch (InvalidOperationException) { }
                 catch (System.ComponentModel.Win32Exception) { }
                 catch (COMException) { }
                 catch (UnauthorizedAccessException) { }
@@ -673,8 +689,9 @@ namespace Widgates
 
         private void CancelTrayRequest()
         {
-            if (trayRequest == null) return;
-            trayRequest.Cancel();
+            var active = trayRequest;
+            if (active == null) return;
+            try { active.Cancel(); } catch (ObjectDisposedException) { }
         }
 
         private void OnNetworkAvailabilityChanged(object sender, NetworkAvailabilityEventArgs e)
@@ -768,7 +785,7 @@ namespace Widgates
             if (!visible)
             {
                 batteryPanel.Visibility = Visibility.Collapsed;
-                if (wasVisible) PlaceIsland();
+                if (wasVisible) QueueRefresh();
                 return;
             }
             int pct = status.BatteryLifePercent;
@@ -784,7 +801,7 @@ namespace Widgates
                 : (charging ? BatteryChargingBrush : ThemePalette.Muted)));
             batteryFill.Background = batteryShell.BorderBrush = batteryCap.Background = batteryCharging.Fill = ink;
             if (!batteryTooltip.IsOpen) batteryTooltip.Content = BatteryHint(status);
-            if (!wasVisible) PlaceIsland();
+            if (!wasVisible) QueueRefresh();
         }
 
         private void Refresh(bool updateReplacement = true)
@@ -938,8 +955,12 @@ namespace Widgates
                 foreach (var button in row.Children.OfType<Button>()) button.Height = buttonHeight;
                 for (int i = 0; i < shownApps; i++) ((FrameworkElement)displayOrder[i].Button.Content).Height = buttonHeight;
                 PlaceIsland();
-                if (quickSettings.IsVisible && monitor != null && surface.IsVisible)
-                    quickSettings.RepositionAt(new TaskbarPanelPlacement(monitor, surface, true));
+                if (monitor != null && surface.IsVisible)
+                {
+                    if (quickSettings.IsVisible) quickSettings.RepositionAt(new TaskbarPanelPlacement(monitor, surface, true));
+                    if (startMenu.IsVisible) startMenu.RepositionAt(CenteredPanelPlacement());
+                    if (calendar.IsVisible) calendar.RepositionAt(new TaskbarPanelPlacement(monitor, surface, true));
+                }
             }
             ReconcilePreview(reposition);
             UpdateAutoHide();
@@ -1096,6 +1117,7 @@ namespace Widgates
         {
             startMenu.Dismiss();
             calendar.Dismiss();
+            quickSettings.Dismiss();
             var items = new List<MenuItem>();
             foreach (var slot in displayOrder.Skip(shownApps))
             {
@@ -1117,6 +1139,7 @@ namespace Widgates
         {
             startMenu.Dismiss();
             calendar.Dismiss();
+            quickSettings.Dismiss();
             var items = new List<Control>();
             if (slot.Windows.Length > 1)
             {
@@ -1222,6 +1245,7 @@ namespace Widgates
         {
             startMenu.Dismiss();
             calendar.Dismiss();
+            quickSettings.Dismiss();
             var items = new List<Control>();
             var mixer = new MenuItem { Header = "Morf Ses Karıştırıcısı" };
             mixer.Click += (_, __) => { if (openMixer != null) openMixer(); };
@@ -1243,6 +1267,7 @@ namespace Widgates
         {
             startMenu.Dismiss();
             calendar.Dismiss();
+            quickSettings.Dismiss();
             var items = new List<Control>();
             var dateSettings = new MenuItem { Header = "Tarih ve saat ayarları" };
             dateSettings.Click += (_, __) => TaskbarWindows.Launch("ms-settings:dateandtime");
@@ -1336,6 +1361,7 @@ namespace Widgates
         {
             startMenu.Dismiss();
             calendar.Dismiss();
+            quickSettings.Dismiss();
             var items = new List<Control>();
             var sync = new MenuItem { Header = "Windows sabit uygulamalarını içe aktar" };
             sync.Click += (_, __) =>
@@ -1528,9 +1554,13 @@ namespace Widgates
                 {
                     bool previouslyFullscreen = InFullscreen;
                     IntPtr fg = TaskbarNativeShell.ForegroundWindow;
+                    bool entering = lparam != IntPtr.Zero;
+                    if (entering && (trayRequest != null || TaskbarWindows.IsOwnProcess(fg)))
+                        return IntPtr.Zero;
                     bool onThisMonitor = monitor != null && (lastDisplayCount <= 1 || fg == IntPtr.Zero
                         || MonitorFromWindow(fg, 2) == monitor.Handle);
-                    shellFullscreen = lparam != IntPtr.Zero && onThisMonitor;
+                    bool verified = !entering || fg == IntPtr.Zero || monitor == null || DesktopPlacement.IsWindowFullscreenOnMonitor(fg, monitor);
+                    shellFullscreen = entering && onThisMonitor && verified;
                     if (previouslyFullscreen != InFullscreen)
                         Dispatcher.BeginInvoke(new Action(ApplyFullscreenVisibility));
                 }
@@ -1646,6 +1676,10 @@ namespace Widgates
             presenter.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
             cell.AppendChild(presenter);
             template.VisualTree = cell;
+
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Hover, "Cell"));
+            template.Triggers.Add(hover);
 
             var down = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
             down.Setters.Add(new Setter(UIElement.OpacityProperty, 0.72, "ContentHost"));

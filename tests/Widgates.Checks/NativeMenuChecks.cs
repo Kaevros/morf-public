@@ -86,12 +86,14 @@ namespace Widgates
                     ThemePalette.Refresh(); ThemePalette.NotifySurfaceChanged(); Invoke(widget, "ApplySettings", false);
                     dialog.SelectPage(0); await Task.Delay(100);
                     var surface = (Border)dialog.Content;
-                    var glass = surface.Background as LinearGradientBrush;
-                    Check(glass != null && glass.IsFrozen
-                        && (preference == ThemePreference.Light ? glass.GradientStops[1].Color.R > 170 : glass.GradientStops[1].Color.R < 90),
-                        preference + " settings use the matching Yumuşak cam surface");
-                    Check(Descendants(surface).OfType<TextBlock>().Where(text => text.Text.Length > 0).All(text => ((SolidColorBrush)text.Foreground).Color == ThemePalette.Text.Color
-                        || ((SolidColorBrush)text.Foreground).Color == ThemePalette.Muted.Color || ((SolidColorBrush)text.Foreground).Color == ThemePalette.DangerInk.Color), preference + " settings labels have readable theme colors");
+                    var glass = surface.Background as SolidColorBrush;
+                    var expectedColor = SystemParameters.HighContrast ? SystemColors.WindowColor
+                        : Color.FromArgb(MaterialSurface.LiquidFillOpacity(2, false), 16, 16, 18);
+                    Check(glass != null && glass.Color == expectedColor,
+                        preference + " settings retain the fixed tinted dark surface or system high contrast");
+                    var palette = ThemePalette.Settings;
+                    Check(Descendants(surface).OfType<TextBlock>().Where(text => text.Text.Length > 0).All(text => ((SolidColorBrush)text.Foreground).Color == palette.Text.Color
+                        || ((SolidColorBrush)text.Foreground).Color == palette.Muted.Color || ((SolidColorBrush)text.Foreground).Color == palette.DangerInk.Color), preference + " settings labels have readable theme colors");
                     Check(Descendants(surface).OfType<Image>().Any(image => ReferenceEquals(image.Source, BrandAssets.HeaderLogo)), preference + " settings contain the Morf logo");
                     for (int pageIndex = 0; pageIndex < 6; pageIndex++)
                     {
@@ -210,7 +212,7 @@ namespace Widgates
         private static T Field<T>(object instance, string name) { return (T)instance.GetType().GetField(name, Private).GetValue(instance); }
         private static void Invoke(object instance, string method, params object[] args)
         {
-            instance.GetType().GetMethod(method, Private | BindingFlags.DeclaredOnly).Invoke(instance, args);
+            instance.GetType().GetMethod(method, Private | BindingFlags.DeclaredOnly, null, args.Select(arg => arg.GetType()).ToArray(), null).Invoke(instance, args);
         }
 
         private static System.Collections.Generic.IEnumerable<DependencyObject> Descendants(DependencyObject root)

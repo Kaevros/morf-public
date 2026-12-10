@@ -18,7 +18,7 @@ namespace Widgates
         private readonly UniformGrid cards = new UniformGrid();
         private readonly List<PreviewCard> content = new List<PreviewCard>();
         private IntPtr handle;
-        private int regionWidth, regionHeight, regionDiameter;
+        private int regionWidth, regionHeight, regionDiameter, lastCapacity = 4;
         internal int LiveCount { get { return content.FindAll(card => card.Thumbnail != IntPtr.Zero).Count; } }
 
         internal TaskbarPreviewWindow()
@@ -32,9 +32,10 @@ namespace Widgates
             UseLayoutRounding = true;
             WindowStartupLocation = WindowStartupLocation.Manual;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
-            Background = ThemePalette.PopupSurface;
+            PopupTheme.ApplyTooltips(Resources);
+            Background = ThemePalette.Surface;
             Content = new Border { BorderThickness = new Thickness(1), BorderBrush = ThemePalette.Stroke,
-                CornerRadius = new CornerRadius(12), Padding = new Thickness(5), Child = cards };
+                CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), Padding = new Thickness(5), Child = cards };
             SourceInitialized += (_, __) =>
             {
                 handle = new WindowInteropHelper(this).Handle;
@@ -52,14 +53,29 @@ namespace Widgates
             Dismiss();
             if (placement.AvailableHeight < 68 || placement.WorkWidth < 110) return;
             int capacity = Math.Max(1, Math.Min(4, (int)((placement.WorkWidth - 26) / CardWidth)));
+            lastCapacity = capacity;
             foreach (var entry in entries)
             {
                 if (content.Count >= capacity) break;
                 if (!TaskbarWindows.IsCurrent(entry)) continue;
                 var title = new TextBlock { Text = entry.Title, Foreground = ThemePalette.Text, FontSize = 11,
                     TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
-                var placeholder = new Image { Source = icon, Width = 28, Height = 28 };
-                var image = new Border { Background = ThemePalette.Shelf, Child = placeholder };
+                UIElement placeholder;
+                if (icon != null)
+                {
+                    var placeholderImage = new Image { Source = icon, Width = 28, Height = 28 };
+                    RenderOptions.SetBitmapScalingMode(placeholderImage, BitmapScalingMode.HighQuality);
+                    placeholder = placeholderImage;
+                }
+                else
+                {
+                    var glyph = TaskbarIslandWindow.StrokeGlyph("M 2,3 H 14 V 13 H 2 Z M 2,6 H 14", 16);
+                    glyph.Stroke = ThemePalette.Muted;
+                    glyph.HorizontalAlignment = HorizontalAlignment.Center;
+                    glyph.VerticalAlignment = VerticalAlignment.Center;
+                    placeholder = glyph;
+                }
+                var image = new Border { Background = ThemePalette.Card, CornerRadius = new CornerRadius(6), ClipToBounds = true, Child = placeholder };
                 var layout = new DockPanel { LastChildFill = true };
                 var heading = new DockPanel { Margin = new Thickness(7, 0, 4, 1), Height = 24 };
                 var closeButton = SettingsWindow.Button("Pencereyi kapat", () => close(entry), navigation: true);
@@ -73,6 +89,7 @@ namespace Widgates
                 if (icon != null)
                 {
                     var appIcon = new Image { Source = icon, Width = 13, Height = 13, Margin = new Thickness(0, 0, 6, 0) };
+                    RenderOptions.SetBitmapScalingMode(appIcon, BitmapScalingMode.HighQuality);
                     DockPanel.SetDock(appIcon, Dock.Left);
                     heading.Children.Add(appIcon);
                 }
@@ -113,6 +130,14 @@ namespace Widgates
 
         internal bool UpdateEntries(IReadOnlyList<TaskbarEntry> entries)
         {
+            int eligible = 0;
+            foreach (var entry in entries)
+            {
+                if (!TaskbarWindows.IsCurrent(entry)) continue;
+                eligible++;
+                if (eligible >= lastCapacity) break;
+            }
+            if (eligible != content.Count) return false;
             foreach (var card in content)
             {
                 TaskbarEntry current = null;
@@ -170,7 +195,7 @@ namespace Widgates
             NativeRect size;
             if (handle != IntPtr.Zero && GetClientRect(handle, out size) && size.Right > 0 && size.Bottom > 0)
             {
-                int diameter = Math.Max(2, (int)Math.Round(24 * VisualTreeHelper.GetDpi(this).DpiScaleX));
+                int diameter = Math.Max(2, (int)Math.Round(TaskbarPanelPlacement.PanelRadius * 2 * VisualTreeHelper.GetDpi(this).DpiScaleX));
                 if (size.Right != regionWidth || size.Bottom != regionHeight || diameter != regionDiameter)
                 {
                     IntPtr region = CreateRoundRectRgn(0, 0, size.Right + 1, size.Bottom + 1, diameter, diameter);
@@ -217,13 +242,17 @@ namespace Widgates
             var template = new ControlTemplate(typeof(Button));
             var border = new FrameworkElementFactory(typeof(Border), "Card");
             border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-            border.SetValue(Border.PaddingProperty, new Thickness(6));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+            border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
             var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
             border.AppendChild(presenter);
             template.VisualTree = border;
             var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
             hover.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Hover, "Card"));
             template.Triggers.Add(hover);
+            var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+            pressed.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Pressed, "Card"));
+            template.Triggers.Add(pressed);
             return template;
         }
 
@@ -232,7 +261,7 @@ namespace Widgates
             internal TaskbarEntry Entry;
             internal TextBlock Title;
             internal Border Area;
-            internal Image Placeholder;
+            internal UIElement Placeholder;
             internal IntPtr Thumbnail;
         }
 

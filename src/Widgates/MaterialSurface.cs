@@ -41,11 +41,18 @@ namespace Widgates
             return light ? (byte)(level == 0 ? 56 : level == 1 ? 142 : 172)
                 : (byte)(level == 0 ? 41 : level == 1 ? 118 : 166);
         }
-        internal void Update(WidgetSettings settings, bool highContrast, double minimumOpacity = 0)
+        internal static readonly WidgetSettings FixedSettingsAppearance = new WidgetSettings
         {
-            Color baseColor = highContrast ? SystemColors.WindowColor : ThemePalette.BaseSurfaceColor;
+            Style = SurfaceStyle.LiquidGlass,
+            LiquidTransparency = TransparencyForLevel(2)
+        };
+
+        internal void Update(WidgetSettings settings, bool highContrast, double minimumOpacity = 0, Color? baseColorOverride = null, Color? strokeColorOverride = null)
+        {
+            Color baseColor = highContrast ? SystemColors.WindowColor : (baseColorOverride ?? ThemePalette.BaseSurfaceColor);
+            Color strokeColor = highContrast ? SystemColors.WindowTextColor : (strokeColorOverride ?? ThemePalette.Stroke.Color);
             string tint = IsTintable(settings.Style) ? WidgetSettings.NormalizeGlassTint(settings.GlassTint) : "";
-            string next = settings.Style + ":" + settings.GlassStrength + ":" + settings.Opacity + ":" + settings.LiquidTransparency + ":" + tint + ":" + highContrast + ":" + baseColor + ":" + minimumOpacity
+            string next = settings.Style + ":" + settings.GlassStrength + ":" + settings.Opacity + ":" + settings.LiquidTransparency + ":" + tint + ":" + highContrast + ":" + baseColor + ":" + strokeColor + ":" + minimumOpacity
                 + (highContrast ? SystemColors.WindowTextColor.ToString() : "");
             if (signature == next) return;
             signature = next;
@@ -69,7 +76,7 @@ namespace Widgates
             if (settings.Style == SurfaceStyle.Solid)
             {
                 Background = Freeze(new SolidColorBrush(baseColor), opacity);
-                Edge = Freeze(new SolidColorBrush(ThemePalette.Stroke.Color), opacity);
+                Edge = Freeze(new SolidColorBrush(strokeColor), opacity);
                 Highlight = Brushes.Transparent;
                 return;
             }
@@ -127,7 +134,7 @@ namespace Widgates
                 fill.GradientStops.Add(new GradientStop(body, soft ? 0.65 : 0.42));
                 fill.GradientStops.Add(new GradientStop(bottom, 1));
                 Background = Freeze(fill, opacity);
-                Color rim = Mix(ThemePalette.Stroke.Color, chosen, 0.24);
+                Color rim = Mix(strokeColor, chosen, 0.24);
                 Color upperRim = light ? Mix(rim, Colors.Black, 0.18) : Mix(rim, Colors.White, soft ? 0.25 : 0.42);
                 upperRim.A = (byte)(soft ? 100 : 151);
                 rim.A = (byte)(soft ? 75 : 105);

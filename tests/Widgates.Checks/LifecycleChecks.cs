@@ -67,7 +67,7 @@ namespace Widgates
             }
             finally { widget.Close(); }
         }
-        private static void Call(object target, string method) { target.GetType().GetMethod(method, Private).Invoke(target, null); }
+        private static void Call(object target, string method) { target.GetType().GetMethod(method, Private, null, Type.EmptyTypes, null).Invoke(target, null); }
         internal static async Task RunAsync(string output)
         {
             var swipe = new TrackSwipe();

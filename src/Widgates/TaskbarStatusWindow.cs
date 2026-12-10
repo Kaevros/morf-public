@@ -19,6 +19,7 @@ namespace Widgates
     internal sealed class TaskbarStatusWindow : Window
     {
         private readonly Grid statusSurface, statusConnection, statusBattery, statusWireless;
+        private readonly ColumnDefinition batteryColumn;
         private readonly TextBlock statusClock;
         private readonly Path statusPower, statusEthernet, statusOffline;
         private readonly Path[] statusWifiBars;
@@ -27,6 +28,7 @@ namespace Widgates
         private readonly bool?[] darkInk = new bool?[3];
         private readonly DispatcherTimer clock = new DispatcherTimer(DispatcherPriority.Background);
         private readonly Func<Task<TaskbarNetwork>> readNetwork;
+        private HwndSource hwndSource;
         private Rect pixels = Rect.Empty;
         private string statusPowerText;
         private bool statusPluggedIn;
@@ -67,7 +69,8 @@ namespace Widgates
             statusSurface = new Grid { Opacity = 0 };
             statusSurface.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             statusSurface.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
-            statusSurface.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            batteryColumn = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) };
+            statusSurface.ColumnDefinitions.Add(batteryColumn);
             Grid.SetColumn(statusClock, 1);
             Grid.SetColumn(statusBattery, 2);
             foreach (var part in parts) statusSurface.Children.Add(part);
@@ -82,16 +85,17 @@ namespace Widgates
             WindowStartupLocation = WindowStartupLocation.Manual;
             Focusable = false;
             Background = Brushes.Transparent;
-            FontFamily = new FontFamily("Segoe UI");
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
             Content = statusSurface;
             IsHitTestVisible = false;
             UseLayoutRounding = true;
+            ThemePalette.SurfaceChanged += OnSurfaceChanged;
             SourceInitialized += (_, __) =>
             {
-                var source = (HwndSource)PresentationSource.FromVisual(this);
+                hwndSource = (HwndSource)PresentationSource.FromVisual(this);
                 const int exStyle = -20;
-                SetWindowLong(source.Handle, exStyle, GetWindowLong(source.Handle, exStyle) | 0x080000A0);
-                source.AddHook(WindowMessage);
+                SetWindowLong(hwndSource.Handle, exStyle, GetWindowLong(hwndSource.Handle, exStyle) | 0x080000A0);
+                hwndSource.AddHook(WindowMessage);
             };
             clock.Tick += (_, __) =>
             {
@@ -101,7 +105,15 @@ namespace Widgates
                 ReadNetwork();
                 RefreshContrast();
             };
-            Closed += (_, __) => { closed = true; wanted = false; clock.Stop(); StopWatchingNetwork(); };
+            Closed += (_, __) =>
+            {
+                closed = true;
+                wanted = false;
+                clock.Stop();
+                StopWatchingNetwork();
+                ThemePalette.SurfaceChanged -= OnSurfaceChanged;
+                if (hwndSource != null) { hwndSource.RemoveHook(WindowMessage); hwndSource = null; }
+            };
         }
 
         internal void Present(Rect anchor, double scale)
@@ -226,6 +238,13 @@ namespace Widgates
             finally { readingStatusContrast = false; }
         }
 
+        private void OnSurfaceChanged()
+        {
+            if (closed || Dispatcher.HasShutdownStarted) return;
+            ApplyHiddenStatusColors(null);
+            if (Active) RefreshContrast();
+        }
+
         private void ApplyHiddenStatusColors(double?[] luminance)
         {
             bool highContrast = SystemParameters.HighContrast;
@@ -274,6 +293,7 @@ namespace Widgates
             UpdateHiddenBatteryNumber(hasBattery ? power.Value.BatteryLifePercent.ToString(CultureInfo.CurrentCulture) : "",
                 hasBattery && power.Value.ACLineStatus == 1);
             statusBattery.Visibility = hasBattery ? Visibility.Visible : Visibility.Collapsed;
+            batteryColumn.Width = hasBattery ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
             AutomationProperties.SetName(statusConnection, statusNetwork.Hint);
         }
 

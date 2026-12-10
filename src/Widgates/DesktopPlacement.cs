@@ -78,8 +78,10 @@ namespace Widgates
             get
             {
                 MonitorInfo info;
-                if (!TryGetTargetMonitor(out info)) return new Size(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height);
-                double scale = GetDpiForWindow(source.Handle) / 96.0; if (scale <= 0) scale = 1;
+                double scale;
+                if (!TryGetTargetMonitor(out info, out scale)) return new Size(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height);
+                if (scale <= 0) scale = GetDpiForWindow(source.Handle) / 96.0;
+                if (scale <= 0) scale = 1;
                 return new Size((info.Work.Right - info.Work.Left) / scale, (info.Work.Bottom - info.Work.Top) / scale);
             }
         }
@@ -117,7 +119,8 @@ namespace Widgates
         private void Reposition(bool restoreSize)
         {
             MonitorInfo monitor;
-            if (!TryGetTargetMonitor(out monitor))
+            double scale;
+            if (!TryGetTargetMonitor(out monitor, out scale))
                 return;
 
             WatchTaskbar();
@@ -128,8 +131,9 @@ namespace Widgates
                 if (DockChanged != null) DockChanged();
             }
 
-            double scale = GetDpiForWindow(source.Handle) / 96.0;
-            if (scale == 0)
+            if (scale <= 0)
+                scale = GetDpiForWindow(source.Handle) / 96.0;
+            if (scale <= 0)
                 scale = 1;
             int width = (int)Math.Ceiling(window.ActualWidth * scale);
             int height = (int)Math.Ceiling(window.ActualHeight * scale);
@@ -139,7 +143,7 @@ namespace Widgates
                 // Its current size is then no longer the intended WPF content size.
                 var content = window.Content as FrameworkElement;
                 width = (int)Math.Ceiling(window.Width * scale);
-                if (content != null) height = (int)Math.Ceiling(content.DesiredSize.Height * scale);
+                if (content != null && content.DesiredSize.Height > 0) height = (int)Math.Ceiling(content.DesiredSize.Height * scale);
             }
             var position = DockLayout.Position(
                 new System.Windows.Rect(monitor.Bounds.Left, monitor.Bounds.Top, monitor.Bounds.Right - monitor.Bounds.Left, monitor.Bounds.Bottom - monitor.Bounds.Top),
@@ -268,11 +272,27 @@ namespace Widgates
             return DwmGetCloaked(window, 14, out cloaked, sizeof(uint)) == 0 && (cloaked & 2) != 0;
         }
 
+        internal static bool IsWindowFullscreenOnMonitor(IntPtr foreground, DisplayMonitor monitor)
+        {
+            if (foreground == IntPtr.Zero || monitor == null) return false;
+            return IsFullscreenOnBounds(foreground, monitor.Bounds, monitor.Work);
+        }
+
         private bool IsFullscreen(IntPtr foreground)
         {
             MonitorInfo monitor;
+            double scale;
+            if (foreground == IntPtr.Zero || !TryGetTargetMonitor(out monitor, out scale))
+                return false;
+            return IsFullscreenOnBounds(foreground,
+                new System.Windows.Rect(monitor.Bounds.Left, monitor.Bounds.Top, Math.Max(0, monitor.Bounds.Right - monitor.Bounds.Left), Math.Max(0, monitor.Bounds.Bottom - monitor.Bounds.Top)),
+                new System.Windows.Rect(monitor.Work.Left, monitor.Work.Top, Math.Max(0, monitor.Work.Right - monitor.Work.Left), Math.Max(0, monitor.Work.Bottom - monitor.Work.Top)));
+        }
+
+        private static bool IsFullscreenOnBounds(IntPtr foreground, System.Windows.Rect monitorBounds, System.Windows.Rect monitorWork)
+        {
             Rect bounds;
-            if (foreground == IntPtr.Zero || !TryGetTargetMonitor(out monitor) || !GetWindowRect(foreground, out bounds))
+            if (foreground == IntPtr.Zero || !GetWindowRect(foreground, out bounds))
                 return false;
 
             var name = new StringBuilder(64);
@@ -300,9 +320,7 @@ namespace Widgates
 
             return IsFullscreenBounds(
                 new System.Windows.Rect(bounds.Left, bounds.Top, Math.Max(0, bounds.Right - bounds.Left), Math.Max(0, bounds.Bottom - bounds.Top)),
-                new System.Windows.Rect(monitor.Bounds.Left, monitor.Bounds.Top, Math.Max(0, monitor.Bounds.Right - monitor.Bounds.Left), Math.Max(0, monitor.Bounds.Bottom - monitor.Bounds.Top)),
-                new System.Windows.Rect(monitor.Work.Left, monitor.Work.Top, Math.Max(0, monitor.Work.Right - monitor.Work.Left), Math.Max(0, monitor.Work.Bottom - monitor.Work.Top)),
-                isZoomed, hasCaption, shellFullscreen);
+                monitorBounds, monitorWork, isZoomed, hasCaption, shellFullscreen);
         }
 
         internal static bool IsFullscreenBounds(System.Windows.Rect windowBounds, System.Windows.Rect monitorBounds,
@@ -376,6 +394,7 @@ namespace Widgates
         }
         private void RefreshForeground(IntPtr foreground)
         {
+            if (foreground == IntPtr.Zero) return;
             uint process; GetWindowThreadProcessId(foreground, out process);
             OwnForeground = process != 0 && process == ownProcess;
             if (OwnForeground) return;
@@ -395,11 +414,13 @@ namespace Widgates
             displayGeometryPending = true;
             QueueRefresh();
         }
-        private bool TryGetTargetMonitor(out MonitorInfo info)
+        private bool TryGetTargetMonitor(out MonitorInfo info, out double scale)
         {
+            scale = 0;
             if (monitorCache == null) monitorCache = MonitorCatalog.All();
             var selected = MonitorCatalog.Resolve(MonitorDevice, monitorCache);
             if (selected == null) return TryGetPrimaryMonitor(out info);
+            scale = selected.Scale;
             MonitorStatus = selected.ToString() + (!string.IsNullOrEmpty(MonitorDevice) && !selected.Device.Equals(MonitorDevice, StringComparison.OrdinalIgnoreCase) ? " · Seçili ekran yok, ana ekrana dönüldü" : "");
             info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)),
                 Bounds = new Rect { Left = (int)selected.Bounds.Left, Top = (int)selected.Bounds.Top, Right = (int)selected.Bounds.Right, Bottom = (int)selected.Bounds.Bottom },

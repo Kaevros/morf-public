@@ -9,7 +9,7 @@
     <Description>Morf</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/Brand/morf.ico</ApplicationIcon>
-    <Version>0.3.3-preview</Version>
+    <Version>1.0.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../browser-extension/*" Exclude="../../browser-extension/README.md" LogicalName="Widgates.PiP.%(Filename)%(Extension)" />

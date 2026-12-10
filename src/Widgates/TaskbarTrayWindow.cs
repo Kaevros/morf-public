@@ -12,11 +12,17 @@ namespace Widgates
     internal sealed class TaskbarTrayWindow : Window
     {
         private const int CellSize = 40;
+        private readonly MaterialSurface material = new MaterialSurface();
+        private readonly Border surface;
+        private readonly GlassBackdrop backdrop;
         private readonly StackPanel entries = new StackPanel();
         private readonly TextBlock status;
+        private WidgetSettings currentSettings;
         private TaskbarPanelPlacement placement;
         private DateTime closedAt, openedAt;
-        private bool showing;
+        private IntPtr handoffForeground;
+        private bool showing, closed;
+        private bool handoffBounceRecovered;
         private bool nativeContextOpening;
         private bool keepOpenForNativeMenu;
         private const int TransparentInput = 0x20;
@@ -48,19 +54,26 @@ namespace Widgates
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             Grid.SetRow(viewport, 1);
             root.Children.Add(viewport);
-            Content = new Border { Background = ThemePalette.PopupSurface, BorderBrush = ThemePalette.PopupBorder,
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(13), Child = root };
+            surface = new Border { Background = ThemePalette.PopupSurface, BorderBrush = ThemePalette.PopupBorder,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), ClipToBounds = true, Child = root };
+            Content = surface;
+            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
             Deactivated += (_, __) =>
             {
                 if (showing || nativeContextOpening || keepOpenForNativeMenu) return;
-                if ((DateTime.UtcNow - openedAt).TotalMilliseconds < 280)
+                if ((DateTime.UtcNow - openedAt).TotalMilliseconds < 350)
                 {
                     IntPtr foreground = TaskbarNativeShell.ForegroundWindow;
-                    if (foreground == IntPtr.Zero || TaskbarNativeShell.IsNativeShellHost(foreground) || TaskbarWindows.IsOwnProcess(foreground))
+                    bool transientBounce = foreground == IntPtr.Zero
+                        || TaskbarNativeShell.IsNativeShellHost(foreground)
+                        || TaskbarWindows.IsOwnProcess(foreground)
+                        || (!handoffBounceRecovered && handoffForeground != IntPtr.Zero && foreground == handoffForeground);
+                    if (transientBounce)
                     {
+                        if (handoffForeground != IntPtr.Zero && foreground == handoffForeground) handoffBounceRecovered = true;
                         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
                         {
-                            if (IsVisible && !nativeContextOpening && !keepOpenForNativeMenu) Activate();
+                            if (!closed && IsVisible && !nativeContextOpening && !keepOpenForNativeMenu) Activate();
                         }));
                         return;
                     }
@@ -69,15 +82,40 @@ namespace Widgates
             };
             Activated += (_, __) => { if (!nativeContextOpening) keepOpenForNativeMenu = false; };
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; } };
-            SizeChanged += (_, __) => { if (IsVisible && placement != null) placement.Position(this, ActualHeight); };
+            SizeChanged += (_, __) => { if (IsVisible && placement != null) { placement.Position(this, ActualHeight); backdrop.Refresh(true); } };
+            ThemePalette.SurfaceChanged += OnSurfaceChanged;
+            Closed += (_, __) =>
+            {
+                closed = true;
+                ThemePalette.SurfaceChanged -= OnSurfaceChanged;
+                backdrop.Dispose();
+            };
         }
 
         internal int ItemCount { get; private set; }
 
+        internal void ApplySurface(WidgetSettings settings)
+        {
+            currentSettings = settings;
+            if (closed || settings == null) return;
+            material.Update(settings, SystemParameters.HighContrast);
+            surface.Background = material.Background;
+            surface.BorderBrush = material.Edge;
+            backdrop.Refresh();
+        }
+
+        private void OnSurfaceChanged()
+        {
+            if (!closed && !Dispatcher.HasShutdownStarted && currentSettings != null)
+                ApplySurface(currentSettings);
+        }
+
         internal void ShowAt(TaskbarPanelPlacement anchor, TaskbarNativeShell.TrayItem[] icons, Action<TaskbarNativeShell.TrayItem> invoke,
-            Action<TaskbarNativeShell.TrayItem, Point> context)
+            Action<TaskbarNativeShell.TrayItem, Point> context, IntPtr previousExternalForeground = default(IntPtr))
         {
             placement = anchor;
+            handoffForeground = previousExternalForeground;
+            handoffBounceRecovered = false;
             int maxColumns = Math.Max(1, Math.Min(5, (int)((anchor.WorkWidth - 40) / CellSize)));
             int rows = Math.Max(1, (icons.Length + maxColumns - 1) / maxColumns);
             int columns = Math.Max(1, (icons.Length + rows - 1) / rows);
@@ -126,19 +164,21 @@ namespace Widgates
             openedAt = DateTime.UtcNow;
             try
             {
-                ((FrameworkElement)Content).Measure(new Size(Width, MaxHeight));
-                placement.Position(this, ((FrameworkElement)Content).DesiredSize.Height);
+                new WindowInteropHelper(this).EnsureHandle();
+                surface.Measure(new Size(Width, MaxHeight));
+                placement.Position(this, surface.DesiredSize.Height);
                 Show();
                 UpdateLayout();
                 placement.Position(this, ActualHeight);
                 Activate();
                 if (first != null) first.Focus();
+                backdrop.Refresh(true);
             }
             finally { showing = false; }
             if (!IsActive)
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
                 {
-                    if (IsVisible && !nativeContextOpening && !keepOpenForNativeMenu && !IsActive) Activate();
+                    if (!closed && IsVisible && !nativeContextOpening && !keepOpenForNativeMenu && !IsActive) Activate();
                 }));
         }
 
@@ -154,7 +194,13 @@ namespace Widgates
             nativeContextOpening = false;
             if (!IsVisible) return;
             SetClickThrough(false);
-            keepOpenForNativeMenu = opened && !IsActive;
+            if (opened && !IsActive)
+            {
+                // Native tray menu took over; dismiss our icon grid so it cannot remain orphaned on screen.
+                Dismiss();
+                return;
+            }
+            keepOpenForNativeMenu = false;
         }
 
         private void SetClickThrough(bool enable)
@@ -163,6 +209,7 @@ namespace Widgates
             if (window == IntPtr.Zero) return;
             int style = GetWindowLong(window, -20);
             SetWindowLong(window, -20, enable ? style | TransparentInput : style & ~TransparentInput);
+            SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
         }
 
         internal void Dismiss()
@@ -174,6 +221,7 @@ namespace Widgates
             SetClickThrough(false);
             closedAt = DateTime.UtcNow;
             Hide();
+            backdrop.Refresh();
         }
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
@@ -181,5 +229,8 @@ namespace Widgates
 
         [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
         private static extern int SetWindowLong(IntPtr window, int index, int style);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     }
 }

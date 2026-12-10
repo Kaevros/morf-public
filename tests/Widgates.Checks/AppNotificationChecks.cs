@@ -302,7 +302,7 @@ namespace Widgates
             return false;
         }
         private static T Field<T>(object value, string name) { return (T)value.GetType().GetField(name, Private).GetValue(value); }
-        private static void Call(object value, string method, params object[] args) { value.GetType().GetMethod(method, Private).Invoke(value, args); }
+        private static void Call(object value, string method, params object[] args) { value.GetType().GetMethod(method, Private, null, args.Select(arg => arg.GetType()).ToArray(), null).Invoke(value, args); }
         private static IEnumerable<DependencyObject> Children(DependencyObject root)
         {
             foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()) { yield return child; foreach (var nested in Children(child)) yield return nested; }

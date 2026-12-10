@@ -24,6 +24,7 @@ namespace Widgates
         private CheckBox detailRadioToggle;
         private RadioKind? detailRadio;
         private int detailRevision;
+        private int deviceActionRevision;
         private bool deviceAction;
         private CancellationTokenSource detailRead;
         private PasswordBox wifiPassword;
@@ -41,9 +42,10 @@ namespace Widgates
             detailEntry = Keyboard.FocusedElement as Control;
             details.Children.Clear();
             var back = QuickButton("‹", CloseDetails, navigation: true);
-            back.Content = Glyph("\uE72B", 13);
+            back.Content = NeutralGlyph("\uE72B", 13);
             back.Width = back.Height = 30;
             back.Padding = new Thickness(0);
+            back.ToolTip = "Geri";
             AutomationProperties.SetName(back, "Hızlı Ayarlar'a dön");
             var header = new DockPanel { Margin = new Thickness(1, 0, 1, 8), Background = System.Windows.Media.Brushes.Transparent };
             DockPanel.SetDock(back, Dock.Left);
@@ -84,7 +86,7 @@ namespace Widgates
                 };
                 AutomationProperties.SetName(toggle, (radio == RadioKind.WiFi ? "Wi-Fi" : "Bluetooth") + " aç veya kapat");
                 var refresh = QuickButton("Yenile", async () => await RefreshDetailsAsync(read), navigation: true);
-                refresh.Content = Glyph("\uE72C", 13);
+                refresh.Content = NeutralGlyph("\uE72C", 13);
                 refresh.Width = refresh.Height = 30;
                 refresh.Padding = new Thickness(0);
                 refresh.ToolTip = "Yenile";
@@ -109,9 +111,8 @@ namespace Widgates
             Grid.SetRow(detailStatus, 1);
             details.Children.Add(detailStatus);
             deviceRows = new StackPanel();
-            var list = new ScrollViewer { Content = deviceRows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 5, 0),
-                MaxHeight = Math.Max(1, Math.Min(330, details.MaxHeight - 55)) };
+            var list = new ScrollViewer { Content = deviceRows, MaxHeight = 330, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 5, 0) };
             AutomationProperties.SetAutomationId(list, "MorfQuickDetailList");
             Grid.SetRow(list, 2);
             details.Children.Add(list);
@@ -125,6 +126,8 @@ namespace Widgates
         private void CloseDetails()
         {
             detailRevision++;
+            deviceAction = false;
+            deviceActionRevision++;
             if (detailRead != null) detailRead.Cancel();
             ClearWifiPassword();
             detailRadioToggle = null;
@@ -186,9 +189,8 @@ namespace Widgates
             }
             catch (Exception error)
             {
-                if (!IsDeviceError(error)) throw;
                 if (!CurrentDetails(revision)) return;
-                detailStatus.Text = "Cihaz bilgileri alınamadı.";
+                detailStatus.Text = IsDeviceError(error) ? "Cihaz bilgileri alınamadı." : "Bilgiler şu an okunamadı.";
             }
             finally
             {
@@ -284,9 +286,10 @@ namespace Widgates
             var password = wifiPassword = new PasswordBox { Margin = new Thickness(4, 5, 4, 5), MaxLength = 63, MinHeight = 27 };
             password.SetResourceReference(StyleProperty, "MorfPasswordBox");
             AutomationProperties.SetName(password, "Wi-Fi parolası");
-            var save = new CheckBox { Style = null, Content = "Ağı kaydet", Foreground = ThemePalette.Text, Margin = new Thickness(4) };
-            var autoConnect = new CheckBox { Style = null, Content = "Otomatik bağlan", Foreground = ThemePalette.Text,
-                Margin = new Thickness(4), IsEnabled = false };
+            var save = new CheckBox { Content = "Ağı kaydet", Margin = new Thickness(4) };
+            save.SetResourceReference(StyleProperty, "MorfCheckBox");
+            var autoConnect = new CheckBox { Content = "Otomatik bağlan", Margin = new Thickness(4), IsEnabled = false };
+            autoConnect.SetResourceReference(StyleProperty, "MorfCheckBox");
             save.Checked += (_, __) => autoConnect.IsEnabled = true;
             save.Unchecked += (_, __) => { autoConnect.IsChecked = false; autoConnect.IsEnabled = false; };
             Func<Task> connect = async () =>
@@ -447,6 +450,7 @@ namespace Widgates
             Func<int, Task> refreshDetails, Func<string> successMessage = null)
         {
             if (deviceAction || !CurrentDetails(revision)) return;
+            int actionId = ++deviceActionRevision;
             deviceAction = true;
             deviceRows.IsEnabled = false;
             detailStatus.Text = "Bağlantı işlemi sürüyor…";
@@ -454,12 +458,15 @@ namespace Widgates
             bool succeeded = false;
             try { succeeded = await action(); result = succeeded ? (successMessage == null ? success : successMessage()) : failure; }
             catch (TimeoutException) { result = "Windows sonucu henüz bildirmedi. Durumu kontrol etmek için listeyi yenileyin."; }
-            catch (Exception error)
+            catch (Exception) { result = failure; }
+            finally
             {
-                if (!IsDeviceError(error)) throw;
-                result = failure;
+                if (deviceActionRevision == actionId)
+                {
+                    deviceAction = false;
+                    DismissAfterDeactivation();
+                }
             }
-            finally { deviceAction = false; DismissAfterDeactivation(); }
             if (!CurrentDetails(revision)) return;
             deviceRows.IsEnabled = true;
             if (succeeded)
@@ -524,18 +531,23 @@ namespace Widgates
 
         private async Task ReadAudioOutputsAsync(int revision)
         {
-            var outputs = await Task.Run(() => AudioDevices.List());
+            var outputs = (await Task.Run(() => AudioDevices.List())).Where(output => !output.Input).ToArray();
             if (!CurrentDetails(revision)) return;
             detailStatus.Text = outputs.Length == 0 ? "Kullanılabilir ses çıkışı yok." : "";
             foreach (var output in outputs)
             {
+                string displayName = SafeDeviceName(output.Name);
                 var row = new Border
                 {
-                    Child = DeviceInfo(SafeDeviceName(output.Name), output.Default ? "Varsayılan" : "", Glyph("\uE767", 14)),
+                    Child = DeviceInfo(displayName, output.Default ? "Varsayılan" : "", Glyph("\uE767", 14)),
                     Background = output.Default ? ThemePalette.AccentDark : System.Windows.Media.Brushes.Transparent,
                     CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(8, 4, 8, 4)
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(1, 0, 1, 3),
+                    Focusable = true
                 };
+                row.SetResourceReference(FocusVisualStyleProperty, "RoundedFocusVisual");
+                AutomationProperties.SetName(row, displayName + (output.Default ? ", Varsayılan" : ""));
                 deviceRows.Children.Add(row);
             }
             if (openMixer == null) return;
@@ -550,17 +562,20 @@ namespace Widgates
         private void AddDisplayMode(string label, uint topology, bool active, Func<int, Task> reload)
         {
             int revision = detailRevision;
-            var button = DeviceButton(label, active ? "Etkin" : "", async () =>
+            var button = QuickButton(label, async () =>
             {
                 await RunDeviceActionAsync(revision, "Ekran modu güncellendi.", "Bu mod mevcut ekranlarla uygulanamadı.",
                     () => Task.Run(() => SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, 0x80 | topology) == 0), reload);
                 await RefreshQuickTilesAsync();
-            });
-            if (active)
-            {
-                button.Background = ThemePalette.AccentDark;
-                button.BorderBrush = ThemePalette.Accent;
-            }
+            }, accentTile: true);
+            button.Content = DeviceInfo(label, active ? "Etkin" : "", null);
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Margin = new Thickness(1, 0, 1, 3);
+            button.Padding = new Thickness(8, 5, 8, 5);
+            AutomationProperties.SetName(button, label + (active ? ", Etkin" : ""));
+            button.Background = active ? ThemePalette.AccentDark : System.Windows.Media.Brushes.Transparent;
+            button.BorderBrush = active ? ThemePalette.Accent : System.Windows.Media.Brushes.Transparent;
+            button.Tag = active;
             deviceRows.Children.Add(button);
         }
 
@@ -634,10 +649,18 @@ namespace Widgates
             {
                 if (deviceAction) return;
                 int request = detailRevision;
+                int actionId = ++deviceActionRevision;
                 deviceAction = true;
                 bool shown;
                 try { shown = await open(); }
-                finally { deviceAction = false; DismissAfterDeactivation(); }
+                finally
+                {
+                    if (deviceActionRevision == actionId)
+                    {
+                        deviceAction = false;
+                        DismissAfterDeactivation();
+                    }
+                }
                 if (!CurrentDetails(request)) return;
                 if (shown) Dismiss();
                 else detailStatus.Text = "Windows seçim paneli açılamadı.";

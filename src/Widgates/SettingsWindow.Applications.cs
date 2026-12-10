@@ -25,9 +25,9 @@ namespace Widgates
             var enabled = new CheckBox { IsChecked = settings.WindowsNotifications, Width = 40, Height = 24, VerticalAlignment = VerticalAlignment.Center, Cursor = System.Windows.Input.Cursors.Hand };
             AutomationProperties.SetName(enabled, "Windows bildirimlerini Morf'ta göster");
             DockPanel.SetDock(enabled, Dock.Right); header.Children.Add(enabled);
-            var icon = IslandWindow.SourceIcon(null, "M 4 11 L 4 6 A 4 4 0 0 1 12 6 L 12 11 L 14 13 L 2 13 Z M 6 15 L 10 15", 26); icon.Margin = new Thickness(0, 0, 10, 0);
+            var icon = IslandWindow.SourceIcon(null, "M 4 11 L 4 6 A 4 4 0 0 1 12 6 L 12 11 L 14 13 L 2 13 Z M 6 15 L 10 15", 26, fallbackStroke: Palette.Muted); icon.Margin = new Thickness(0, 0, 10, 0);
             DockPanel.SetDock(icon, Dock.Left); header.Children.Add(icon);
-            var disclosure = notificationDisclosure = Button("Bildirimler  ›", () =>
+            var disclosure = notificationDisclosure = SettingsButton("Bildirimler  ›", () =>
             {
                 if (!settings.WindowsNotifications) { enabled.Focus(); return; }
                 notificationDetailsOpen = !notificationDetailsOpen;
@@ -35,6 +35,7 @@ namespace Widgates
                 UpdateApplicationsDrawer(true);
             });
             disclosure.HorizontalContentAlignment = HorizontalAlignment.Left;
+            disclosure.Margin = new Thickness(0, 0, 12, 0);
             AutomationProperties.SetName(disclosure, "Bildirim ayarlarını aç veya kapat");
             header.Children.Add(disclosure); page.Children.Add(header);
             notificationDetails = new StackPanel();
@@ -67,26 +68,36 @@ namespace Widgates
             if (notificationDrawerBuilt) return;
             notificationDrawerBuilt = true;
             var target = notificationDetails;
-            notificationStatus = Text("", 11); notificationStatus.Foreground = ThemePalette.Muted;
+            notificationStatus = Text("", 11); notificationStatus.Foreground = Palette.Muted;
             notificationStatus.Margin = new Thickness(0, 0, 0, 10);
-            var connections = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
-            var connect = notificationConnect = Button("Windows iznini bağla", async () =>
+            var connections = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var connect = notificationConnect = SettingsButton("Windows iznini bağla", async () =>
             {
                 if (actions.ConnectNotifications != null) await actions.ConnectNotifications();
                 RefreshRuntimeStatus();
             });
             connect.IsEnabled = actions.NotificationAvailable != null && actions.NotificationAvailable();
+            connect.Margin = new Thickness(0, 0, 8, 6);
             connections.Children.Add(connect);
-            var windows = Button("Windows bildirim ayarları", () => { if (actions.OpenNotificationSettings != null) actions.OpenNotificationSettings(); });
+            var windows = SettingsButton("Windows bildirim ayarları", () => { if (actions.OpenNotificationSettings != null) actions.OpenNotificationSettings(); });
+            windows.Margin = new Thickness(0, 0, 8, 6);
             connections.Children.Add(windows);
-            var preview = Button("Örnek bildirim göster", () => { if (actions.PreviewNotification != null) actions.PreviewNotification(); });
+            if (actions.OpenNotificationAccess != null)
+            {
+                var access = SettingsButton("Bildirim erişim izinleri", () => actions.OpenNotificationAccess());
+                access.Margin = new Thickness(0, 0, 0, 6);
+                connections.Children.Add(access);
+            }
+            var preview = SettingsButton("Örnek bildirim göster", () => { if (actions.PreviewNotification != null) actions.PreviewNotification(); });
+            preview.HorizontalAlignment = HorizontalAlignment.Left;
+            preview.Margin = new Thickness(0, 0, 0, 8);
             target.Children.Add(notificationStatus);
             target.Children.Add(preview);
             FlatChoice(target, "Gösterim süresi", new[] { "3 saniye", "5 saniye", "8 saniye" }, settings.NotificationSeconds == 3 ? 0 : settings.NotificationSeconds == 8 ? 2 : 1,
                 index => settings.NotificationSeconds = new[] { 3, 5, 8 }[index]);
             FlatChoice(target, "İçerik", new[] { "Başlık ve içerik", "Yalnızca uygulama" }, settings.NotificationContent ? 0 : 1,
                 index => settings.NotificationContent = index == 0);
-            var rules = new Expander { Header = "Uygulama tercihleri", Foreground = ThemePalette.Text, Margin = new Thickness(0, 6, 0, 12) };
+            var rules = new Expander { Header = "Uygulama tercihleri", Foreground = Palette.Text, Margin = new Thickness(0, 6, 0, 12) };
             rules.Expanded += (_, __) =>
             {
                 if (rules.Content != null) return;
@@ -96,8 +107,8 @@ namespace Widgates
             target.Children.Add(rules);
             var connectionDetails = new StackPanel(); connectionDetails.Children.Add(connections);
             var explanation = Text("Morf kapatıldığında önceki Windows bildirim tercihleri geri yüklenir. Sistem uyarıları Windows'ta kalır.", 11);
-            explanation.Foreground = ThemePalette.Muted; connectionDetails.Children.Add(explanation);
-            target.Children.Add(new Expander { Header = "Windows bağlantısı", Content = connectionDetails, Foreground = ThemePalette.Text, Margin = new Thickness(0, 6, 0, 12) });
+            explanation.Foreground = Palette.Muted; connectionDetails.Children.Add(explanation);
+            target.Children.Add(new Expander { Header = "Windows bağlantısı", Content = connectionDetails, Foreground = Palette.Text, Margin = new Thickness(0, 6, 0, 12) });
         }
 
         private void UpdateApplicationsDrawer(bool animate)
@@ -105,7 +116,11 @@ namespace Widgates
             bool open = settings.WindowsNotifications && notificationDetailsOpen;
             notificationDisclosure.Content = open ? "Bildirimler  ⌄" : "Bildirimler  ›";
             AutomationProperties.SetItemStatus(notificationDisclosure, open ? "Açık" : "Kapalı");
-            if (open) BuildWhatsAppDetails();
+            if (open)
+            {
+                BuildWhatsAppDetails();
+                RefreshRuntimeStatus();
+            }
             if (!open) CloseApplicationsPickers();
             if (!animate || (!IsVisible && Visibility != Visibility.Visible) || !SystemParameters.ClientAreaAnimation || settings.Lightweight == LightweightMode.Always
                 || (actions.MotionAllowed != null && !actions.MotionAllowed())) { FinishApplicationsMotion(); return; }
@@ -147,27 +162,27 @@ namespace Widgates
             if (notificationDetails == null) return;
             ClosePickers(notificationDetails);
         }
-        private static void ClosePickers(DependencyObject root)
+        private static void ClosePickers(DependencyObject rootElement)
         {
-            var picker = root as ComboBox;
+            var picker = rootElement as ComboBox;
             if (picker != null) { picker.IsDropDownOpen = false; return; }
-            foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()) ClosePickers(child);
+            foreach (var child in LogicalTreeHelper.GetChildren(rootElement).OfType<DependencyObject>()) ClosePickers(child);
         }
         private TextBlock ApplicationStatus(string name, string identity)
         {
             var row = new DockPanel { Margin = new Thickness(0, 16, 0, 0) };
-            var icon = IslandWindow.SourceIcon(identity, null, 24); icon.Margin = new Thickness(0, 0, 12, 0);
+            var icon = IslandWindow.SourceIcon(identity, null, 24, fallbackStroke: Palette.Muted); icon.Margin = new Thickness(0, 0, 12, 0);
             DockPanel.SetDock(icon, Dock.Left); row.Children.Add(icon);
             var labels = new StackPanel(); labels.Children.Add(Text(name, 12, true));
-            var status = Text("", 11); status.Foreground = ThemePalette.Muted; status.Margin = new Thickness(0, 4, 0, 0);
+            var status = Text("", 11); status.Foreground = Palette.Muted; status.Margin = new Thickness(0, 4, 0, 0);
             labels.Children.Add(status); row.Children.Add(labels); (cardTarget ?? page).Children.Add(row); return status;
         }
         private void FlatChoice(StackPanel target, string label, string[] items, int selected, Action<int> change)
         {
             var row = Labels(label, ""); row.Margin = new Thickness(0, 8, 0, 12);
-            var picker = new ComboBox { ItemsSource = items, SelectedIndex = selected, MinHeight = 32, MinWidth = 160,
-                HorizontalAlignment = HorizontalAlignment.Left, Foreground = ThemePalette.Text, Margin = new Thickness(0, 6, 0, 0) };
-            AutomationProperties.SetName(picker, label); IslandWindow.StyleSessionPicker(picker);
+            var picker = new ComboBox { ItemsSource = items, SelectedIndex = selected, MinHeight = 34, MinWidth = 160,
+                HorizontalAlignment = HorizontalAlignment.Left, Foreground = Palette.Text, FontSize = 12, Margin = new Thickness(0, 6, 0, 0) };
+            AutomationProperties.SetName(picker, label); IslandWindow.StyleSessionPicker(picker, false, Palette);
             picker.SelectionChanged += (_, __) => { if (picker.SelectedIndex >= 0) { change(picker.SelectedIndex); apply(true); } };
             row.Children.Add(picker); target.Children.Add(row);
         }

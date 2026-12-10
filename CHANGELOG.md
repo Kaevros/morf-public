@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0 - 2026-12-11
+
+- Refined settings, audio controls, taskbar panels and display handling.
+
 ## 0.3.3-preview maintenance — 2026-11-28
 
 - Make PiP mode labels explicit: header-free standard video versus browser-headed Morf controls. Document the native border, control and video-transition limits instead of implying the advanced browser header can be removed.

@@ -16,13 +16,14 @@ namespace Widgates
             return SourceIcon(MediaAppIcon.Identity(application), size: size, fallbackImage: icon);
         }
 
-        internal static Grid SourceIcon(string identity, string geometry = null, double size = 18, ImageSource fallbackImage = null)
+        internal static Grid SourceIcon(string identity, string geometry = null, double size = 18, ImageSource fallbackImage = null, Brush fallbackStroke = null)
         {
             var container = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
             UIElement fallback = null;
             if (fallbackImage == null)
             {
                 var glyph = TransportIcon(geometry ?? "M 6 12 L 6 3 L 13 2 L 13 11 M 6 5 L 13 4 M 6 12 C 6 15 1 15 1 13 C 1 11 6 10 6 12 M 13 11 C 13 14 8 14 8 12 C 8 10 13 9 13 11");
+                if (fallbackStroke != null) glyph.Stroke = fallbackStroke;
                 glyph.Width = glyph.Height = size;
                 fallback = glyph;
                 container.Children.Add(fallback);

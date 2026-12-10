@@ -39,7 +39,7 @@ namespace Widgates
         internal void Position(Window window, double height)
         {
             Point position = Origin(window.Width, height);
-            IntPtr handle = new WindowInteropHelper(window).Handle;
+            IntPtr handle = new WindowInteropHelper(window).EnsureHandle();
             if (handle != IntPtr.Zero)
                 SetWindowPos(handle, IntPtr.Zero, (int)Math.Round(position.X * scale), (int)Math.Round(position.Y * scale), 0, 0, 0x0015);
             else

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -13,6 +14,7 @@ namespace Widgates
     // Created on demand and released on close. No media subscription, polling or display clock.
     internal sealed partial class SettingsWindow : Window
     {
+        private static readonly UiPalette Palette = ThemePalette.Settings;
         private readonly WidgetSettings settings;
         private readonly Action<bool> apply;
         private readonly Func<ThemePreference, bool> selectTheme;
@@ -29,8 +31,7 @@ namespace Widgates
         private readonly TextBlock shortcuts;
         private Border resetConfirmation;
         private readonly Grid layout, sidebar, body;
-        private readonly Border root, rootBevel, rootSheen;
-        private readonly Image rootRim;
+        private readonly Border root;
         private readonly MaterialSurface windowMaterial = new MaterialSurface();
         private readonly GlassBackdrop backdrop;
         private readonly ComboBox compactNavigation;
@@ -67,31 +68,34 @@ namespace Widgates
             ShowInTaskbar = false; Background = Brushes.Transparent; Topmost = true;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 13;
             UseLayoutRounding = true;
-            PopupTheme.ApplyControls(Resources); PopupTheme.ApplyTooltips(Resources);
-            root = new Border { Background = ThemePalette.Surface, BorderBrush = ThemePalette.Stroke,
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18), ClipToBounds = true };
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            Resources[SystemColors.WindowBrushKey] = Palette.Card;
+            Resources[SystemColors.WindowTextBrushKey] = Palette.Text;
+            Resources[SystemColors.ControlBrushKey] = Palette.Surface;
+            Resources[SystemColors.ControlTextBrushKey] = Palette.Text;
+            Resources[SystemColors.MenuBrushKey] = Palette.TooltipSurface;
+            Resources[SystemColors.MenuTextBrushKey] = Palette.Text;
+            Resources[SystemColors.HighlightBrushKey] = Palette.Hover;
+            Resources[SystemColors.HighlightTextBrushKey] = Palette.Text;
+            PopupTheme.ApplyControls(Resources, Palette); PopupTheme.ApplyTooltips(Resources, Palette);
+            root = new Border { Background = Palette.Surface, BorderBrush = Palette.Stroke,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(22), ClipToBounds = true };
             Content = root;
-            var rootLayers = new Grid(); root.Child = rootLayers;
-            layout = new Grid(); rootLayers.Children.Add(layout);
-            rootBevel = new Border { CornerRadius = new CornerRadius(21), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-            rootLayers.Children.Add(rootBevel);
-            rootSheen = new Border { CornerRadius = new CornerRadius(21), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-            rootLayers.Children.Add(rootSheen);
-            rootRim = new RimOverlayImage();
-            rootLayers.Children.Add(rootRim);
-            backdrop = GlassBackdrop.Attach(this, root, () => settings.Style == SurfaceStyle.LiquidGlass && !SystemParameters.HighContrast);
-            root.SizeChanged += (_, __) => UpdateRootRim();
+            layout = new Grid(); root.Child = layout;
+            backdrop = GlassBackdrop.Attach(this, root, () => Palette.IsLiquidGlass, () => Palette.LiquidBlurIntensity);
             layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
             layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            sidebar = new Grid { Background = ThemePalette.Shelf, Margin = new Thickness(8, 8, 0, 8) };
+            sidebar = new Grid { Background = Palette.Shelf, Margin = new Thickness(8, 8, 0, 8) };
             sidebar.SizeChanged += (_, __) => sidebar.Clip = new RectangleGeometry(new Rect(0, 0, sidebar.ActualWidth, sidebar.ActualHeight), 12, 12);
             sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             layout.Children.Add(sidebar);
-            var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 19, 8, 26) };
+            var brand = new StackPanel { Orientation = Orientation.Horizontal, Background = Brushes.Transparent, Margin = new Thickness(14, 19, 8, 22) };
             brand.Children.Add(new Image { Source = BrandAssets.HeaderLogo, Width = 30, Height = 30, Margin = new Thickness(0, 0, 9, 0) });
-            brand.Children.Add(Text("Morf", 20, true)); sidebar.Children.Add(brand);
+            brand.Children.Add(Text("Morf", 20, true));
+            brand.MouseLeftButtonDown += (_, e) => { if (e.LeftButton == MouseButtonState.Pressed) { try { DragMove(); } catch (InvalidOperationException) { } } };
+            sidebar.Children.Add(brand);
             var nav = new StackPanel { Margin = new Thickness(6, 0, 8, 0) };
             var navScroll = new ScrollViewer { Content = nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             Grid.SetRow(navScroll, 1); sidebar.Children.Add(navScroll);
@@ -99,110 +103,117 @@ namespace Widgates
             foreach (int i in PageOrder)
             {
                 int index = i;
-                var button = Button(PageNames[i], () => SelectPage(index), navigation: true);
+                var button = SettingsButton(PageNames[i], () => SelectPage(index), navigation: true);
                 button.HorizontalContentAlignment = HorizontalAlignment.Left;
                 button.Margin = new Thickness(0, 0, 0, 6);
                 navigation[i] = button; nav.Children.Add(button);
             }
             var bottom = new StackPanel { Margin = new Thickness(14, 12, 12, 12) };
             shortcuts = Text(settings.PanelHotkey + " · Aç / kapat\nEsc · Paneli kapat", 10);
-            shortcuts.Foreground = ThemePalette.Muted; shortcuts.Margin = new Thickness(0, 0, 0, 14);
+            shortcuts.Foreground = Palette.Muted; shortcuts.Margin = new Thickness(0, 0, 0, 12);
             bottom.Children.Add(shortcuts);
-            refreshButton = Button("Yenile", async () => await RefreshApplicationAsync());
+            refreshButton = SettingsButton("Yenile", async () => await RefreshApplicationAsync());
             refreshButton.ToolTip = "Görünümü ve bağlantıları yenile; raf ve ayarlar korunur.";
+            refreshButton.Margin = new Thickness(0, 0, 0, 8);
             bottom.Children.Add(refreshButton);
-            var exitButton = Button("Morf'tan Çık", RequestExitConfirmation, true);
+            var exitButton = SettingsButton("Morf'tan Çık", RequestExitConfirmation, true);
             AutomationProperties.SetName(exitButton, "Morf uygulamasından çık"); bottom.Children.Add(exitButton);
             Grid.SetRow(bottom, 2); sidebar.Children.Add(bottom);
             body = new Grid { Margin = new Thickness(26, 20, 22, 16) }; Grid.SetColumn(body, 1); layout.Children.Add(body);
             body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var titleRow = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
-            var close = Button("×", Close, navigation: true); close.Width = 28; close.Height = 28; close.Padding = new Thickness(0);
+            var titleRow = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 18) };
+            var close = SettingsButton("×", Close, navigation: true); close.Width = 28; close.Height = 28; close.Padding = new Thickness(0);
             close.Content = new System.Windows.Shapes.Path { Data = Geometry.Parse("M 2,2 L 10,10 M 10,2 L 2,10"),
-                Stroke = ThemePalette.Text, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                Stroke = Palette.Text, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
                 Width = 12, Height = 12, Stretch = Stretch.Uniform };
             close.VerticalAlignment = VerticalAlignment.Top;
             close.Margin = new Thickness(6, 1, -1, 0);
             AutomationProperties.SetName(close, "Yalnızca ayarları kapat");
             DockPanel.SetDock(close, Dock.Right); titleRow.Children.Add(close);
-            var labels = new StackPanel(); heading = Text("", 22, true); subtitle = Text("", 11);
-            compactNavigation = new ComboBox { ItemsSource = PageOrder.Select(index => new ComboBoxItem { Content = PageNames[index], Tag = index }).ToArray(), SelectedValuePath = "Tag", SelectedValue = 0, Visibility = Visibility.Collapsed, MinHeight = 34, Foreground = ThemePalette.Text };
-            IslandWindow.StyleSessionPicker(compactNavigation); AutomationProperties.SetName(compactNavigation, "Ayar bölümü");
+            var labels = new StackPanel { Background = Brushes.Transparent }; heading = Text("", 22, true); subtitle = Text("", 11);
+            compactNavigation = new ComboBox { ItemsSource = PageOrder.Select(index => new ComboBoxItem { Content = PageNames[index], Tag = index }).ToArray(), SelectedValuePath = "Tag", SelectedValue = 0, Visibility = Visibility.Collapsed, MinHeight = 34, Foreground = Palette.Text, FontSize = 12 };
+            IslandWindow.StyleSessionPicker(compactNavigation, false, Palette); AutomationProperties.SetName(compactNavigation, "Ayar bölümü");
             compactNavigation.SelectionChanged += (_, __) => { if (!syncingNavigation && compactNavigation.SelectedValue is int) SelectPage((int)compactNavigation.SelectedValue); };
             labels.Children.Add(compactNavigation);
-            subtitle.Foreground = ThemePalette.Muted; subtitle.Margin = new Thickness(0, 7, 8, 0);
+            subtitle.Foreground = Palette.Muted; subtitle.Margin = new Thickness(0, 7, 8, 0);
             labels.Children.Add(heading); labels.Children.Add(subtitle); titleRow.Children.Add(labels);
-            titleRow.MouseLeftButtonDown += (_, e) => { if (e.Source == titleRow || e.Source is TextBlock) { try { DragMove(); } catch (InvalidOperationException) { } } };
+            titleRow.MouseLeftButtonDown += (_, e) => { if ((e.Source == titleRow || e.Source == labels || e.Source is TextBlock) && e.LeftButton == MouseButtonState.Pressed) { try { DragMove(); } catch (InvalidOperationException) { } } };
             body.Children.Add(titleRow);
             page = new StackPanel();
             scroll = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 10, 0) };
             Grid.SetRow(scroll, 1); body.Children.Add(scroll);
-            notice = Text("", 11); notice.Foreground = ThemePalette.Muted; notice.Visibility = Visibility.Collapsed;
+            notice = Text("", 11); notice.Foreground = Palette.Muted; notice.Visibility = Visibility.Collapsed;
             notice.Margin = new Thickness(0, 12, 0, 0);
             var footer = new StackPanel(); footer.Children.Add(notice);
-            compactRefresh = Button("Yenile", async () => await RefreshApplicationAsync()); compactRefresh.Visibility = Visibility.Collapsed; footer.Children.Add(compactRefresh);
-            compactExit = Button("Morf'tan Çık", RequestExitConfirmation, true); compactExit.Visibility = Visibility.Collapsed; compactExit.Margin = new Thickness(0, 8, 0, 0); footer.Children.Add(compactExit);
+            compactRefresh = SettingsButton("Yenile", async () => await RefreshApplicationAsync()); compactRefresh.Visibility = Visibility.Collapsed; compactRefresh.Margin = new Thickness(0, 8, 0, 0); footer.Children.Add(compactRefresh);
+            compactExit = SettingsButton("Morf'tan Çık", RequestExitConfirmation, true); compactExit.Visibility = Visibility.Collapsed; compactExit.Margin = new Thickness(0, 8, 0, 0); footer.Children.Add(compactExit);
             Grid.SetRow(footer, 2); body.Children.Add(footer);
-            PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; if (exitOverlay != null) DismissExitConfirmation(); else if (resetConfirmation != null) CancelReset(); else Close(); } };
+            PreviewKeyDown += OnWindowPreviewKeyDown;
             Loaded += (_, __) => { MonitorCatalog.PlaceSettings(this, settings.MonitorDevice); ApplyWindowMaterial(); };
             SizeChanged += (_, __) => ApplyResponsive(ActualWidth);
-            ThemePalette.SurfaceChanged += OnPaletteSurfaceChanged;
+            SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
             Closing += (_, __) => { CloseApplicationsPickers(); FinishApplicationsMotion(); Commit(); };
-            Closed += (_, __) => { ThemePalette.SurfaceChanged -= OnPaletteSurfaceChanged; backdrop.Dispose(); };
+            Closed += (_, __) => { SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged; backdrop.Dispose(); };
             ApplyWindowMaterial();
             SelectPage(0);
         }
 
-        private void OnPaletteSurfaceChanged()
+        private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (Dispatcher.HasShutdownStarted) return;
-            ApplyWindowMaterial();
+            if (e.Key != Key.Escape) return;
+            if (HasOpenDropDown(this)) return;
+            var focusedText = Keyboard.FocusedElement as TextBox;
+            if (focusedText != null && Equals(focusedText.Tag, "ShortcutCapture"))
+            {
+                Keyboard.ClearFocus();
+                e.Handled = true;
+                return;
+            }
+            e.Handled = true;
+            if (exitOverlay != null) DismissExitConfirmation();
+            else if (resetConfirmation != null) CancelReset();
+            else Close();
+        }
+
+        private static bool HasOpenDropDown(DependencyObject rootElement)
+        {
+            var picker = rootElement as ComboBox;
+            if (picker != null && picker.IsDropDownOpen) return true;
+            foreach (var child in LogicalTreeHelper.GetChildren(rootElement).OfType<DependencyObject>())
+                if (HasOpenDropDown(child)) return true;
+            return false;
+        }
+
+        private void OnSystemParametersChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e == null || e.PropertyName != "HighContrast" || Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                ThemePalette.Refresh();
+                ApplyWindowMaterial();
+            }));
         }
 
         internal void ApplyWindowMaterial()
         {
-            bool liquid = settings.Style == SurfaceStyle.LiquidGlass && !SystemParameters.HighContrast;
-            if (liquid)
+            // Settings window stays fixed on Dark Liquid Glass · Hafif Renkli (with HighContrast accessibility).
+            bool highContrast = SystemParameters.HighContrast;
+            windowMaterial.Update(MaterialSurface.FixedSettingsAppearance, highContrast, 0, Palette.BaseSurfaceColor, Palette.Stroke.Color);
+            if (!highContrast)
             {
-                windowMaterial.Update(settings, false);
                 root.Background = windowMaterial.Background;
                 root.BorderBrush = windowMaterial.Edge;
                 root.CornerRadius = new CornerRadius(22);
-                rootBevel.BorderBrush = windowMaterial.BevelGlow;
-                rootBevel.BorderThickness = new Thickness(3.5);
-                rootBevel.CornerRadius = new CornerRadius(21);
-                rootBevel.Visibility = Visibility.Visible;
-                rootSheen.Background = windowMaterial.Highlight;
-                rootSheen.BorderBrush = windowMaterial.InnerRim;
-                rootSheen.BorderThickness = new Thickness(1);
-                rootSheen.CornerRadius = new CornerRadius(21);
-                rootSheen.Visibility = Visibility.Visible;
             }
             else
             {
-                bool glass = MaterialSurface.IsTintable(settings.Style) && !SystemParameters.HighContrast;
-                if (glass) windowMaterial.Update(settings, false, 0.9);
-                root.Background = glass ? windowMaterial.Background : ThemePalette.Surface;
-                root.BorderBrush = glass ? windowMaterial.Edge : ThemePalette.Stroke;
+                root.Background = Palette.Surface;
+                root.BorderBrush = Palette.Stroke;
                 root.CornerRadius = new CornerRadius(18);
-                rootBevel.BorderBrush = Brushes.Transparent;
-                rootBevel.BorderThickness = new Thickness(0);
-                rootBevel.Visibility = Visibility.Collapsed;
-                rootSheen.Background = Brushes.Transparent;
-                rootSheen.BorderBrush = Brushes.Transparent;
-                rootSheen.BorderThickness = new Thickness(0);
-                rootSheen.Visibility = Visibility.Collapsed;
             }
             if (backdrop != null) backdrop.Refresh();
-            UpdateRootRim();
-        }
-
-        private void UpdateRootRim()
-        {
-            bool liquid = settings.Style == SurfaceStyle.LiquidGlass && !SystemParameters.HighContrast;
-            LiquidGlassRim.Update(rootRim, root.ActualWidth > 0 ? root.ActualWidth : Width, root.ActualHeight > 0 ? root.ActualHeight : Height, root.CornerRadius, !ThemePalette.IsLight, liquid);
         }
 
         internal void SetNotice(string value) { notice.Text = value; notice.Visibility = string.IsNullOrEmpty(value) ? Visibility.Collapsed : Visibility.Visible; }
@@ -225,7 +236,7 @@ namespace Widgates
             syncingNavigation = true; compactNavigation.SelectedValue = index; syncingNavigation = false;
             for (int i = 0; i < navigation.Length; i++)
             {
-                navigation[i].Background = i == index ? ThemePalette.AccentDark : Brushes.Transparent;
+                navigation[i].Background = i == index ? Palette.AccentDark : Brushes.Transparent;
                 navigation[i].Tag = i == index;
                 AutomationProperties.SetItemStatus(navigation[i], i == index ? "Seçili" : "");
             }
@@ -233,9 +244,9 @@ namespace Widgates
             page.Children.Clear(); scroll.ScrollToTop();
             if (index == 0)
             {
-                var theme = Labels("Tema", "Sistem seçimi Windows'un uygulama temasını izler.");
+                var theme = Labels("Tema", "Sistem seçimi Windows'un uygulama temasını izler. Değişiklikler ayarlar dışındaki alanlara uygulanır.");
                 theme.Children.Add(SettingsChoices.Create("Tema", new[] { "Sistem", "Açık", "Koyu" }, (int)ThemePalette.Preference,
-                    value => selectTheme((ThemePreference)value), "theme")); Card(theme);
+                    value => selectTheme((ThemePreference)value), "theme", Palette)); Card(theme);
                 Border opacityCard = null, liquidCard = null, glassCard = null, colorCard = null;
                 Action updateSurfaceControls = () =>
                 {
@@ -247,13 +258,13 @@ namespace Widgates
                     if (colorCard != null) colorCard.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
                 };
                 var styles = new[] { SurfaceStyle.Solid, SurfaceStyle.Glass, SurfaceStyle.SoftGlass, SurfaceStyle.LiquidGlass };
-                var surface = Labels("Yüzey", "Morf'un tüm pencerelerindeki cam görünümünü seçin.");
+                var surface = Labels("Yüzey", "Morf adası, görev çubuğu ve panellerdeki cam görünümünü seçin. Ayarlar penceresi sabit kalır.");
                 surface.Children.Add(SettingsChoices.Create("Yüzey", new[] { "Düz", "Cam", "Yumuşak cam", "Liquid Glass" }, Array.IndexOf(styles, settings.Style),
-                    value => { settings.Style = styles[value]; ThemePalette.ApplySurface(settings.Style, settings.LiquidTransparency); updateSurfaceControls(); ApplyWindowMaterial(); apply(true); }, "surface")); Card(surface);
+                    value => { settings.Style = styles[value]; ThemePalette.ApplySurface(settings.Style, settings.LiquidTransparency); updateSurfaceControls(); apply(true); }, "surface", Palette)); Card(surface);
                 GlassColorControls();
                 colorCard = (Border)page.Children[page.Children.Count - 1];
                 Range("Yüzey opaklığı", "Metinler ve düğmeler net kalır.", 45, 100, settings.Opacity * 100,
-                    value => { settings.Opacity = value / 100; ApplyWindowMaterial(); }, !SystemParameters.HighContrast);
+                    value => { settings.Opacity = value / 100; }, !SystemParameters.HighContrast);
                 opacityCard = (Border)page.Children[page.Children.Count - 1];
                 var liquidLevel = Labels("Liquid Glass seviyesi", "Saydam, daha geçirgendir; Hafif Renkli, opaklığı artırarak içeriğe ve denetimlere kontrast ekler.");
                 var liquidChoices = SettingsChoices.Create("Liquid Glass seviyesi", new[] { "Saydam", "Dengeli", "Hafif Renkli" },
@@ -262,15 +273,14 @@ namespace Widgates
                     {
                         settings.LiquidTransparency = MaterialSurface.TransparencyForLevel(value);
                         ThemePalette.ApplySurface(settings.Style, settings.LiquidTransparency);
-                        ApplyWindowMaterial();
                         apply(true);
-                    });
+                    }, palette: Palette);
                 liquidChoices.IsEnabled = !SystemParameters.HighContrast;
                 liquidLevel.Children.Add(liquidChoices);
                 Card(liquidLevel);
                 liquidCard = (Border)page.Children[page.Children.Count - 1];
                 Range("Cam etkisi", "Cam ve Yumuşak camın ışık geçirgenliğini ayarlar.", 0, 100, settings.GlassStrength * 100,
-                    value => { settings.GlassStrength = value / 100; ApplyWindowMaterial(); }, !SystemParameters.HighContrast);
+                    value => { settings.GlassStrength = value / 100; }, !SystemParameters.HighContrast);
                 glassCard = (Border)page.Children[page.Children.Count - 1];
                 updateSurfaceControls();
             }
@@ -280,7 +290,7 @@ namespace Widgates
                     value => { settings.Dock = (DockPreference)value; apply(true); });
                 var mode = Labels("Kapalı görünüm", "Dinamik ada ekran kenarından ayrı durur.");
                 mode.Children.Add(SettingsChoices.Create("Kapalı görünüm", new[] { "Kapsül", "İnce çizgi", "Otomatik gizle", "Dinamik ada" }, (int)settings.DisplayMode,
-                    value => { settings.DisplayMode = (DisplayMode)value; apply(true); }, "display")); Card(mode);
+                    value => { settings.DisplayMode = (DisplayMode)value; apply(true); }, "display", Palette)); Card(mode);
                 Toggle("Fare üzerine gelince aç", "İnce çizgi görünümünde her zaman etkindir.", settings.OpenOnHover, value => settings.OpenOnHover = value);
                 Toggle("Panel sabitleme butonunu göster", "Açık panelin üst çubuğunda sabitleme iğnesini gösterir.", settings.ShowPinButton, value => settings.ShowPinButton = value);
                 Toggle("Parça değişimini göster", "Yeni içeriğin adı adada kısa süre görünür.", settings.PeekTrackChanges, value => settings.PeekTrackChanges = value);
@@ -305,12 +315,14 @@ namespace Widgates
                 Choice("Ses hedefi", "Oynatıcı sesi yalnızca seçili medya uygulamasını etkiler. Tarayıcının sekmeleri aynı uygulama olarak değerlendirilir.", new[] { "Sistem sesi", "Oynatıcı sesi" }, settings.PlayerVolume ? 1 : 0,
                     value => { settings.PlayerVolume = value == 1; apply(true); });
                 var note = Text("Karıştırma, tekrar ve baştan oynatma yalnızca kaynağın desteklediği durumlarda görünür.", 11);
-                note.Foreground = ThemePalette.Muted; note.Margin = new Thickness(4, 8, 4, 0); page.Children.Add(note);
+                note.Foreground = Palette.Muted; note.Margin = new Thickness(4, 0, 4, 12); page.Children.Add(note);
                 Choice("Ses tekerleği alanı", "Ses denetimi açıkken uygulanır.", new[] { "Tüm kapsül", "Yalnızca hoparlör" }, settings.ScrollVolumeOnWholeIsland ? 0 : 1,
                     value => { settings.ScrollVolumeOnWholeIsland = value == 0; apply(true); });
                 var status = Labels("Önceki müziğe dönüş", "Otomatik dönüş güvenli bir kapanış bekler. Duraklatılmış tarayıcı oturumu açık sayılır.");
-                mediaStatus = Text("", 11); mediaStatus.Margin = new Thickness(0, 10, 0, 8); status.Children.Add(mediaStatus);
-                status.Children.Add(Button("Önceki müziğe dön", async () => { if (actions.ResumePrevious != null) await actions.ResumePrevious(); RefreshRuntimeStatus(); })); Card(status);
+                mediaStatus = Text("", 11); mediaStatus.Margin = new Thickness(0, 10, 0, 10); status.Children.Add(mediaStatus);
+                var resumeButton = SettingsButton("Önceki müziğe dön", async () => { if (actions.ResumePrevious != null) await actions.ResumePrevious(); RefreshRuntimeStatus(); });
+                resumeButton.HorizontalAlignment = HorizontalAlignment.Left;
+                status.Children.Add(resumeButton); Card(status);
                 SleepControls();
                 Advanced("Uygulama bağlantıları", MusicConnectionsControls);
             }
@@ -332,7 +344,9 @@ namespace Widgates
                 Toggle("Oyunlarda gizle", "Algılanan oyunlarda kısayolla da ekran önüne gelmez.", settings.HideInGames, value => settings.HideInGames = value);
                 Toggle("Tüm masaüstlerinde göster", "Masaüstü değiştiğinde kapsül sizi izler.", settings.FollowDesktops, value => settings.FollowDesktops = value);
                 var hide = Labels("Geçici gizleme", "15 dakika boyunca ana hap ve mini bildirim görünmez. Kısayol veya Morf'u yeniden açmak gizlemeyi iptal eder.");
-                hide.Children.Add(Button("15 dakika gizle", () => { if (actions.HideTemporarily != null) actions.HideTemporarily(); })); Card(hide);
+                var hideButton = SettingsButton("15 dakika gizle", () => { if (actions.HideTemporarily != null) actions.HideTemporarily(); });
+                hideButton.Margin = new Thickness(0, 10, 0, 0); hideButton.HorizontalAlignment = HorizontalAlignment.Left;
+                hide.Children.Add(hideButton); Card(hide);
                 Advanced("Gelişmiş sistem ayarları", () => {
                     MonitorChoice();
                     Choice("Hafif mod", "Otomatik: pilde veya tasarrufta hareketi azaltır. Kilitte görsel güncellemeler durur.", new[] { "Otomatik (varsayılan)", "Her zaman", "Kapalı" }, (int)settings.Lightweight, value => { settings.Lightweight = (LightweightMode)value; apply(true); });
@@ -352,12 +366,24 @@ namespace Widgates
         private void GlassColorControls()
         {
             var card = Labels("Cam rengi", "Bir renk seçin ya da kendi HEX kodunuzu girin.");
-            var swatches = new WrapPanel();
-            var controls = new WrapPanel { Margin = new Thickness(0, 7, 0, 0) };
-            var input = new TextBox { Text = settings.GlassTint ?? "", MaxLength = 7, Width = 104, Padding = new Thickness(7, 4, 7, 4),
-                VerticalContentAlignment = VerticalAlignment.Center, Background = ThemePalette.Surface, Foreground = ThemePalette.Text,
-                BorderBrush = ThemePalette.Stroke, Margin = new Thickness(0, 0, 6, 0) };
+            var swatches = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var controls = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var input = StyledTextBox(settings.GlassTint ?? "", 7);
+            input.Width = 104;
+            input.Padding = new Thickness(8, 6, 8, 6);
+            input.VerticalContentAlignment = VerticalAlignment.Center;
+            input.Margin = new Thickness(0, 0, 8, 4);
             AutomationProperties.SetName(input, "Cam rengi HEX kodu");
+            var labels = new[] { "Okyanus", "Adaçayı", "Leylak", "Kehribar", "Gül" };
+            var colors = new[] { "#5078BA", "#52846C", "#896DB7", "#B88746", "#BA6786" };
+            var swatchRings = new Border[colors.Length];
+            Action<string> updateSwatches = current =>
+            {
+                string norm = WidgetSettings.NormalizeGlassTint(current);
+                for (int i = 0; i < colors.Length; i++)
+                    if (swatchRings[i] != null)
+                        swatchRings[i].BorderBrush = string.Equals(norm, colors[i], StringComparison.OrdinalIgnoreCase) ? Palette.Accent : Brushes.Transparent;
+            };
             Action<string> select = value =>
             {
                 string tint = WidgetSettings.NormalizeGlassTint(value);
@@ -368,27 +394,34 @@ namespace Widgates
                 }
                 input.Text = tint;
                 settings.GlassTint = tint;
-                ApplyWindowMaterial();
+                updateSwatches(tint);
                 apply(true);
                 SetNotice("");
             };
-            var labels = new[] { "Okyanus", "Adaçayı", "Leylak", "Kehribar", "Gül" };
-            var colors = new[] { "#5078BA", "#52846C", "#896DB7", "#B88746", "#BA6786" };
             for (int index = 0; index < colors.Length; index++)
             {
                 string hex = colors[index];
                 string name = labels[index];
-                var swatch = Button(name, () => select(hex), navigation: true);
-                swatch.Content = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
+                var dot = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10),
                     Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)) };
-                swatch.Padding = new Thickness(5);
+                var ring = swatchRings[index] = new Border { CornerRadius = new CornerRadius(13), BorderThickness = new Thickness(2),
+                    BorderBrush = Brushes.Transparent, Padding = new Thickness(2), Child = dot };
+                var swatch = SettingsButton(name, () => select(hex), navigation: true);
+                swatch.Content = ring;
+                swatch.Padding = new Thickness(3);
+                swatch.Margin = new Thickness(0, 0, 6, 4);
                 swatch.ToolTip = name;
                 AutomationProperties.SetName(swatch, name);
                 swatches.Children.Add(swatch);
             }
+            updateSwatches(settings.GlassTint);
             controls.Children.Add(input);
-            controls.Children.Add(Button("Uygula", () => select(input.Text), navigation: true));
-            controls.Children.Add(Button("Varsayılan", () => select(""), navigation: true));
+            var applyColor = SettingsButton("Uygula", () => select(input.Text));
+            applyColor.Margin = new Thickness(0, 0, 8, 4);
+            controls.Children.Add(applyColor);
+            var resetColor = SettingsButton("Varsayılan", () => select(""));
+            resetColor.Margin = new Thickness(0, 0, 0, 4);
+            controls.Children.Add(resetColor);
             input.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter) { select(input.Text); e.Handled = true; } };
             card.Children.Add(swatches);
             card.Children.Add(controls);
@@ -414,12 +447,22 @@ namespace Widgates
                 cardTarget = optionsHost;
                 try
                 {
-                    var layout = Labels("Pencere yerleşimi", "Akıllı gizleme çakışan pencerelerde alt kenardan açılır. Çubuğa yer ayır, büyütülmüş pencereleri çubuğun üstünde tutar.");
-                    layout.Children.Add(SettingsChoices.Create("Pencere yerleşimi", new[] { "Akıllı gizleme", "Çubuğa yer ayır" },
-                        settings.TaskbarReserveSpace ? 1 : 0, value => { settings.TaskbarReserveSpace = value == 1; apply(true); }));
-                    Card(layout);
-                    Toggle("Gizliyken durum özeti", "Akıllı gizleme çubuğu sakladığında pil, saat ve bağlantıyı alt ortada gösterir.",
+                    CheckBox hiddenStatusToggle = null;
+                    Border hiddenStatusCard = null;
+                    Action updateHiddenStatusState = () =>
+                    {
+                        bool smartHide = !settings.TaskbarReserveSpace;
+                        if (hiddenStatusToggle != null) hiddenStatusToggle.IsEnabled = smartHide;
+                        if (hiddenStatusCard != null) hiddenStatusCard.Opacity = smartHide ? 1 : 0.55;
+                    };
+                    var placementCard = Labels("Pencere yerleşimi", "Akıllı gizleme çakışan pencerelerde alt kenardan açılır. Çubuğa yer ayır, büyütülmüş pencereleri çubuğun üstünde tutar.");
+                    placementCard.Children.Add(SettingsChoices.Create("Pencere yerleşimi", new[] { "Akıllı gizleme", "Çubuğa yer ayır" },
+                        settings.TaskbarReserveSpace ? 1 : 0, value => { settings.TaskbarReserveSpace = value == 1; updateHiddenStatusState(); apply(true); }, palette: Palette));
+                    Card(placementCard);
+                    hiddenStatusToggle = Toggle("Gizliyken durum özeti", "Akıllı gizleme çubuğu sakladığında pil, saat ve bağlantıyı alt ortada gösterir.",
                         settings.TaskbarHiddenStatus, value => settings.TaskbarHiddenStatus = value);
+                    hiddenStatusCard = (Border)optionsHost.Children[optionsHost.Children.Count - 1];
+                    updateHiddenStatusState();
                     Choice("Görev Adası panelleri", "Başlat, Hızlı Ayarlar, bildirimler ve takvim için panel görünümünü seçin.",
                         new[] { "Windows panelleri", "Morf cam panelleri" }, settings.TaskbarUseNativeFlyouts ? 0 : 1,
                         value => { settings.TaskbarUseNativeFlyouts = value == 0; apply(true); });
@@ -431,12 +474,14 @@ namespace Widgates
                     if (actions.SyncTaskbarPins != null)
                     {
                         var sync = Labels("Windows sabit uygulamaları", "Windows'taki sabit uygulamaları Morf'taki listenize ekler.");
-                        sync.Children.Add(Button("Windows'tan içe aktar", () =>
+                        var importBtn = SettingsButton("Windows'tan içe aktar", () =>
                         {
                             SetNotice(actions.SyncTaskbarPins()
                                 ? "Windows sabit uygulamaları listenize eklendi."
                                 : "Sabit uygulamalar kaydedilemedi.");
-                        }));
+                        });
+                        importBtn.Margin = new Thickness(0, 10, 0, 0); importBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                        sync.Children.Add(importBtn);
                         Card(sync);
                     }
                 }
@@ -477,7 +522,9 @@ namespace Widgates
                 seekCard = (Border)options.Children[options.Children.Count - 1];
                 var setup = Labels("Tarayıcı bağlantısı", "");
                 pipStatus = (TextBlock)setup.Children[1];
-                setup.Children.Add(Button("Eklentiyi kur", () => { if (actions.SetupPictureInPicture != null) actions.SetupPictureInPicture(); }));
+                var installBtn = SettingsButton("Eklentiyi kur", () => { if (actions.SetupPictureInPicture != null) actions.SetupPictureInPicture(); });
+                installBtn.Margin = new Thickness(0, 10, 0, 0); installBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                setup.Children.Add(installBtn);
                 Card(setup);
             }
             finally { cardTarget = previousTarget; }
@@ -530,15 +577,15 @@ namespace Widgates
             var card = Labels("Uygulama kuralları", "Bir uygulama seçin, ardından Morf'un gizlenmesini veya görünmesini belirleyin. Göster, genel oyun/tam ekran gizlemesini geçersiz kılar. En fazla 32 uygulama.");
             var add = new Grid { Margin = new Thickness(0, 12, 0, 0) };
             add.ColumnDefinitions.Add(new ColumnDefinition()); add.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var picker = new ComboBox { MinHeight = 36, HorizontalAlignment = HorizontalAlignment.Stretch, Foreground = ThemePalette.Text, FontSize = 12 };
-            IslandWindow.StyleSessionPicker(picker); AutomationProperties.SetName(picker, "Kural için uygulama seç");
+            var picker = new ComboBox { MinHeight = 34, HorizontalAlignment = HorizontalAlignment.Stretch, Foreground = Palette.Text, FontSize = 12 };
+            IslandWindow.StyleSessionPicker(picker, false, Palette); AutomationProperties.SetName(picker, "Kural için uygulama seç");
             picker.Items.Add(new ComboBoxItem { Content = "Açık uygulamalardan seç…" }); picker.SelectedIndex = 0; add.Children.Add(picker);
-            var addButton = Button("Ekle", () =>
+            var addButton = SettingsButton("Ekle", () =>
             {
                 var selected = picker.SelectedItem as ComboBoxItem;
                 if (selected != null && selected.Tag is string) AddApplicationRule((string)selected.Tag);
             });
-            addButton.IsEnabled = false; Grid.SetColumn(addButton, 1); add.Children.Add(addButton);
+            addButton.IsEnabled = false; addButton.Margin = new Thickness(8, 0, 0, 0); Grid.SetColumn(addButton, 1); add.Children.Add(addButton);
             picker.SelectionChanged += (_, __) => { var item = picker.SelectedItem as ComboBoxItem; addButton.IsEnabled = item != null && item.Tag is string; };
             bool loaded = false, loading = false;
             Func<Task> refresh = async () =>
@@ -556,20 +603,27 @@ namespace Widgates
             };
             picker.DropDownOpened += async (_, __) => { if (!loaded) await refresh(); };
             card.Children.Add(add);
-            var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
-            buttons.Children.Add(Button("Dosyadan seç…", SelectApplicationFile));
-            buttons.Children.Add(Button("Listeyi yenile", async () => await refresh())); card.Children.Add(buttons);
+            var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 8) };
+            var pickFile = SettingsButton("Dosyadan seç…", SelectApplicationFile); pickFile.Margin = new Thickness(0, 0, 8, 6);
+            var refreshList = SettingsButton("Listeyi yenile", async () => await refresh()); refreshList.Margin = new Thickness(0, 0, 0, 6);
+            buttons.Children.Add(pickFile);
+            buttons.Children.Add(refreshList); card.Children.Add(buttons);
             ApplicationRules rules; ApplicationRules.TryParse(settings.AppRules, out rules);
-            if (rules.Entries.Length == 0) card.Children.Add(Text("Henüz özel kural yok. Eklenen uygulama ilk olarak gizlenir; aşağıdaki seçimden değiştirebilirsiniz.", 11));
+            if (rules.Entries.Length == 0)
+            {
+                var emptyRules = Text("Henüz özel kural yok. Eklenen uygulama ilk olarak gizlenir; aşağıdaki seçimden değiştirebilirsiniz.", 11);
+                emptyRules.Foreground = Palette.Muted;
+                card.Children.Add(emptyRules);
+            }
             foreach (var entry in rules.Entries)
             {
                 string process = entry.Key;
                 var item = new StackPanel { Margin = new Thickness(0, 10, 0, 0), Tag = process };
-                var title = new DockPanel(); var remove = Button("Kaldır", () => ChangeApplicationRule(process, null));
+                var title = new DockPanel(); var remove = SettingsButton("Kaldır", () => ChangeApplicationRule(process, null));
                 AutomationProperties.SetName(remove, process + " kuralını kaldır"); DockPanel.SetDock(remove, Dock.Right); title.Children.Add(remove);
                 title.Children.Add(Text(process + ".exe", 12, true)); item.Children.Add(title);
                 item.Children.Add(SettingsChoices.Create(process + " kuralı", new[] { "Gizle", "Göster" }, entry.Value ? 0 : 1,
-                    value => ChangeApplicationRule(process, value == 0)));
+                    value => ChangeApplicationRule(process, value == 0), palette: Palette));
                 card.Children.Add(item);
             }
             Card(card);
@@ -579,6 +633,7 @@ namespace Widgates
         {
             ApplicationRules rules; ApplicationRules.TryParse(settings.AppRules, out rules);
             if (rules.Hidden(process).HasValue) { SetNotice("Bu uygulama için zaten bir kural var; mevcut seçimi değiştirebilirsiniz."); return; }
+            SetNotice("");
             ChangeApplicationRule(process, true);
         }
         private void ChangeApplicationRule(string process, bool? hidden)
@@ -588,13 +643,14 @@ namespace Widgates
                 .Select(item => item.Key + ".exe = " + (item.Value ? "gizle" : "göster")).ToList();
             if (hidden.HasValue) entries.Add(process + ".exe = " + (hidden.Value ? "gizle" : "göster"));
             if (!ApplicationRules.TryParse(string.Join("\n", entries), out rules)) { SetNotice("Kural eklenemedi. En fazla 32 geçerli uygulama seçilebilir."); return; }
+            SetNotice("");
             settings.AppRules = rules.Text; apply(true); SelectPage(3);
             // Keep the edited rules in view instead of jumping to the top of this long page.
             var advanced = page.Children.OfType<Expander>().Last(); advanced.IsExpanded = true;
             var group = (StackPanel)advanced.Content;
             var card = ((Border)group.Children[group.Children.Count - 1]).Child as StackPanel;
             var edited = card.Children.OfType<StackPanel>().FirstOrDefault(item => string.Equals(item.Tag as string, process, StringComparison.OrdinalIgnoreCase));
-            (edited ?? card).BringIntoView();
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() => (edited ?? card).BringIntoView()));
         }
         private void SelectApplicationFile()
         {
@@ -614,44 +670,55 @@ namespace Widgates
             string[] values = settings.Hotkeys;
             for (int i = 0; i < inputs.Length; i++)
             {
+                bool isPanelHotkey = i == 0;
                 var card = new Grid();
                 card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
                 card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var labels = Labels(titles[i], i == 0 ? "Varsayılan: Ctrl+Alt+M" : "İsteğe bağlı");
+                var labels = Labels(titles[i], isPanelHotkey ? "Varsayılan: Ctrl+Alt+M" : "İsteğe bağlı");
                 labels.VerticalAlignment = VerticalAlignment.Center; labels.Margin = new Thickness(0, 0, 10, 0); card.Children.Add(labels);
                 var input = inputs[i] = Editor(values[i], 40);
+                input.Tag = "ShortcutCapture";
                 input.IsReadOnly = true; input.TextWrapping = TextWrapping.NoWrap;
                 input.Margin = new Thickness(0); input.VerticalAlignment = VerticalAlignment.Center;
                 input.ToolTip = "Tıklayın ve tuşlara basın. Sil: temizle · Esc: vazgeç";
                 AutomationProperties.SetName(input, titles[i] + " kısayolu");
-                input.PreviewKeyDown += (_, e) => CaptureShortcut(input, e);
+                input.PreviewKeyDown += (_, e) => CaptureShortcut(input, e, isPanelHotkey);
                 Grid.SetColumn(input, 1); card.Children.Add(input);
-                string fallback = i == 0 ? "Ctrl+Alt+M" : "";
-                var clear = Button(i == 0 ? "↺" : "×", () => input.Text = fallback);
-                clear.ToolTip = i == 0 ? "Varsayılana dön" : "Temizle";
+                string fallback = isPanelHotkey ? "Ctrl+Alt+M" : "";
+                var clear = SettingsButton(isPanelHotkey ? "↺" : "×", () => input.Text = fallback);
+                clear.ToolTip = isPanelHotkey ? "Varsayılana dön" : "Temizle";
                 AutomationProperties.SetName(clear, titles[i] + " · " + clear.ToolTip);
-                clear.Width = 32; clear.Padding = new Thickness(4); clear.Margin = new Thickness(4, 0, 0, 0);
+                clear.Width = 34; clear.Height = 34; clear.Padding = new Thickness(0); clear.VerticalAlignment = VerticalAlignment.Center;
+                clear.Margin = new Thickness(6, 0, 0, 0);
                 Grid.SetColumn(clear, 2); card.Children.Add(clear); Card(card);
             }
-            page.Children.Add(Button("Kısayolları uygula", () =>
+            var applyButton = SettingsButton("Kısayolları uygula", () =>
             {
                 if (actions.ConfigureHotkeys == null) { SetNotice("Kısayollar bu görünümde değiştirilemiyor."); return; }
+                SetNotice("");
                 if (actions.ConfigureHotkeys(inputs.Select(input => input.Text).ToArray()))
-                { SetNotice("Kısayollar uygulandı."); SelectPage(4); }
-            }));
+                {
+                    if (string.IsNullOrEmpty(notice.Text)) SetNotice("Kısayollar uygulandı.");
+                    SelectPage(4);
+                }
+            });
+            applyButton.HorizontalAlignment = HorizontalAlignment.Left;
+            page.Children.Add(applyButton);
         }
 
-        private void CaptureShortcut(TextBox input, KeyEventArgs e)
+        private void CaptureShortcut(TextBox input, KeyEventArgs e, bool isPanelHotkey)
         {
             if (e.Key == Key.Tab) return;
             e.Handled = true;
             if (e.Key == Key.Escape) { Keyboard.ClearFocus(); return; }
-            if (e.Key == Key.Back || e.Key == Key.Delete) { input.Clear(); return; }
+            if (e.Key == Key.Back || e.Key == Key.Delete) { input.Text = isPanelHotkey ? "Ctrl+Alt+M" : ""; return; }
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key == Key.LeftCtrl || key == Key.RightCtrl || key == Key.LeftAlt || key == Key.RightAlt || key == Key.LeftShift || key == Key.RightShift) return;
+            if (key == Key.LeftCtrl || key == Key.RightCtrl || key == Key.LeftAlt || key == Key.RightAlt
+                || key == Key.LeftShift || key == Key.RightShift || key == Key.LWin || key == Key.RWin) return;
             var modifiers = Keyboard.Modifiers;
-            string name = key >= Key.D0 && key <= Key.D9 ? ((int)(key - Key.D0)).ToString() : key.ToString();
+            string name = key >= Key.D0 && key <= Key.D9 ? ((int)(key - Key.D0)).ToString()
+                : key >= Key.NumPad0 && key <= Key.NumPad9 ? ((int)(key - Key.NumPad0)).ToString() : key.ToString();
             string text = ((modifiers & ModifierKeys.Control) != 0 ? "Ctrl+" : "")
                 + ((modifiers & ModifierKeys.Alt) != 0 ? "Alt+" : "") + ((modifiers & ModifierKeys.Shift) != 0 ? "Shift+" : "") + name;
             HotkeyBinding binding;
@@ -666,20 +733,22 @@ namespace Widgates
             card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); card.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var labels = Labels("Uyku zamanlayıcısı", "Süre sonunda çalan medya duraklatılır. Bilgisayar kapanmaz; Morf'tan çıkınca iptal olur.");
             labels.Margin = new Thickness(0, 0, 14, 0); card.Children.Add(labels);
-            sleepStatus = Text("", 11); sleepStatus.Foreground = ThemePalette.Muted; sleepStatus.Margin = new Thickness(0, 10, 0, 0); labels.Children.Add(sleepStatus);
+            sleepStatus = Text("", 11); sleepStatus.Foreground = Palette.Muted; sleepStatus.Margin = new Thickness(0, 10, 0, 0); labels.Children.Add(sleepStatus);
             int minutes = actions.SleepMinutes == null ? 30 : actions.SleepMinutes();
             int selected = minutes == 15 ? 0 : minutes == 60 ? 2 : 1;
-            var controls = new StackPanel { Width = 203, VerticalAlignment = VerticalAlignment.Center };
-            controls.Children.Add(SettingsChoices.Create("Uyku süresi", new[] { "15 dk", "30 dk", "60 dk" }, selected, value => selected = value));
-            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
-            sleepStart = Button("Başlat", () => { if (actions.StartSleep != null) actions.StartSleep(new[] { 15, 30, 60 }[selected]); RefreshRuntimeStatus(); }); row.Children.Add(sleepStart);
-            row.Children.Add(Button("İptal et", () => { if (actions.CancelSleep != null) actions.CancelSleep(); RefreshRuntimeStatus(); }));
+            var controls = new StackPanel { Width = 224, VerticalAlignment = VerticalAlignment.Center };
+            controls.Children.Add(SettingsChoices.Create("Uyku süresi", new[] { "15 dk", "30 dk", "60 dk" }, selected, value => selected = value, palette: Palette));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            sleepStart = SettingsButton("Başlat", () => { if (actions.StartSleep != null) actions.StartSleep(new[] { 15, 30, 60 }[selected]); RefreshRuntimeStatus(); });
+            sleepStart.Margin = new Thickness(0, 0, 8, 0);
+            row.Children.Add(sleepStart);
+            row.Children.Add(SettingsButton("İptal et", () => { if (actions.CancelSleep != null) actions.CancelSleep(); RefreshRuntimeStatus(); }));
             controls.Children.Add(row); Grid.SetColumn(controls, 1); card.Children.Add(controls);
             card.SizeChanged += (_, __) => {
-                bool narrow = card.ActualWidth < 380;
+                bool narrow = card.ActualWidth < 400;
                 Grid.SetColumnSpan(labels, narrow ? 2 : 1); Grid.SetColumn(controls, narrow ? 0 : 1);
                 Grid.SetColumnSpan(controls, narrow ? 2 : 1); Grid.SetRow(controls, narrow ? 1 : 0);
-                controls.Width = narrow ? double.NaN : 203;
+                controls.Width = narrow ? double.NaN : 224;
             };
             Card(card);
         }
@@ -692,11 +761,15 @@ namespace Widgates
             Action refresh = () => { try { report.Text = actions.Diagnostics == null ? "Tanılama bu görünümde kullanılamıyor." : actions.Diagnostics(); } catch { report.Text = "Tanılama okunamadı. Yeniden deneyebilirsiniz."; } };
             refresh(); card.Children.Add(report);
             var buttons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-            buttons.Children.Add(Button("Yenile", () => refresh()));
-            buttons.Children.Add(Button("Tanılamayı kopyala", () => { if (actions.CopyDiagnostics != null) actions.CopyDiagnostics(report.Text); }));
+            var refreshBtn = SettingsButton("Yenile", () => refresh()); refreshBtn.Margin = new Thickness(0, 0, 8, 6);
+            var copyBtn = SettingsButton("Tanılamayı kopyala", () => { if (actions.CopyDiagnostics != null) actions.CopyDiagnostics(report.Text); }); copyBtn.Margin = new Thickness(0, 0, 0, 6);
+            buttons.Children.Add(refreshBtn);
+            buttons.Children.Add(copyBtn);
             card.Children.Add(buttons); Card(card);
             var reset = Labels("Varsayılan ayarlar", "Tema, görünüm, kurallar, ekran, kısayollar ve başlangıç tercihi varsayılana döner; uyku zamanlayıcısı iptal edilir. Geçici raf ve dosyaların asılları korunur.");
-            reset.Children.Add(Button("Varsayılan ayarlara döndür…", ShowResetConfirmation)); Card(reset);
+            var resetBtn = SettingsButton("Varsayılan ayarlara döndür…", ShowResetConfirmation);
+            resetBtn.Margin = new Thickness(0, 10, 0, 0); resetBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            reset.Children.Add(resetBtn); Card(reset);
         }
 
         private void ShowResetConfirmation()
@@ -705,10 +778,10 @@ namespace Widgates
             Commit();
             var content = Labels("Varsayılan ayarlara dönülsün mü?", "Bu işlem tercihlerinizin üzerine yazar. Windows ile başlat kapatılır. Raf öğeleri kaldırılmaz.");
             var row = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            var cancel = Button("Vazgeç", CancelReset); cancel.IsDefault = true;
+            var cancel = SettingsButton("Vazgeç", CancelReset); cancel.IsDefault = true; cancel.Margin = new Thickness(0, 0, 8, 6);
             row.Children.Add(cancel);
             Button reset = null;
-            reset = Button("Evet, varsayılanlara dön", async () =>
+            reset = SettingsButton("Evet, varsayılanlara dön", async () =>
             {
                 reset.IsEnabled = false;
                 try
@@ -719,9 +792,10 @@ namespace Widgates
                 }
                 finally { reset.IsEnabled = true; }
             });
+            reset.Margin = new Thickness(0, 0, 0, 6);
             row.Children.Add(reset);
             content.Children.Add(row);
-            resetConfirmation = new Border { Child = content, Background = ThemePalette.Card, BorderBrush = ThemePalette.Accent, BorderThickness = new Thickness(1),
+            resetConfirmation = new Border { Child = content, Background = Palette.Card, BorderBrush = Palette.Accent, BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12), Padding = new Thickness(16), Margin = new Thickness(0, 0, 0, 12) };
             page.Children.Add(resetConfirmation); resetConfirmation.BringIntoView(); cancel.Focus();
         }
@@ -735,9 +809,9 @@ namespace Widgates
                 ? "Raftaki " + count + " öğenin geçici listesi boşalacak. Dosyaların asılları korunur. Müzik kendi uygulamasında devam eder."
                 : "Morf kapanacak. Müzik kendi uygulamasında çalmaya devam eder.");
             var row = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-            var cancel = Button("Vazgeç", DismissExitConfirmation); cancel.IsDefault = true; cancel.IsCancel = true;
-            row.Children.Add(cancel); row.Children.Add(Button("Evet, Morf'tan çık", () => { DismissExitConfirmation(); if (actions.Exit != null) actions.Exit(); }, true)); content.Children.Add(row);
-            var card = new Border { Child = content, Background = ThemePalette.PopupSurface, BorderBrush = ThemePalette.PopupBorder,
+            var cancel = SettingsButton("Vazgeç", DismissExitConfirmation); cancel.IsDefault = true; cancel.IsCancel = true; cancel.Margin = new Thickness(0, 0, 8, 0);
+            row.Children.Add(cancel); row.Children.Add(SettingsButton("Evet, Morf'tan çık", () => { DismissExitConfirmation(); if (actions.Exit != null) actions.Exit(); }, true)); content.Children.Add(row);
+            var card = new Border { Child = content, Background = Palette.TooltipSurface, BorderBrush = Palette.PopupBorder,
                 BorderThickness = new Thickness(1), Padding = new Thickness(24), CornerRadius = new CornerRadius(20),
                 MaxWidth = 420, Margin = new Thickness(16), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             exitOverlay = new Border { Background = new SolidColorBrush(Color.FromArgb(145, 0, 0, 0)), CornerRadius = root.CornerRadius, Child = card };
@@ -758,16 +832,24 @@ namespace Widgates
             if (refreshingApplication || actions.RefreshApplication == null) return;
             refreshingApplication = true; refreshButton.IsEnabled = compactRefresh.IsEnabled = false;
             SetNotice("Görünüm ve bağlantılar yenileniyor…");
-            try { Commit(); SetNotice(await actions.RefreshApplication()); }
+            try { Commit(); SetNotice(await actions.RefreshApplication()); RefreshRuntimeStatus(); }
             catch (Exception) { SetNotice("Yenileme tamamlanamadı. Raf ve ayarlar korundu; yeniden deneyebilirsiniz."); }
             finally { refreshingApplication = false; refreshButton.IsEnabled = compactRefresh.IsEnabled = true; }
         }
 
-        private static TextBox Editor(string value, int maximum)
+        private TextBox StyledTextBox(string value, int maximum)
         {
-            return new TextBox { Text = value ?? "", MaxLength = maximum, Foreground = ThemePalette.Text, Background = ThemePalette.Shelf,
-                CaretBrush = ThemePalette.Text, BorderBrush = ThemePalette.Stroke, BorderThickness = new Thickness(1), Padding = new Thickness(9, 7, 9, 7),
-                Margin = new Thickness(0, 10, 0, 0), FontSize = 12, TextWrapping = TextWrapping.Wrap, SelectionBrush = ThemePalette.Accent };
+            var box = new TextBox { Text = value ?? "", MaxLength = maximum, Padding = new Thickness(9, 7, 9, 7), FontSize = 12 };
+            box.SetResourceReference(StyleProperty, "MorfTextBox");
+            return box;
+        }
+
+        private TextBox Editor(string value, int maximum)
+        {
+            var box = StyledTextBox(value, maximum);
+            box.Margin = new Thickness(0, 10, 0, 0);
+            box.TextWrapping = TextWrapping.Wrap;
+            return box;
         }
 
         private CheckBox Toggle(string title, string detail, bool enabled, Action<bool> change)
@@ -785,8 +867,8 @@ namespace Widgates
         {
             var card = Labels(title, detail);
             var picker = new ComboBox { ItemsSource = choices, SelectedIndex = selected, MinWidth = 160, MinHeight = 34, HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 12, 0, 0), Foreground = ThemePalette.Text, FontSize = 12 };
-            AutomationProperties.SetName(picker, title); IslandWindow.StyleSessionPicker(picker);
+                Margin = new Thickness(0, 12, 0, 0), Foreground = Palette.Text, FontSize = 12 };
+            AutomationProperties.SetName(picker, title); IslandWindow.StyleSessionPicker(picker, false, Palette);
             picker.SelectionChanged += (_, __) => { if (picker.SelectedIndex >= 0) change(picker.SelectedIndex); };
             card.Children.Add(picker); Card(card);
         }
@@ -808,7 +890,7 @@ namespace Widgates
 
         private void Advanced(string title, Action create)
         {
-            var expander = new Expander { Header = title, Foreground = ThemePalette.Text, Margin = new Thickness(0, 8, 0, 12) };
+            var expander = new Expander { Header = title, Foreground = Palette.Text, Margin = new Thickness(0, 8, 0, 12) };
             bool created = false;
             expander.Expanded += (_, __) => {
                 if (created) return;
@@ -819,23 +901,40 @@ namespace Widgates
             page.Children.Add(expander);
         }
 
-        private void Card(UIElement content, double bottomPadding = 15) { (cardTarget ?? page).Children.Add(new Border { Child = content, Background = ThemePalette.Card, BorderBrush = ThemePalette.PopupBorder,
+        private void Card(UIElement content, double bottomPadding = 15) { (cardTarget ?? page).Children.Add(new Border { Child = content, Background = Palette.Card, BorderBrush = Palette.PopupBorder,
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(17, 15, 17, bottomPadding), Margin = new Thickness(0, 0, 0, 12) }); }
 
         private static StackPanel Labels(string title, string detail)
         {
             var panel = new StackPanel(); panel.Children.Add(Text(title, 13, true));
-            var description = Text(detail, 11); description.Foreground = ThemePalette.Muted; description.Margin = new Thickness(0, 6, 0, 0);
+            var description = Text(detail, 11); description.Foreground = Palette.Muted; description.Margin = new Thickness(0, 6, 0, 0);
             description.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
             panel.Children.Add(description); return panel;
         }
         private static TextBlock Text(string value, double size, bool bold = false) { return new TextBlock { Text = value, FontSize = size,
-            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Foreground = ThemePalette.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }; }
-        internal static Button Button(string label, Action action, bool danger = false, bool navigation = false, bool accentTile = false)
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Foreground = Palette.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }; }
+
+        private static Button SettingsButton(string label, Action action, bool danger = false, bool navigation = false)
         {
-            var button = new Button { Content = label, Padding = new Thickness(12, 10, 12, 10), Foreground = danger ? ThemePalette.DangerInk : ThemePalette.Text, Background = danger ? ThemePalette.Danger : Brushes.Transparent,
-                BorderBrush = navigation || danger ? Brushes.Transparent : ThemePalette.Stroke,
-                BorderThickness = new Thickness(0), Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Center, FocusVisualStyle = null };
+            return Button(label, action, danger, navigation, false, Palette);
+        }
+
+        internal static Button Button(string label, Action action, bool danger = false, bool navigation = false, bool accentTile = false, UiPalette palette = null)
+        {
+            var p = palette ?? ThemePalette.Global;
+            var focusTemplate = new ControlTemplate();
+            var focusRect = new FrameworkElementFactory(typeof(Border));
+            focusRect.SetValue(Border.CornerRadiusProperty, new CornerRadius(11));
+            focusRect.SetValue(Border.BorderBrushProperty, p.Accent);
+            focusRect.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
+            focusRect.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            focusTemplate.VisualTree = focusRect;
+            var focusStyle = new Style();
+            focusStyle.Setters.Add(new Setter(Control.TemplateProperty, focusTemplate));
+
+            var button = new Button { Content = label, Padding = new Thickness(12, 10, 12, 10), Foreground = danger ? p.DangerInk : p.Text, Background = danger ? p.Danger : Brushes.Transparent,
+                BorderBrush = navigation || danger ? Brushes.Transparent : p.ControlBorder,
+                BorderThickness = new Thickness(0), Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Center, FocusVisualStyle = focusStyle };
             var template = new ControlTemplate(typeof(Button));
             var border = new FrameworkElementFactory(typeof(Border)); border.Name = "Surface";
             border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
@@ -849,7 +948,7 @@ namespace Widgates
             {
                 var grid = new FrameworkElementFactory(typeof(Grid)); grid.AppendChild(border);
                 var marker = new FrameworkElementFactory(typeof(Border)); marker.Name = "SelectionMark";
-                marker.SetValue(Border.BackgroundProperty, ThemePalette.Accent);
+                marker.SetValue(Border.BackgroundProperty, p.Accent);
                 marker.SetValue(FrameworkElement.WidthProperty, 3.0);
                 marker.SetValue(FrameworkElement.HeightProperty, 16.0);
                 marker.SetValue(Border.CornerRadiusProperty, new CornerRadius(2));
@@ -864,14 +963,14 @@ namespace Widgates
             }
             else template.VisualTree = border;
             var mouseOver = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            mouseOver.Setters.Add(new Setter(Border.BackgroundProperty, danger ? ThemePalette.DangerHover : ThemePalette.Hover, "Surface"));
+            mouseOver.Setters.Add(new Setter(Border.BackgroundProperty, danger ? p.DangerHover : p.Hover, "Surface"));
             template.Triggers.Add(mouseOver);
             if (accentTile)
             {
                 var activeHover = new MultiTrigger();
                 activeHover.Conditions.Add(new System.Windows.Condition(UIElement.IsMouseOverProperty, true));
                 activeHover.Conditions.Add(new System.Windows.Condition(FrameworkElement.TagProperty, true));
-                activeHover.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.AccentDark, "Surface"));
+                activeHover.Setters.Add(new Setter(Border.BackgroundProperty, p.AccentDark, "Surface"));
                 activeHover.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(1.5), "Surface"));
                 template.Triggers.Add(activeHover);
             }

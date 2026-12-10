@@ -48,7 +48,8 @@ namespace Widgates
             var slot = pendingPreview;
             pendingPreview = null;
             if (slot == null || !slot.Button.IsMouseOver || !IsVisible || InFullscreen || cloaked || monitor == null || menu != null
-                || startMenu.IsVisible || quickSettings.IsVisible || calendar.IsVisible) return;
+                || startMenu.IsVisible || quickSettings.IsVisible || calendar.IsVisible
+                || trayRequest != null || (trayPanel != null && trayPanel.IsVisible)) return;
             if (previewWindow == null)
             {
                 previewWindow = new TaskbarPreviewWindow();

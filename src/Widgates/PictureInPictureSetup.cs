@@ -41,51 +41,49 @@ namespace Widgates
             Find(choices, "Vivaldi", @"Vivaldi\Application\vivaldi.exe", "vivaldi://extensions/");
             Find(choices, "Opera", @"Programs\Opera\opera.exe", "opera://extensions/");
             choices.Add(new PictureInPictureSetup { name = "Diğer Chromium tarayıcısı" });
+            var palette = ThemePalette.Settings;
             var dialog = new Window { Title = "Morf · PiP eklentisi", SizeToContent = SizeToContent.Height, Width = 386,
                 WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent,
-                ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Icon = BrandAssets.WindowIcon,
+                ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Icon = BrandAssets.WindowIcon, UseLayoutRounding = true,
                 FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"),
                 WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner };
+            System.Windows.Media.TextOptions.SetTextFormattingMode(dialog, System.Windows.Media.TextFormattingMode.Display);
+            PopupTheme.ApplyControls(dialog.Resources, palette);
+            PopupTheme.ApplyTooltips(dialog.Resources, palette);
             if (owner != null) dialog.Owner = owner;
-            bool liquid = ThemePalette.IsLiquidGlass;
+            bool liquid = palette.IsLiquidGlass;
             var mat = new MaterialSurface();
-            if (liquid) mat.Update(new WidgetSettings { Style = ThemePalette.ActiveSurfaceStyle, LiquidTransparency = ThemePalette.ActiveLiquidTransparency }, false);
+            mat.Update(MaterialSurface.FixedSettingsAppearance, SystemParameters.HighContrast, 0, palette.BaseSurfaceColor, palette.Stroke.Color);
             var root = new Border
             {
-                Background = liquid ? mat.Background : ThemePalette.Surface,
-                BorderBrush = liquid ? mat.Edge : ThemePalette.Stroke,
+                Background = liquid ? mat.Background : palette.Surface,
+                BorderBrush = liquid ? mat.Edge : palette.Stroke,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(liquid ? 20 : 16),
                 ClipToBounds = true
             };
             var layers = new Grid(); root.Child = layers;
             var panel = new StackPanel { Margin = new Thickness(20) };
-            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-            var heading = new TextBlock { Text = "PiP eklentisi kurulumu", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = ThemePalette.Text, VerticalAlignment = VerticalAlignment.Center };
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 12), Background = System.Windows.Media.Brushes.Transparent };
+            var heading = new TextBlock { Text = "PiP eklentisi kurulumu", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = palette.Text, VerticalAlignment = VerticalAlignment.Center };
             header.Children.Add(heading);
             header.MouseLeftButtonDown += (_, e) => { if (e.LeftButton == System.Windows.Input.MouseButtonState.Pressed) { try { dialog.DragMove(); } catch (InvalidOperationException) { } } };
             panel.Children.Add(header);
-            var picker = new ComboBox { ItemsSource = choices, SelectedIndex = 0, MinHeight = 34, Foreground = ThemePalette.Text };
-            IslandWindow.StyleSessionPicker(picker);
+            var picker = new ComboBox { ItemsSource = choices, SelectedIndex = 0, MinHeight = 34, Foreground = palette.Text };
+            IslandWindow.StyleSessionPicker(picker, false, palette);
             AutomationProperties.SetName(picker, "Tarayıcı");
             panel.Children.Add(picker);
             panel.Children.Add(new TextBlock { Text = "Uzantılar sayfasında Geliştirici modu’nu açın. “Paketlenmemiş öğe yükle” ile açılan extension klasörünü seçin.",
-                TextWrapping = TextWrapping.Wrap, Foreground = ThemePalette.Text, Margin = new Thickness(0, 12, 0, 14) });
+                TextWrapping = TextWrapping.Wrap, Foreground = palette.Text, Margin = new Thickness(0, 12, 0, 14) });
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var cancel = SettingsWindow.Button("Şimdi değil", () => dialog.DialogResult = false); cancel.Margin = new Thickness(0, 0, 8, 0);
+            var cancel = SettingsWindow.Button("Şimdi değil", () => dialog.DialogResult = false, palette: palette); cancel.Margin = new Thickness(0, 0, 8, 0);
             buttons.Children.Add(cancel);
-            buttons.Children.Add(SettingsWindow.Button("Kurulumu aç", () => dialog.DialogResult = true));
+            buttons.Children.Add(SettingsWindow.Button("Kurulumu aç", () => dialog.DialogResult = true, palette: palette));
             panel.Children.Add(buttons);
             layers.Children.Add(panel);
-            if (liquid)
-            {
-                var rimImage = new RimOverlayImage();
-                layers.Children.Add(rimImage);
-                root.SizeChanged += (_, __) => LiquidGlassRim.Update(rimImage, root.ActualWidth, root.ActualHeight, root.CornerRadius, !ThemePalette.IsLight, true);
-            }
             dialog.Content = root;
-            dialog.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) { dialog.DialogResult = false; e.Handled = true; } };
-            using (GlassBackdrop.Attach(dialog, root, () => ThemePalette.IsLiquidGlass))
+            dialog.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape && !picker.IsDropDownOpen) { dialog.DialogResult = false; e.Handled = true; } };
+            using (GlassBackdrop.Attach(dialog, root, () => palette.IsLiquidGlass, () => palette.LiquidBlurIntensity))
                 return dialog.ShowDialog() == true ? (PictureInPictureSetup)picker.SelectedItem : null;
         }
 

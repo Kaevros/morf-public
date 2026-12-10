@@ -242,18 +242,20 @@ namespace Widgates
             const uint show = 0x8002;
             IntPtr alreadyOpen = FindVisibleOverflow();
             if (alreadyOpen != IntPtr.Zero) return alreadyOpen;
-            uint process;
-            if (GetWindowThreadProcessId(tray, out process) == 0) return IntPtr.Zero;
             var opened = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
             WinEvent callback = (_, kind, window, objectId, childId, thread, time) =>
             {
                 if (objectId == 0 && childId == 0 && window != IntPtr.Zero && (window == tray || IsOverflowWindow(window)))
                 {
                     placeCover();
-                    if (window != tray) opened.TrySetResult(window);
+                    if (window != tray)
+                    {
+                        var current = Volatile.Read(ref opened);
+                        if (current != null) current.TrySetResult(window);
+                    }
                 }
             };
-            IntPtr hook = SetWinEventHook(show, show, IntPtr.Zero, callback, process, 0, 0);
+            IntPtr hook = SetWinEventHook(show, show, IntPtr.Zero, callback, 0, 0, 0);
             try
             {
                 if (!await Task.Run(() => TryInvokeSystemTrayOverflow(tray, cancellation), cancellation))
@@ -266,12 +268,14 @@ namespace Widgates
                 overflow = FindVisibleOverflow();
                 if (overflow != IntPtr.Zero) return overflow;
                 // A previous SWP_HIDEWINDOW can leave Explorer's chevron logically open so the first invoke resets it.
+                var retryWait = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Volatile.Write(ref opened, retryWait);
                 if (await Task.Run(() => TryInvokeSystemTrayOverflow(tray, cancellation), cancellation))
                 {
                     cancellation.ThrowIfCancellationRequested();
                     overflow = FindVisibleOverflow();
                     if (overflow != IntPtr.Zero) return overflow;
-                    await Task.WhenAny(opened.Task, Task.Delay(650, cancellation));
+                    await Task.WhenAny(retryWait.Task, Task.Delay(650, cancellation));
                     cancellation.ThrowIfCancellationRequested();
                 }
                 return FindVisibleOverflow();
@@ -289,19 +293,21 @@ namespace Widgates
             {
                 uint pid;
                 if (cancellation.IsCancellationRequested || tray != TaskbarAutoHideSession.GetTaskbarWindow(out pid)) return false;
-                var roots = new List<IntPtr> { tray };
+                var roots = new List<IntPtr>();
                 EnumChildWindows(tray, (window, _) =>
                 {
                     var name = new StringBuilder(96);
                     GetClassName(window, name, name.Capacity);
                     if (name.ToString() == "Windows.UI.Input.InputSite.WindowClass" || name.ToString() == "TrayNotifyWnd")
                         roots.Add(window);
-                    return roots.Count < 16;
+                    return roots.Count < 15;
                 }, IntPtr.Zero);
+                roots.Add(tray);
                 var condition = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "ShowHiddenIcons"),
-                    new PropertyCondition(AutomationElement.AutomationIdProperty, "NotificationChevron"));
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "NotificationChevron"),
+                    new PropertyCondition(AutomationElement.ClassNameProperty, "SystemTray.ChevronIconView"));
                 foreach (IntPtr handle in roots)
                 {
                     if (cancellation.IsCancellationRequested) return false;
@@ -312,16 +318,20 @@ namespace Widgates
                         if (TryInvokeOverflowButton(matches[index], cancellation)) return true;
                 }
             }
-            catch { }
+            catch (ElementNotAvailableException) { }
+            catch (InvalidOperationException) { }
+            catch (COMException) { }
+            catch (UnauthorizedAccessException) { }
             return false;
         }
 
         private static bool TryInvokeOverflowButton(AutomationElement element, CancellationToken cancellation)
         {
-            string id = element.Current.AutomationId, name = element.Current.Name ?? "";
+            string id = element.Current.AutomationId, name = element.Current.Name ?? "", className = element.Current.ClassName ?? "";
             string label = name.Split(',')[0].Trim();
             bool hiddenIcons = id == "ShowHiddenIcons" || id == "SystemTray.Overflow" || id == "SystemTray.ChevronIconView"
                 || id == "NotificationChevron" || id == "OverflowButton" || id == "OverflowChevron"
+                || className == "SystemTray.ChevronIconView"
                 || string.Equals(label, "Show hidden icons", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(label, "Gizli simgeleri göster", StringComparison.OrdinalIgnoreCase);
             if (!hiddenIcons || !element.Current.IsEnabled || cancellation.IsCancellationRequested) return false;

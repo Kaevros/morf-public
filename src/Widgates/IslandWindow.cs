@@ -190,7 +190,8 @@ namespace Widgates
             collapse.Tick += (_, __) =>
             {
                 collapse.Stop();
-                if (!IsPointerOverIsland && !AudioOutputsOpen && !pinned && !draggingOut && !sourceDrawerOpen && !trackSwipe.Active && !messages.Active && !isDragOver)
+                if (!IsPointerOverIsland && !AudioOutputsOpen && !pinned && !draggingOut && !sourceDrawerOpen && !trackSwipe.Active && !messages.Active && !isDragOver
+                    && !scrubbing && volumeGestureTarget == null && (shelfFilter == null || !shelfFilter.IsDropDownOpen) && (shelfGroup == null || !shelfGroup.IsDropDownOpen))
                     SetExpanded(false);
             };
 
@@ -275,6 +276,7 @@ namespace Widgates
             compactContent.Children.Add(compactCount);
 
             compactClock = Label("", 13, ThemePalette.Text, true);
+            System.Windows.Documents.Typography.SetNumeralAlignment(compactClock, FontNumeralAlignment.Tabular);
             compactClock.HorizontalAlignment = HorizontalAlignment.Center;
             compactClock.VerticalAlignment = VerticalAlignment.Center;
             compactClock.IsHitTestVisible = false;
@@ -335,15 +337,15 @@ namespace Widgates
             sourceButtonIcon = new Grid { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
             sourceButtonIcon.Children.Add(SourceIcon(""));
             sourceButtonLabel = Label("Kaynaklar", 12, ThemePalette.Text, true);
-            sourceButtonLabel.MaxWidth = 160;
-            var sourceTriggerContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var sourceTriggerContent = new DockPanel { LastChildFill = true, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(sourceButtonIcon, Dock.Left);
             sourceTriggerContent.Children.Add(sourceButtonIcon);
             sourceTriggerContent.Children.Add(sourceButtonLabel);
             sourceButton = CreateCustomButton(sourceTriggerContent, ToggleSourceDrawer, "Medya kaynakları ve uygulamalar", "Medya kaynağı seç", double.NaN, 30, subtle: true);
             sourceButton.Padding = new Thickness(6, 0, 8, 0);
             sourceButton.Margin = new Thickness(-6, 0, 6, 0);
             sourceButton.HorizontalAlignment = HorizontalAlignment.Left;
-            sourceButton.HorizontalContentAlignment = HorizontalAlignment.Left;
+            sourceButton.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             header.Children.Add(sourceButton);
             panel.Children.Add(header);
 
@@ -413,13 +415,10 @@ namespace Widgates
 
             var mediaDetails = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             mediaTitle = Label("Medya bekleniyor", 15, ThemePalette.Text, true);
-            mediaTitle.MaxWidth = 260;
             mediaArtist = Label("Hazır", 12.5, Muted);
-            mediaArtist.MaxWidth = 260;
             mediaArtist.Margin = new Thickness(0, 3, 0, 0);
             mediaNotice = Label("", 11, Muted);
             mediaNotice.Visibility = Visibility.Collapsed;
-            mediaNotice.MaxWidth = 260;
             mediaNotice.Margin = new Thickness(0, 2, 0, 0);
             mediaDetails.Children.Add(mediaTitle);
             mediaDetails.Children.Add(mediaArtist);
@@ -477,6 +476,8 @@ namespace Widgates
             var timeLabels = new DockPanel();
             durationLabel = Label("0:00", 11, Muted, true);
             elapsedLabel = Label("0:00", 11, Muted, true);
+            System.Windows.Documents.Typography.SetNumeralAlignment(durationLabel, FontNumeralAlignment.Tabular);
+            System.Windows.Documents.Typography.SetNumeralAlignment(elapsedLabel, FontNumeralAlignment.Tabular);
             DockPanel.SetDock(durationLabel, Dock.Right);
             timeLabels.Children.Add(durationLabel);
             timeLabels.Children.Add(elapsedLabel);
@@ -577,6 +578,7 @@ namespace Widgates
             volumeSlider.PreviewMouseLeftButtonDown += (_, __) => volumeGestureTarget = CurrentVolumeTarget;
             volumeSlider.PreviewKeyDown += (_, e) => { if (IsSliderKey(e.Key)) volumeGestureTarget = CurrentVolumeTarget; };
             volumeSlider.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(async (_, __) => await CommitVolumeLevelAsync()), true);
+            volumeSlider.LostMouseCapture += async (_, __) => { if (volumeGestureTarget != null && Mouse.LeftButton == MouseButtonState.Released) await CommitVolumeLevelAsync(); };
             volumeSlider.PreviewKeyUp += async (_, e) => { if (IsSliderKey(e.Key)) await CommitVolumeLevelAsync(); };
             volumeControls.Children.Add(volumeSlider);
             var volumeContent = new StackPanel();
@@ -774,7 +776,8 @@ namespace Widgates
                 ResumeNotificationProgress();
                 hover.Cancel();
                 if (Mouse.LeftButton == MouseButtonState.Released) CancelTrackSwipe();
-                if (expanded && !pinned && !draggingOut && !sourceDrawerOpen && !trackSwipe.Active && !messages.Active && !isDragOver)
+                if (expanded && !AudioOutputsOpen && !pinned && !draggingOut && !sourceDrawerOpen && !trackSwipe.Active && !messages.Active && !isDragOver
+                    && !scrubbing && volumeGestureTarget == null && (shelfFilter == null || !shelfFilter.IsDropDownOpen) && (shelfGroup == null || !shelfGroup.IsDropDownOpen))
                     collapse.Start();
             };
 
@@ -802,6 +805,12 @@ namespace Widgates
                 {
                     CloseSourceDrawer(true);
                     sourceButton.Focus();
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Escape && clockPanel != null && clockPanel.IsVisible && clockDuration != null && clockDuration.IsKeyboardFocusWithin)
+                {
+                    if (clocks.Preview == ClockTool.None) CloseClockSetup();
+                    else if (clockToggle != null) clockToggle.Focus();
                     e.Handled = true;
                 }
                 else if (e.Key == Key.Escape)
@@ -1055,11 +1064,14 @@ namespace Widgates
                 return;
             expanded = value;
             volumePanel.Visibility = value && settings.ScrollVolume ? Visibility.Visible : Visibility.Collapsed;
+            if (value && settings.ScrollVolume && IsVisible)
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () => { if (!closed && expanded && volumePanel != null && volumePanel.IsVisible) await UseVolumeAsync(volume => volume.ReadAsync()); }));
             if (!value)
             {
                 CloseSourceDrawer(false);
                 CloseAudioOutputs();
                 volumePanel.Visibility = Visibility.Collapsed;
+                volumeGestureTarget = null;
                 scrubbing = false;
                 seekSession = null;
             }
@@ -1091,7 +1103,14 @@ namespace Widgates
             }
         }
         private double TrackPreviewWidth { get { return Math.Min(Width, settings.CompactWidth + 24); } }
-        private double TrackPreviewGap { get { return FloatingMode ? NormalIslandGap : Math.Min(4, Math.Max(0, Height - CompactHeight)); } }
+        private double TrackPreviewGap
+        {
+            get
+            {
+                double available = placement == null ? SystemParameters.WorkArea.Height : placement.AvailableSize.Height;
+                return FloatingMode ? NormalIslandGap : Math.Min(4, Math.Max(0, available - CompactHeight));
+            }
+        }
         private static string TrackPreviewText(string title) { return title.Replace('\r', ' ').Replace('\n', ' '); }
         private bool PeekAllowed { get { return settings.PeekTrackChanges && !messages.Active && !expanded && !pinned
             && !string.IsNullOrWhiteSpace(media.Title) && MessageAllowed; } }
@@ -1786,14 +1805,15 @@ namespace Widgates
             return null;
         }
 
-        internal static void StyleSessionPicker(ComboBox picker, bool sourceHeader = false)
+        internal static void StyleSessionPicker(ComboBox picker, bool sourceHeader = false, UiPalette palette = null)
         {
+            var p = palette ?? ThemePalette.Global;
             PopupTheme.DelayTooltip(picker);
             var template = new ControlTemplate(typeof(ComboBox));
             var grid = new FrameworkElementFactory(typeof(Grid));
             var toggle = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.ToggleButton));
-            toggle.SetValue(Control.BackgroundProperty, CardBg);
-            toggle.SetValue(Control.BorderBrushProperty, Stroke);
+            toggle.SetValue(Control.BackgroundProperty, p.Card);
+            toggle.SetValue(Control.BorderBrushProperty, p.ControlBorder);
             toggle.SetValue(UIElement.FocusableProperty, false);
             toggle.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty,
                 new System.Windows.Data.Binding("IsDropDownOpen")
@@ -1801,16 +1821,16 @@ namespace Widgates
             var toggleTemplate = new ControlTemplate(typeof(System.Windows.Controls.Primitives.ToggleButton));
             var toggleBorder = new FrameworkElementFactory(typeof(Border));
             toggleBorder.Name = "SourceSurface";
-            toggleBorder.SetValue(Border.BackgroundProperty, sourceHeader ? (object)Brushes.Transparent : ThemePalette.Button);
-            toggleBorder.SetValue(Border.BorderBrushProperty, sourceHeader ? (object)Brushes.Transparent : ThemePalette.Stroke);
+            toggleBorder.SetValue(Border.BackgroundProperty, sourceHeader ? (object)Brushes.Transparent : p.Button);
+            toggleBorder.SetValue(Border.BorderBrushProperty, sourceHeader ? (object)Brushes.Transparent : p.ControlBorder);
             toggleBorder.SetValue(Border.BorderThicknessProperty, new Thickness(sourceHeader ? 0 : 1));
             toggleBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(sourceHeader ? 8 : 11));
             toggleTemplate.VisualTree = toggleBorder;
             foreach (var property in new[] { UIElement.IsMouseOverProperty, System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty })
             {
                 var hover = new Trigger { Property = property, Value = true };
-                hover.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Hover, "SourceSurface"));
-                if (!sourceHeader) hover.Setters.Add(new Setter(Border.BorderBrushProperty, ThemePalette.StrokeHover, "SourceSurface"));
+                hover.Setters.Add(new Setter(Border.BackgroundProperty, p.Hover, "SourceSurface"));
+                if (!sourceHeader) hover.Setters.Add(new Setter(Border.BorderBrushProperty, p.StrokeHover, "SourceSurface"));
                 toggleTemplate.Triggers.Add(hover);
             }
             toggle.SetValue(Control.TemplateProperty, toggleTemplate);
@@ -1828,13 +1848,20 @@ namespace Widgates
             {
                 var arrow = new FrameworkElementFactory(typeof(TextBlock));
                 arrow.SetValue(TextBlock.TextProperty, "⌄");
-                arrow.SetValue(TextBlock.ForegroundProperty, Muted);
+                arrow.SetValue(TextBlock.ForegroundProperty, p.Muted);
                 arrow.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right);
                 arrow.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
                 arrow.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 9, 0));
                 arrow.SetValue(UIElement.IsHitTestVisibleProperty, false);
                 grid.AppendChild(arrow);
             }
+            var focusFrame = new FrameworkElementFactory(typeof(Border));
+            focusFrame.Name = "PickerFocus";
+            focusFrame.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+            focusFrame.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
+            focusFrame.SetValue(Border.CornerRadiusProperty, new CornerRadius(sourceHeader ? 8 : 11));
+            focusFrame.SetValue(UIElement.IsHitTestVisibleProperty, false);
+            grid.AppendChild(focusFrame);
             var popup = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.Popup));
             popup.Name = "PART_Popup";
             popup.SetValue(System.Windows.Controls.Primitives.Popup.AllowsTransparencyProperty, true);
@@ -1850,10 +1877,10 @@ namespace Widgates
             }
             popup.SetValue(System.Windows.Controls.Primitives.Popup.IsOpenProperty, new TemplateBindingExtension(ComboBox.IsDropDownOpenProperty));
             var popupBorder = new FrameworkElementFactory(typeof(Border));
-            popupBorder.SetValue(Border.BackgroundProperty, ThemePalette.PopupCard);
-            popupBorder.SetValue(Border.BorderBrushProperty, ThemePalette.PopupBorder);
+            popupBorder.SetValue(Border.BackgroundProperty, p.PopupCard);
+            popupBorder.SetValue(Border.BorderBrushProperty, p.PopupBorder);
             popupBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            popupBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
+            popupBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
             popupBorder.SetValue(Border.PaddingProperty, new Thickness(5));
             if (sourceHeader) popupBorder.SetValue(FrameworkElement.WidthProperty, 220.0);
             else popupBorder.SetValue(FrameworkElement.MinWidthProperty, new TemplateBindingExtension(FrameworkElement.ActualWidthProperty));
@@ -1867,26 +1894,26 @@ namespace Widgates
             grid.AppendChild(popup);
             template.VisualTree = grid;
             var focus = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true };
-            focus.Setters.Add(new Setter(UIElement.OpacityProperty, 0.85));
+            focus.Setters.Add(new Setter(Border.BorderBrushProperty, p.Accent, "PickerFocus"));
             template.Triggers.Add(focus);
             picker.Template = template;
             GlassBackdrop pickerBackdrop = null;
             picker.DropDownOpened += (_, __) =>
             {
                 if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; }
-                if (!ThemePalette.IsLiquidGlass) return;
+                if (!p.IsLiquidGlass) return;
                 var pop = picker.Template.FindName("PART_Popup", picker) as System.Windows.Controls.Primitives.Popup;
                 var surface = pop == null ? null : pop.Child as Border;
                 var src = surface == null ? null : PresentationSource.FromVisual(surface) as HwndSource;
                 if (surface == null || src == null || src.Handle == IntPtr.Zero) return;
-                pickerBackdrop = GlassBackdrop.AttachPopupSurface(src, surface, () => ThemePalette.IsLiquidGlass);
+                pickerBackdrop = GlassBackdrop.AttachPopupSurface(src, surface, () => p.IsLiquidGlass, () => p.LiquidBlurIntensity);
             };
             picker.DropDownClosed += (_, __) => { if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; } };
             picker.Unloaded += (_, __) => { if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; } };
 
             var itemStyle = new Style(typeof(ComboBoxItem));
             itemStyle.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 34.0));
-            itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, ThemePalette.Text));
+            itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, p.Text));
             itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(9, 6, 9, 6)));
             var itemTemplate = new ControlTemplate(typeof(ComboBoxItem));
             var itemBorder = new FrameworkElementFactory(typeof(Border));
@@ -1905,13 +1932,13 @@ namespace Widgates
             }
             else itemBorder.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
             itemTemplate.VisualTree = itemBorder;
-            var highlight = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true };
-            highlight.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Hover, "Choice"));
-            itemTemplate.Triggers.Add(highlight);
             var selected = new Trigger { Property = ComboBoxItem.IsSelectedProperty, Value = true };
-            selected.Setters.Add(new Setter(Border.BackgroundProperty, ThemePalette.Hover, "Choice"));
+            selected.Setters.Add(new Setter(Border.BackgroundProperty, p.AccentDark, "Choice"));
             selected.Setters.Add(new Setter(System.Windows.Documents.TextElement.FontWeightProperty, FontWeights.SemiBold, "Choice"));
             itemTemplate.Triggers.Add(selected);
+            var highlight = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true };
+            highlight.Setters.Add(new Setter(Border.BackgroundProperty, p.Hover, "Choice"));
+            itemTemplate.Triggers.Add(highlight);
             itemStyle.Setters.Add(new Setter(Control.TemplateProperty, itemTemplate));
             picker.ItemContainerStyle = itemStyle;
         }
@@ -1981,14 +2008,20 @@ namespace Widgates
         }
 
         private bool openingSettings;
-        private async void OpenSettings()
+        private void OpenSettings() { OpenSettings(false); }
+        private async void OpenSettings(bool confirmExit)
         {
             if (closed || openingSettings) return;
             if (mixerWindow != null) mixerWindow.Close();
             CloseAudioOutputs();
             messages.Cancel(false);
             peek.Cancel(false); UpdateCompactContent(); UpdateState(false);
-            if (settingsWindow != null) { settingsWindow.Activate(); return; }
+            if (settingsWindow != null)
+            {
+                settingsWindow.Activate();
+                if (confirmExit) settingsWindow.RequestExitConfirmation();
+                return;
+            }
             collapse.Stop();
             openingSettings = true;
             try
@@ -2031,6 +2064,7 @@ namespace Widgates
             panelState.BeginSettings();
             UpdateLiveVisuals();
             window.Show();
+            if (confirmExit) window.RequestExitConfirmation();
         }
 
         private void CloseSettings() { if (settingsWindow != null) settingsWindow.Close(); }
@@ -2198,7 +2232,7 @@ namespace Widgates
             UpdateState(false);
             UpdateVisibility();
             ApplyTaskbarIsland();
-            if (mixerWindow != null && MaterialSurface.IsTintable(settings.Style)) mixerWindow.ApplyWindowMaterial();
+            if (mixerWindow != null) mixerWindow.ApplyWindowMaterial();
             if (save) SaveSettings();
         }
 
@@ -2367,6 +2401,9 @@ namespace Widgates
 
         private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
+            if (e != null && e.Category != UserPreferenceCategory.General && e.Category != UserPreferenceCategory.Color
+                && e.Category != UserPreferenceCategory.VisualStyle && e.Category != UserPreferenceCategory.Accessibility)
+                return;
             if (!Dispatcher.HasShutdownStarted)
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -2374,7 +2411,7 @@ namespace Widgates
                     ThemePalette.Refresh();
                     ThemePalette.NotifySurfaceChanged();
                     ApplySettings(false);
-                    if (settingsWindow != null) settingsWindow.SelectPage(settingsWindow.SelectedPage);
+                    if (settingsWindow != null) settingsWindow.ApplyWindowMaterial();
                 }));
         }
 

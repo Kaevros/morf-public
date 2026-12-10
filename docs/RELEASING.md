@@ -1,8 +1,8 @@
 # Release readiness
 
-The current product version is **0.3.3-preview**. Local MSIX package revisions are installation counters, not separate public product releases. A locally trusted preview certificate is not a public distribution signing strategy.
+The current product version is **1.0.0**. Local MSIX package revisions are installation counters, not separate public product releases. The Windows x64 installer on [the Morf website](https://mustafagunay.com/en/morf/) uses the existing Morf Preview test certificate.
 
-## Before the first public binary
+## Outstanding release validation
 
 - Resolve the outstanding antivirus findings through vendor review and validate the exact release artifact. Earlier Kaspersky behavioral detections were not established as false positives; clean static scans did not settle them.
 - Choose the distribution/signing channel. Keep signing keys outside Git and publish SHA256 checksums alongside artifacts.

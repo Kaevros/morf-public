@@ -26,7 +26,7 @@ namespace Widgates
         private readonly Border surface;
         private readonly SystemVolume audio = new SystemVolume();
         private readonly List<Radio> radios = new List<Radio>();
-        private readonly Button wifiTile, bluetoothTile, saverTile;
+        private readonly Button wifiTile, bluetoothTile, wifiDetailsButton, bluetoothDetailsButton, saverTile;
         private readonly Button hotspotTile, captionsTile;
         private readonly TextBlock wifiState, bluetoothState, saverState;
         private readonly TextBlock projectState, hotspotState, captionsState;
@@ -34,7 +34,7 @@ namespace Widgates
         private readonly TextBlock volumeIcon;
         private readonly ScrollViewer tileScroll;
         private readonly Grid tiles;
-        private readonly StackPanel overview;
+        private readonly Grid overview;
         private readonly Grid details;
         private readonly Slider volume, brightness;
         private readonly DispatcherTimer edits;
@@ -78,7 +78,12 @@ namespace Widgates
             UseLayoutRounding = true;
             PopupTheme.ApplyControls(Resources);
             PopupTheme.ApplyTooltips(Resources);
-            var body = overview = new StackPanel { Background = Brushes.Transparent };
+            var body = overview = new Grid { Background = Brushes.Transparent };
+            body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             details = new Grid { Visibility = Visibility.Collapsed, Background = Brushes.Transparent };
             details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -104,9 +109,9 @@ namespace Widgates
             var accessTile = Tile("Erişilebilirlik", "\uE776", () => OpenDetailsAsync("Erişilebilirlik", ReadAccessibilityAsync, AccessibilitySettings),
                 out accessState, AccessibilitySettings, opensDetails: true);
 
-            AddTile("wifi", RadioTile(wifiTile, "Wi-Fi", () => OpenDetailsAsync("Wi-Fi", ReadWifiAsync, WifiSettings, RadioKind.WiFi)));
+            AddTile("wifi", RadioTile(wifiTile, "Wi-Fi", () => OpenDetailsAsync("Wi-Fi", ReadWifiAsync, WifiSettings, RadioKind.WiFi), out wifiDetailsButton));
             AddTile("bluetooth", RadioTile(bluetoothTile, "Bluetooth",
-                () => OpenDetailsAsync("Bluetooth", ReadBluetoothAsync, BluetoothSettings, RadioKind.Bluetooth)));
+                () => OpenDetailsAsync("Bluetooth", ReadBluetoothAsync, BluetoothSettings, RadioKind.Bluetooth), out bluetoothDetailsButton));
             AddTile("airplane", airplaneTile);
             AddTile("energy", saverTile);
             AddTile("night-light", nightLightTile);
@@ -120,10 +125,11 @@ namespace Widgates
                 AddTile("color-profile", WindowsSettingTile("Renk profili", "\uE790", DisplaySettings));
 
             tileScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = tiles };
             AutomationProperties.SetAutomationId(tileScroll, "MorfQuickTiles");
             AutomationProperties.SetAutomationId(tiles, "MorfQuickTileGrid");
-            body.Children.Add(tiles);
+            Grid.SetRow(tileScroll, 0);
+            body.Children.Add(tileScroll);
 
             var sliders = new StackPanel { Margin = new Thickness(6, 8, 6, 6) };
             TextBlock brightnessIcon;
@@ -135,8 +141,11 @@ namespace Widgates
             volumeRow.PreviewMouseWheel += (_, e) => AdjustOnWheel(volume, e, 2);
             sliders.Children.Add(lightRow);
             sliders.Children.Add(volumeRow);
+            Grid.SetRow(sliders, 2);
             body.Children.Add(sliders);
-            body.Children.Add(new Border { Height = 1, Background = ThemePalette.Stroke, Margin = new Thickness(6, 0, 6, 5) });
+            var divider = new Border { Height = 1, Background = ThemePalette.Stroke, Margin = new Thickness(6, 0, 6, 5) };
+            Grid.SetRow(divider, 3);
+            body.Children.Add(divider);
             battery = new TextBlock { Foreground = ThemePalette.Muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 6, 1), TextTrimming = TextTrimming.CharacterEllipsis };
             var footer = new DockPanel { Margin = new Thickness(2, 0, 2, 0) };
@@ -144,13 +153,13 @@ namespace Widgates
             footer.Children.Add(FooterButton("Windows Ayarları", "\uE713", "ms-settings:"));
             footer.Children.Add(FooterButton("Odak ayarları", "\uE708", "ms-settings:quiethours"));
             footer.Children.Add(battery);
+            Grid.SetRow(footer, 4);
             body.Children.Add(footer);
             AddSettingsMenu(overview, "ms-settings:", "Windows Ayarları");
             overview.ContextMenu.Items.Add(SettingsMenuItem("Odak ayarları", "ms-settings:quiethours"));
 
             var content = new Grid { Margin = new Thickness(12) };
-            tileScroll.Content = overview;
-            content.Children.Add(tileScroll);
+            content.Children.Add(overview);
             content.Children.Add(details);
             surface = new Border { CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), BorderThickness = new Thickness(1), ClipToBounds = true,
                 Child = content };
@@ -206,7 +215,11 @@ namespace Widgates
             backdrop.Refresh();
         }
 
-        private void OnSurfaceChanged() { ApplySurface(settings); }
+        private void OnSurfaceChanged()
+        {
+            if (!closed && !Dispatcher.HasShutdownStarted && settings != null)
+                ApplySurface(settings);
+        }
 
         internal Task ToggleAt(TaskbarPanelPlacement anchor)
         {
@@ -220,6 +233,7 @@ namespace Widgates
             SetTileActive(wifiTile, false);
             SetTileActive(bluetoothTile, false);
             wifiTile.IsEnabled = bluetoothTile.IsEnabled = false;
+            wifiDetailsButton.IsEnabled = bluetoothDetailsButton.IsEnabled = !radioBusy;
             brightness.IsEnabled = volume.IsEnabled = false;
             confirmedBrightness = null;
             reportedVolume = null;
@@ -245,6 +259,7 @@ namespace Widgates
         {
             placement = anchor;
             placement.Fit(this, Math.Max(456, Math.Min(520, placement.WorkWidth * 0.42)), 432);
+            overview.MaxHeight = Math.Max(1, MaxHeight - 26);
             details.MaxHeight = Math.Max(1, MaxHeight - 26);
             int columns = Math.Max(1, Math.Min(4, (int)((Width - 24) / 118)));
             if (tiles.ColumnDefinitions.Count != columns * 2) ArrangeTiles(columns);
@@ -265,6 +280,11 @@ namespace Widgates
             FlushEdits();
             generation++;
             closedAtUtc = DateTime.UtcNow;
+            if (activeMenu != null)
+            {
+                activeMenu.IsOpen = false;
+                activeMenu = null;
+            }
             SetTileEditing(false);
             Hide();
             CloseDetails();
@@ -452,6 +472,7 @@ namespace Widgates
             bluetoothState.Text = bluetooth;
             wifiTile.IsEnabled = !radioBusy && wifi.Length > 0;
             bluetoothTile.IsEnabled = !radioBusy && bluetooth.Length > 0;
+            wifiDetailsButton.IsEnabled = bluetoothDetailsButton.IsEnabled = !radioBusy;
             SetTileActive(wifiTile, wifiOn);
             SetTileActive(bluetoothTile, bluetoothOn);
             UpdateDetailRadio();
@@ -479,6 +500,7 @@ namespace Widgates
             bool turnedOn = false;
             radioBusy = true;
             wifiTile.IsEnabled = bluetoothTile.IsEnabled = false;
+            wifiDetailsButton.IsEnabled = bluetoothDetailsButton.IsEnabled = false;
             try
             {
                 access = await Complete(Radio.RequestAccessAsync(), 30000);
@@ -844,15 +866,16 @@ namespace Widgates
         private Button FooterButton(string label, string glyph, string uri)
         {
             var button = QuickButton(label, () => { if (TaskbarWindows.Launch(uri)) Dismiss(); }, navigation: true);
-            button.Content = Glyph(glyph, 14);
+            button.Content = NeutralGlyph(glyph, 14);
             button.Width = 28; button.Height = 27; button.Padding = new Thickness(0);
             button.ToolTip = label;
+            PopupTheme.DelayTooltip(button);
             AutomationProperties.SetName(button, label);
             DockPanel.SetDock(button, Dock.Right);
             return button;
         }
 
-        private Grid RadioTile(Button toggle, string label, Func<Task> showDetails)
+        private Grid RadioTile(Button toggle, string label, Func<Task> showDetails, out Button detailsButton)
         {
             var tile = new Grid { Margin = toggle.Margin };
             toggle.Margin = new Thickness(0);
@@ -861,8 +884,10 @@ namespace Widgates
             AutomationProperties.SetHelpText(toggle, label + " aç veya kapat");
             tile.Children.Add(toggle);
             string detailLabel = label + " ayrıntıları";
-            var detailsButton = QuickButton(detailLabel, async () => { if (!editingTiles) await showDetails(); }, navigation: true);
-            detailsButton.Content = Glyph("\uE76C", 11);
+            detailsButton = QuickButton(detailLabel, async () => { if (!editingTiles) await showDetails(); }, navigation: true);
+            var chevron = Glyph("\uE76C", 11);
+            chevron.Foreground = ThemePalette.Muted;
+            detailsButton.Content = chevron;
             detailsButton.Padding = new Thickness(0);
             detailsButton.Width = 26;
             detailsButton.Height = 32;
@@ -870,6 +895,7 @@ namespace Widgates
             detailsButton.VerticalAlignment = VerticalAlignment.Center;
             detailsButton.Margin = new Thickness(0, 0, 3, 0);
             detailsButton.ToolTip = detailLabel;
+            PopupTheme.DelayTooltip(detailsButton);
             AutomationProperties.SetName(detailsButton, detailLabel);
             tile.Children.Add(detailsButton);
             return tile;
@@ -936,9 +962,10 @@ namespace Widgates
             if (details != null)
             {
                 var output = QuickButton("Ses çıkışları", async () => await details(), navigation: true);
-                output.Content = Glyph("\uE9E9", 13);
+                output.Content = NeutralGlyph("\uE9E9", 13);
                 output.Width = 27; output.Height = 27; output.Padding = new Thickness(0);
                 output.ToolTip = "Ses çıkışları";
+                PopupTheme.DelayTooltip(output);
                 AutomationProperties.SetName(output, "Ses çıkışları");
                 AddSettingsMenu(output, "ms-settings:sound");
                 DockPanel.SetDock(output, Dock.Right);
@@ -961,7 +988,13 @@ namespace Widgates
             return row;
         }
 
-        internal static TextBlock SettingsGlyph() { return Glyph("\uE713", 15); }
+        internal static TextBlock SettingsGlyph() { return NeutralGlyph("\uE713", 15); }
+
+        private static TextBlock NeutralGlyph(string glyph, double size)
+        {
+            return new TextBlock { Text = glyph, FontSize = size, Foreground = ThemePalette.Text,
+                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets") };
+        }
 
         private static TextBlock Glyph(string glyph, double size)
         {

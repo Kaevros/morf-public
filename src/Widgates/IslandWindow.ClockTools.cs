@@ -50,6 +50,7 @@ namespace Widgates
             compactClockGlyph = TransportIcon(CountdownGlyph);
             compactClockGlyph.Width = compactClockGlyph.Height = 12;
             compactClockValue = Label("", 14, ThemePalette.Text, true);
+            Typography.SetNumeralAlignment(compactClockValue, FontNumeralAlignment.Tabular);
             compactClockValue.Margin = new Thickness(6, 0, 0, 0);
             var content = new StackPanel { Orientation = Orientation.Horizontal };
             content.Children.Add(compactClockGlyph);
@@ -106,9 +107,11 @@ namespace Widgates
             readout.Children.Add(clockValue);
             clockDuration = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
             clockHours = AddDurationField("Saat", "00");
-            clockDuration.Children.Add(Label(":", 12, Muted));
+            var colon1 = Label(":", 12, Muted); colon1.Margin = new Thickness(3, 0, 3, 0); colon1.VerticalAlignment = VerticalAlignment.Center;
+            clockDuration.Children.Add(colon1);
             clockMinutes = AddDurationField("Dakika", "05");
-            clockDuration.Children.Add(Label(":", 12, Muted));
+            var colon2 = Label(":", 12, Muted); colon2.Margin = new Thickness(3, 0, 3, 0); colon2.VerticalAlignment = VerticalAlignment.Center;
+            clockDuration.Children.Add(colon2);
             clockSeconds = AddDurationField("Saniye", "00");
             readout.Children.Add(clockDuration);
             row.Children.Add(readout);
@@ -153,7 +156,7 @@ namespace Widgates
             var input = new TextBox
             {
                 Text = initialValue, Width = 32, MinHeight = 25, MaxLength = 2, FontSize = 13,
-                Background = ThemePalette.Button, Foreground = ThemePalette.Text, BorderBrush = Brushes.Transparent, CaretBrush = ThemePalette.Text,
+                Background = ThemePalette.Button, Foreground = ThemePalette.Text, BorderBrush = ThemePalette.ControlBorder, CaretBrush = ThemePalette.Text,
                 TextAlignment = TextAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
             };
             var template = new ControlTemplate(typeof(TextBox));

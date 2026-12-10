@@ -65,9 +65,18 @@ namespace Widgates
             if (menu != null) menu.IsOpen = false;
             menu = new ContextMenu { Placement = PlacementMode.MousePoint };
             PopupTheme.ApplyMenu(menu);
-            Add("Morf'u aç", show); Add("Ayarlar", settings); Add("15 dakika gizle", hide); menu.Items.Add(new Separator()); Add("Morf'tan Çık", exit);
+            bool actionInvoked = false;
+            Add("Morf'u aç", () => { actionInvoked = true; show(); });
+            Add("Ayarlar", () => { actionInvoked = true; settings(); });
+            Add("15 dakika gizle", () => { actionInvoked = true; hide(); });
+            menu.Items.Add(new Separator());
+            Add("Morf'tan Çık", () => { actionInvoked = true; exit(); });
             SetForegroundWindow(source.Handle); menu.IsOpen = true;
-            menu.Closed += (_, __) => { var data = Data(); Shell_NotifyIcon(3, ref data); PostMessage(source.Handle, 0, IntPtr.Zero, IntPtr.Zero); };
+            menu.Closed += (_, __) =>
+            {
+                if (!actionInvoked) { var data = Data(); Shell_NotifyIcon(3, ref data); }
+                PostMessage(source.Handle, 0, IntPtr.Zero, IntPtr.Zero);
+            };
         }
         private void Add(string title, Action action) { var item = new MenuItem { Header = title }; item.Click += (_, __) => action(); menu.Items.Add(item); }
         public void Dispose()

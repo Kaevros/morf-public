@@ -42,6 +42,7 @@ namespace Widgates
         private readonly Window ownerWindow;
         private readonly Border targetBorder;
         private readonly Func<bool> shouldShow;
+        private readonly Func<float> blurOpacityProvider;
         private HwndSource ownerSource;
         private IntPtr ownerHwnd;
         private HwndSource backdropSource;
@@ -58,11 +59,12 @@ namespace Widgates
         private float lastTopR = -1, lastBottomR = -1, lastBlurOpacity = -1;
         private bool lastTopmost;
 
-        private GlassBackdrop(Window window, Border border, Func<bool> shouldShow)
+        private GlassBackdrop(Window window, Border border, Func<bool> shouldShow, Func<float> blurOpacityProvider)
         {
             ownerWindow = window;
             targetBorder = border;
             this.shouldShow = shouldShow;
+            this.blurOpacityProvider = blurOpacityProvider ?? (() => ThemePalette.LiquidBlurIntensity);
             ownerWindow.SourceInitialized += OnOwnerSourceInitialized;
             ownerWindow.LocationChanged += OnOwnerMoved;
             ownerWindow.SizeChanged += OnOwnerSized;
@@ -75,30 +77,31 @@ namespace Widgates
                 AttachOwnerHook();
         }
 
-        private GlassBackdrop(HwndSource popupSource, Border border, Func<bool> shouldShow)
+        private GlassBackdrop(HwndSource popupSource, Border border, Func<bool> shouldShow, Func<float> blurOpacityProvider)
         {
             ownerSource = popupSource;
             ownerHwnd = popupSource.Handle;
             targetBorder = border;
             this.shouldShow = shouldShow;
+            this.blurOpacityProvider = blurOpacityProvider ?? (() => ThemePalette.LiquidBlurIntensity);
             ownerSource.AddHook(OwnerWndProc);
             targetBorder.LayoutUpdated += OnLayoutUpdated;
             targetBorder.SizeChanged += OnTargetSizeChanged;
         }
 
-        internal static GlassBackdrop Attach(Window window, Border border, Func<bool> shouldShow)
+        internal static GlassBackdrop Attach(Window window, Border border, Func<bool> shouldShow, Func<float> blurOpacityProvider = null)
         {
-            return new GlassBackdrop(window, border, shouldShow);
+            return new GlassBackdrop(window, border, shouldShow, blurOpacityProvider);
         }
 
-        internal static GlassBackdrop AttachPopupSurface(HwndSource source, Border border, Func<bool> shouldShow)
+        internal static GlassBackdrop AttachPopupSurface(HwndSource source, Border border, Func<bool> shouldShow, Func<float> blurOpacityProvider = null)
         {
-            var backdrop = new GlassBackdrop(source, border, shouldShow);
+            var backdrop = new GlassBackdrop(source, border, shouldShow, blurOpacityProvider);
             backdrop.Sync(true);
             return backdrop;
         }
 
-        internal static void AttachPopup(Popup popup, Border border, Func<bool> shouldShow)
+        internal static void AttachPopup(Popup popup, Border border, Func<bool> shouldShow, Func<float> blurOpacityProvider = null)
         {
             GlassBackdrop active = null;
             popup.Opened += (_, __) =>
@@ -107,7 +110,7 @@ namespace Widgates
                 if (!shouldShow() || SystemParameters.HighContrast) return;
                 var source = PresentationSource.FromVisual(border) as HwndSource;
                 if (source == null || source.Handle == IntPtr.Zero) return;
-                active = new GlassBackdrop(source, border, shouldShow);
+                active = new GlassBackdrop(source, border, shouldShow, blurOpacityProvider);
                 active.Sync(true);
             };
             popup.Closed += (_, __) =>
@@ -116,7 +119,7 @@ namespace Widgates
             };
         }
 
-        internal static void AttachMenu(ContextMenu menu, Func<bool> shouldShow)
+        internal static void AttachMenu(ContextMenu menu, Func<bool> shouldShow, Func<float> blurOpacityProvider = null)
         {
             GlassBackdrop active = null;
             menu.Opened += (_, __) =>
@@ -126,7 +129,7 @@ namespace Widgates
                 var border = FindVisualBorder(menu);
                 var source = PresentationSource.FromVisual(border ?? (Visual)menu) as HwndSource;
                 if (border == null || source == null || source.Handle == IntPtr.Zero) return;
-                active = new GlassBackdrop(source, border, shouldShow);
+                active = new GlassBackdrop(source, border, shouldShow, blurOpacityProvider);
                 active.Sync(true);
             };
             menu.Closed += (_, __) =>
@@ -189,7 +192,7 @@ namespace Widgates
                     HideBackdrop();
                     return;
                 }
-                float blurOpacity = ThemePalette.LiquidBlurIntensity;
+                float blurOpacity = blurOpacityProvider();
                 if (blurOpacity <= 0.01f)
                 {
                     HideBackdrop();
@@ -259,7 +262,7 @@ namespace Widgates
                 {
                     if (bandChanged || !visible)
                     {
-                        SetWindowPos(backdropHwnd, ownerTopmost ? HwndTopmost : HwndNoTopmost, x, y, w, h, SwpNoActivate | SwpShowWindow);
+                        SetWindowPos(backdropHwnd, ownerTopmost ? HwndTopmost : HwndNoTopmost, x, y, w, h, SwpNoActivate | SwpNoMove | SwpNoSize);
                         lastTopmost = ownerTopmost;
                     }
                     uint flags = SwpNoActivate | (visible ? 0u : SwpShowWindow);
@@ -369,7 +372,7 @@ namespace Widgates
                 rootVisual.Clip = compositor.CreateInsetClip(0, 0, 0, 0);
                 backdropVisual = compositor.CreateSpriteVisual();
                 backdropVisual.Brush = backdropBrush;
-                backdropVisual.Opacity = ThemePalette.LiquidBlurIntensity;
+                backdropVisual.Opacity = blurOpacityProvider();
                 lastBlurOpacity = backdropVisual.Opacity;
                 clipGeometry = compositor.CreateRoundedRectangleGeometry();
                 backdropVisual.Clip = compositor.CreateGeometricClip(clipGeometry);
