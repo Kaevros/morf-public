@@ -24,6 +24,9 @@ namespace Widgates
         private bool showing, closed;
         private bool handoffBounceRecovered;
         private bool nativeContextOpening;
+        private IntPtr nativeMenuForeground;
+        private IntPtr nativeMenuHook;
+        private readonly WinEvent onNativeMenuForegroundChanged;
         private bool keepOpenForNativeMenu;
         private const int TransparentInput = 0x20;
 
@@ -58,6 +61,7 @@ namespace Widgates
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), ClipToBounds = true, Child = root };
             Content = surface;
             backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
+            onNativeMenuForegroundChanged = OnNativeMenuForegroundChanged;
             Deactivated += (_, __) =>
             {
                 if (showing || nativeContextOpening || keepOpenForNativeMenu) return;
@@ -80,13 +84,14 @@ namespace Widgates
                 }
                 Dismiss();
             };
-            Activated += (_, __) => { if (!nativeContextOpening) keepOpenForNativeMenu = false; };
+            Activated += (_, __) => { if (!nativeContextOpening) StopNativeMenuWatch(); };
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; } };
             SizeChanged += (_, __) => { if (IsVisible && placement != null) { placement.Position(this, ActualHeight); backdrop.Refresh(true); } };
             ThemePalette.SurfaceChanged += OnSurfaceChanged;
             Closed += (_, __) =>
             {
                 closed = true;
+                StopNativeMenuWatch();
                 ThemePalette.SurfaceChanged -= OnSurfaceChanged;
                 backdrop.Dispose();
             };
@@ -114,6 +119,7 @@ namespace Widgates
             Action<TaskbarNativeShell.TrayItem, Point> context, IntPtr previousExternalForeground = default(IntPtr))
         {
             placement = anchor;
+            StopNativeMenuWatch();
             handoffForeground = previousExternalForeground;
             handoffBounceRecovered = false;
             int maxColumns = Math.Max(1, Math.Min(5, (int)((anchor.WorkWidth - 40) / CellSize)));
@@ -185,7 +191,7 @@ namespace Widgates
         internal void BeginNativeContext()
         {
             nativeContextOpening = true;
-            keepOpenForNativeMenu = false;
+            StopNativeMenuWatch();
             SetClickThrough(true);
         }
 
@@ -194,13 +200,35 @@ namespace Widgates
             nativeContextOpening = false;
             if (!IsVisible) return;
             SetClickThrough(false);
-            if (opened && !IsActive)
+            if (IsActive) return;
+            if (opened)
             {
-                // Native tray menu took over; dismiss our icon grid so it cannot remain orphaned on screen.
-                Dismiss();
+                // Leave the grid in place while the selected application's native menu owns focus.
+                keepOpenForNativeMenu = true;
+                nativeMenuForeground = TaskbarNativeShell.ForegroundWindow;
+                const uint foregroundChanged = 0x0003;
+                nativeMenuHook = SetWinEventHook(foregroundChanged, foregroundChanged, IntPtr.Zero, onNativeMenuForegroundChanged, 0, 0, 0);
                 return;
             }
+            IntPtr foreground = TaskbarNativeShell.ForegroundWindow;
+            if (foreground == IntPtr.Zero || TaskbarNativeShell.IsNativeShellHost(foreground)) Activate();
+        }
+
+        private void OnNativeMenuForegroundChanged(IntPtr hook, uint kind, IntPtr window, int objectId, int childId, uint thread, uint time)
+        {
+            if (hook != nativeMenuHook || !keepOpenForNativeMenu || window == IntPtr.Zero || window == nativeMenuForeground
+                || window != TaskbarNativeShell.ForegroundWindow) return;
+            if (window == new WindowInteropHelper(this).Handle) StopNativeMenuWatch();
+            else Dismiss();
+        }
+
+        private void StopNativeMenuWatch()
+        {
             keepOpenForNativeMenu = false;
+            nativeMenuForeground = IntPtr.Zero;
+            if (nativeMenuHook == IntPtr.Zero) return;
+            UnhookWinEvent(nativeMenuHook);
+            nativeMenuHook = IntPtr.Zero;
         }
 
         private void SetClickThrough(bool enable)
@@ -217,7 +245,7 @@ namespace Widgates
             if (!IsVisible) return;
             showing = false;
             nativeContextOpening = false;
-            keepOpenForNativeMenu = false;
+            StopNativeMenuWatch();
             SetClickThrough(false);
             closedAt = DateTime.UtcNow;
             Hide();
@@ -232,5 +260,11 @@ namespace Widgates
 
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+        private delegate void WinEvent(IntPtr hook, uint kind, IntPtr window, int objectId, int childId, uint thread, uint time);
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEvent callback, uint process, uint thread, uint flags);
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hook);
     }
 }

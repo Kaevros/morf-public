@@ -25,6 +25,8 @@ namespace Widgates
     {
         private const double HostWidth = 420;
         private const double CompactHeight = 36;
+        private const double TrackPreviewFontSize = 13;
+        private const string CompactMusicGlyph = "M 12 3 L 12 11 A 3 3 0 1 1 9 8 L 9 4 L 5 5 L 5 13 A 3 3 0 1 1 2 10 L 2 3 Z";
         private static readonly Brush Surface = ThemePalette.Surface;
         private static readonly Brush Accent = ThemePalette.Accent;
         private static readonly Brush Muted = ThemePalette.Muted;
@@ -49,6 +51,9 @@ namespace Widgates
         private readonly Grid compactContent;
         private readonly Grid compact;
         private readonly TextBlock trackPreviewTitle;
+        private readonly Grid trackPreviewContent;
+        private readonly Image trackPreviewArtwork;
+        private readonly FrameworkElement trackPreviewGlyph;
         private readonly Grid compactMarkContainer;
         private readonly TextBlock compactClock;
         private readonly DispatcherTimer clockTimer;
@@ -229,7 +234,7 @@ namespace Widgates
 
             compactMusicFallback = new System.Windows.Shapes.Path
             {
-                Data = Geometry.Parse("M 12 3 L 12 11 A 3 3 0 1 1 9 8 L 9 4 L 5 5 L 5 13 A 3 3 0 1 1 2 10 L 2 3 Z"),
+                Data = Geometry.Parse(CompactMusicGlyph),
                 Fill = Accent,
                 Width = 12,
                 Height = 12,
@@ -685,15 +690,18 @@ namespace Widgates
             shellGrid = new Grid();
             shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             shellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            trackPreviewTitle = Label("", 13, ThemePalette.Text, true);
-            trackPreviewTitle.Margin = new Thickness(16, 0, 16, 0);
+            trackPreviewContent = new Grid { Margin = new Thickness(9, 0, 14, 0), Visibility = Visibility.Collapsed };
+            trackPreviewContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            trackPreviewContent.ColumnDefinitions.Add(new ColumnDefinition());
+            trackPreviewContent.Children.Add(CreateTrackPreviewArtwork(out trackPreviewArtwork, out trackPreviewGlyph));
+            trackPreviewTitle = Label("", TrackPreviewFontSize, ThemePalette.Text, true);
             trackPreviewTitle.VerticalAlignment = VerticalAlignment.Center;
-            trackPreviewTitle.TextAlignment = TextAlignment.Center;
             trackPreviewTitle.TextTrimming = TextTrimming.CharacterEllipsis;
-            trackPreviewTitle.Visibility = Visibility.Collapsed;
+            Grid.SetColumn(trackPreviewTitle, 1);
+            trackPreviewContent.Children.Add(trackPreviewTitle);
             compact = new Grid();
             compact.Children.Add(compactContent);
-            compact.Children.Add(trackPreviewTitle);
+            compact.Children.Add(trackPreviewContent);
             shellGrid.Children.Add(compact);
             expandedLayout = new Grid();
             expandedLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1108,11 +1116,33 @@ namespace Widgates
             get
             {
                 double available = placement == null ? SystemParameters.WorkArea.Height : placement.AvailableSize.Height;
-                return FloatingMode ? NormalIslandGap : Math.Min(4, Math.Max(0, available - CompactHeight));
+                return Math.Min(4, Math.Max(0, available - CompactHeight));
             }
         }
         private static string TrackPreviewText(string title) { return title.Replace('\r', ' ').Replace('\n', ' '); }
-        private bool PeekAllowed { get { return settings.PeekTrackChanges && !messages.Active && !expanded && !pinned
+        private static Grid CreateTrackPreviewArtwork(out Image artwork, out FrameworkElement glyph)
+        {
+            var mark = new Grid { Width = 22, Height = 22, Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            glyph = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(CompactMusicGlyph),
+                Fill = Accent, Width = 12, Height = 12, Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            artwork = new Image { Stretch = Stretch.UniformToFill };
+            mark.Children.Add(new Border { Background = CardBg, CornerRadius = new CornerRadius(6), Child = artwork });
+            RoundImage(artwork, 6);
+            mark.Children.Add(glyph);
+            return mark;
+        }
+        private void UpdateTrackPreviewArtwork(Image artwork, FrameworkElement glyph, bool visible)
+        {
+            artwork.Source = visible ? media.Thumbnail : null;
+            glyph.Visibility = artwork.Source == null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        private bool MediaPreviewAllowed { get { return (settings.EdgeOnly || settings.AutoHide) && !expanded && !pinned; } }
+        private bool PeekAllowed { get { return settings.PeekTrackChanges && !messages.Active && MediaPreviewAllowed
             && !string.IsNullOrWhiteSpace(media.Title) && MessageAllowed; } }
 
         private void OnShellMouseEnter()
@@ -1140,6 +1170,11 @@ namespace Widgates
             topHoverGap.Visibility = expanded && FloatingMode && dockEdge == DockEdge.Top ? Visibility.Visible : Visibility.Collapsed;
             if (!MessageContextAllowed) pendingNotification = null;
             if (messages.Active && !MessageAllowed) messages.Cancel(false);
+            if (!MediaPreviewAllowed)
+            {
+                peek.Cancel(false);
+                messages.Filter(message => !IsMediaNotification(message), false);
+            }
             bool hidden = HiddenAtRest;
             bool animateToHidden = hidden && animate && (compact.Visibility == Visibility.Visible || messageView.Visibility == Visibility.Visible) && stateHeight > 4 && !expanded;
             bool trackPreview = peek.Active && !expanded;
@@ -1151,11 +1186,12 @@ namespace Widgates
             if (messages.Active && !expanded) { ReleaseExpansionLayout(); RenderNotification(animate); return; }
             double inlineHeight = messages.Active ? RenderInlineNotification() : 0;
             if (!messages.Active) HideNotificationView(animate, trackPreview ? TrackPreviewGap : NormalIslandGap);
-            if (!(closingPreview && trackPreviewTitle.Visibility == Visibility.Visible))
+            if (!(closingPreview && trackPreviewContent.Visibility == Visibility.Visible))
             {
                 compactContent.Visibility = trackPreview ? Visibility.Collapsed : Visibility.Visible;
-                trackPreviewTitle.Visibility = trackPreview ? Visibility.Visible : Visibility.Collapsed;
+                trackPreviewContent.Visibility = trackPreview ? Visibility.Visible : Visibility.Collapsed;
                 trackPreviewTitle.Text = trackPreview ? TrackPreviewText(media.Title) : "";
+                UpdateTrackPreviewArtwork(trackPreviewArtwork, trackPreviewGlyph, trackPreview);
             }
             shell.BorderThickness = hidden ? new Thickness(0) : roundSurface ? new Thickness(settings.Style != SurfaceStyle.Solid || SystemParameters.HighContrast ? 1 : 0) : DockLayout.Outline(dockEdge);
             if (!expanded) { CloseSourceDrawer(false); CancelTrackSwipe(); }
@@ -1479,7 +1515,7 @@ namespace Widgates
             mediaTitle.ToolTip = mediaArtist.ToolTip = null;
             if (!media.IsPlaying || !hasTrack) peek.Cancel();
             peek.DurationSeconds = settings.PeekSeconds;
-            messages.Filter(message => !IsMediaNotification(message) || (!expanded
+            messages.Filter(message => !IsMediaNotification(message) || (MediaPreviewAllowed
                 && (message.MediaTrackIdentity == null || message.MediaTrackIdentity == media.TrackIdentity)), false);
             peek.Observe(media.TrackIdentity, media.IsPlaying, PeekAllowed, media.PlaybackRevision > 0);
 

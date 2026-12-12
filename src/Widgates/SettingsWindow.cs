@@ -293,7 +293,7 @@ namespace Widgates
                     value => { settings.DisplayMode = (DisplayMode)value; apply(true); }, "display", Palette)); Card(mode);
                 Toggle("Fare üzerine gelince aç", "İnce çizgi görünümünde her zaman etkindir.", settings.OpenOnHover, value => settings.OpenOnHover = value);
                 Toggle("Panel sabitleme butonunu göster", "Açık panelin üst çubuğunda sabitleme iğnesini gösterir.", settings.ShowPinButton, value => settings.ShowPinButton = value);
-                Toggle("Parça değişimini göster", "Yeni içeriğin adı adada kısa süre görünür.", settings.PeekTrackChanges, value => settings.PeekTrackChanges = value);
+                Toggle("Parça değişimini göster", "İnce çizgi ve otomatik gizlemede yeni parça kısa süre kapsülde görünür.", settings.PeekTrackChanges, value => settings.PeekTrackChanges = value);
                 Choice("Mini bildirim süresi", "Üzerinde beklerken kapanmaz; fare ayrılınca kalan süre devam eder.", new[] { "2 saniye", "4 saniye", "6 saniye" }, settings.PeekSeconds / 2 - 1,
                     value => { settings.PeekSeconds = (value + 1) * 2; apply(true); });
                 Advanced("Gelişmiş davranış ayarları", () => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 - 2026-12-12
+
+- Show a track title and artwork in a capsule when thin-line or auto-hide mode is active.
+- Keep hidden tray icons visible when the selected icon opens its context menu and target the Windows tray chevron directly.
+- Make notifications more compact and show screenshot captures with a single short heading.
+- Update the Windows installer and installation guide for the public release.
+
 ## 1.0.0 - 2026-12-11
 
 - Refined settings, audio controls, taskbar panels and display handling.

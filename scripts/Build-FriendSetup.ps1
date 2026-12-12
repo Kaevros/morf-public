@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$CertificateThumbprint, [string]$OutputDirectory = 'artifacts/friend-setup', [string]$SdkToolsDirectory = '', [ValidateRange(0,65535)][int]$PackageRevision = 0)
+﻿param([Parameter(Mandatory=$true)][string]$CertificateThumbprint, [string]$OutputDirectory = 'artifacts/windows-setup', [string]$SdkToolsDirectory = '', [ValidateRange(0,65535)][int]$PackageRevision = 0)
 
 $ErrorActionPreference = 'Stop'
 $friendRepo = Split-Path $PSScriptRoot -Parent
@@ -26,6 +26,9 @@ try {
     $friendCertificateHash = (Get-FileHash -LiteralPath (Join-Path $friendLayout 'Morf.cer') -Algorithm SHA256).Hash
     @"
 using System.Reflection;
+[assembly: AssemblyTitle("Morf kurulumu")]
+[assembly: AssemblyProduct("Morf")]
+[assembly: AssemblyDescription("Morf Windows kurulum ve güncelleme aracı")]
 [assembly: AssemblyVersion("$friendVersion.$PackageRevision")]
 [assembly: AssemblyFileVersion("$friendVersion.$PackageRevision")]
 internal static class SetupPayload {
@@ -52,36 +55,23 @@ internal static class SetupPayload {
     $friendVerifyProcess = Start-Process -FilePath (Join-Path $friendLayout 'Kurulum.exe') -ArgumentList '--verify' -WindowStyle Hidden -PassThru -Wait
     if ($friendVerifyProcess.ExitCode -ne 0) { throw 'Setup payload verification failed.' }
     @"
-Morf $friendVersionLabel — arkadaş testi / Windows x64
+Morf $friendVersionLabel — Windows x64 kurulumu
 
-ZIP'in tamamını bir klasöre çıkarın ve Kurulum.exe dosyasını açın.
-Kurulum penceresi iki açık adım sunar: sertifika ve Windows MSIX kurulumu.
-İlk kurulumda Morf.cer > Sertifikayı Yükle > Yerel Makine > Güvenilen Kişiler.
-Bu yerel test sertifikasıdır; yönetici onayı gerekebilir. Özel anahtar içermez.
-Ardından Morf'u yükle / güncelle düğmesini kullanın. Windows Uygulama
-Yükleyicisi gereklidir; kurulumun tamamlandığını Windows penceresinden kontrol edin.
-Morf açıksa kendi Çıkış menüsüyle kapatın; geçici raf bellekte tutulur.
-Mevcut Morf ayarları güncellemede korunur. Morf'u Başlat menüsünden açın.
+1. ZIP'in tamamını bir klasöre çıkarın. Morf açıksa Çıkış menüsünden kapatın.
+2. Kurulum.exe dosyasını açın. İlk kurulumda Sertifikayı aç düğmesini
+   seçin ve Sertifikayı Yükle > Yerel Makine > Güvenilen Kişiler adımlarını izleyin.
+   Paket, Morf'un kendinden imzalı sertifikası ile imzalanmıştır. Windows yönetici
+   onayı isteyebilir. Sertifikaya daha önce güven verdiyseniz 3. adıma geçin.
+3. Morf'u yükle / güncelle düğmesini seçin. Windows Uygulama Yükleyicisi'nde
+   kurulumu tamamlayın ve Başlat menüsünden Morf'u açın.
 
-Bildirimler için Morf > Ayarlar > Bildirimler bölümünden Windows iznini verin.
-WhatsApp bildirimi uygulamayı açar; sohbeti WhatsApp içinden seçebilirsiniz.
-Küçük video penceresi için Ayarlar > Medya ve ses > Pencere içinde video · PiP
-seçeneğini açın, Eklentiyi kur düğmesine basın ve tarayıcı adımlarını izleyin.
-Eklenti yerel geliştirme önizlemesidir; mağaza kurulumu veya tüm tarayıcılarda
-uyumluluk iddiası değildir. Gri site şeridini istemiyorsanız Başlıksız > Standart
-video görünümünü seçin. Düğmeler ve ince pencere kenarı tarayıcıya aittir.
-Çerçevesiz görünümde videoya tıklayarak denetimleri gösterip gizleyebilirsiniz.
-Tarayıcı başlıklı > Morf denetimleri seçeneği ek ayarlar ve zorunlu başlık kullanır.
-Video geçişlerinde açık kalma, sonraki video ve ek ayarlar için Gelişmiş
-görünümü seçin. PiP ayarları hız, ses, tekrar ve bitince sonraki videoyu sunar.
-Güncellemeden sonra tarayıcının uzantılar sayfasındaki Morf eklentisini
-yenileyin, ardından açık video sekmelerini bir kez yenileyin.
-Morf standart kullanıcı olarak çalışır. Çoklu ses çıkışı deneyseldir.
-Windows 10 1809+ API tabanı ve .NET Framework 4.8 gerekir; tüm cihazlarda
-uyumluluk ve başka bilgisayarda kurulum henüz doğrulanmadı.
-Önceki Kaspersky bulguları sonuçlanmadı; antivirüsü kapatmayın.
-Kaldırma: Windows Ayarları > Uygulamalar > Morf. Test sertifikasını kaldırırken
-yalnızca bu pakete ait Morf Preview sertifikasını seçin.
+Güncellemede Morf ayarları korunur. Bildirimleri kullanmak için Morf ayarlarından
+Windows bildirim iznini verin. Windows 10 1809 veya üzeri ve .NET Framework 4.8 gerekir.
+
+Kurulum, bildirimler ve tarayıcı PiP eklentisi hakkında
+https://mustafagunay.com/morf/
+
+Kaldırmak için Windows Ayarları > Uygulamalar > Morf adımlarını izleyin.
 "@ | Set-Content -LiteralPath (Join-Path $friendLayout 'KURULUM.txt') -Encoding UTF8
     $friendAllowedFiles = @('Kurulum.exe',$friendPackageName,'Morf.cer','KURULUM.txt')
     $friendAllowedFiles | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $friendLayout $_) -Algorithm SHA256).Hash + '  ' + $_ } | Set-Content -LiteralPath (Join-Path $friendLayout 'SHA256.txt') -Encoding ASCII
@@ -97,5 +87,5 @@ yalnızca bu pakete ait Morf Preview sertifikasını seçin.
             if ($friendArchivedHash -ne (Get-FileHash -LiteralPath (Join-Path $friendLayout $friendName) -Algorithm SHA256).Hash) { throw 'Archived file hash mismatch.' }
         }
     } finally { $friendArchive.Dispose() }
-    Write-Output "Verified friend setup: $friendZip; no installation or trust changes performed."
+    Write-Output "Verified Morf Windows setup ZIP: $friendZip"
 } finally { Pop-Location }

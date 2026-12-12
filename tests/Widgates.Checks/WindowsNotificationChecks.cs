@@ -93,14 +93,16 @@ namespace Widgates
                     peek.Offer(new AppMessage { Key = "short:" + theme, AppId = "Sample.App!App", AppName = "Takvim", Sender = "Toplantı", Body = "5 dakika kaldı", Created = DateTimeOffset.UtcNow, Sample = true }, true);
                     await Task.Delay(320); widget.UpdateLayout(); peek.Hold();
                     double shortWidth = shell.ActualWidth;
-                    Check(shortWidth < 300 && shell.ActualHeight <= 78 && shell.Margin.Top == 8, theme + " short toast fits its app label, title and body without a fixed wide background; active=" + peek.Active + "; size=" + shortWidth + "x" + shell.ActualHeight + "; margin=" + shell.Margin.Top);
+                    Check(shortWidth < 300 && shell.ActualHeight <= 54 && shell.Margin.Top == 8, theme + " short toast fits its title and body in a compact surface; active=" + peek.Active + "; size=" + shortWidth + "x" + shell.ActualHeight + "; margin=" + shell.Margin.Top);
                     Check(!shell.HasAnimatedProperties && !Field<Grid>(widget, "messageView").HasAnimatedProperties,
                         theme + " visible toast releases its completed size, inset and opacity clocks");
                     Capture(shell, Path.Combine(output, "compact-" + theme + ".png"));
                     peek.Current.Body = new string('W', 350); Call(widget, "UpdateState", false); widget.UpdateLayout();
                     var body = Field<TextBlock>(widget, "messageBody");
-                    Check(shell.ActualWidth <= 380.5 && shell.ActualWidth > shortWidth && body.TextTrimming == TextTrimming.None && body.TextWrapping == TextWrapping.Wrap && shell.ActualHeight > 64,
-                        theme + " long toast wraps and expands within screen bounds");
+                    var scroll = Field<ScrollViewer>(widget, "messageScroll");
+                    Check(shell.ActualWidth <= 306.5 && shell.ActualWidth > shortWidth && body.TextWrapping == TextWrapping.Wrap
+                        && shell.ActualHeight <= 69 && scroll.ScrollableHeight > 0,
+                        theme + " long toast stays compact and scrolls its full message");
                     Capture(shell, Path.Combine(output, "long-" + theme + ".png"));
                     peek.Current.Sample = false;
                     settings.WindowsNotifications = true; Call(widget, "ApplySettings", false);
@@ -124,20 +126,28 @@ namespace Widgates
                 var cover = new DrawingImage(new GeometryDrawing(Brushes.Coral, null, new RectangleGeometry(new Rect(0, 0, 40, 40)))); cover.Freeze();
                 Set(media, "Thumbnail", cover); Call(widget, "UpdateMedia");
                 var song = AppMessage.Create(41, DateTimeOffset.UtcNow, new[] { "NORMAL", "Da Poet & Kayra" }, "Spotify.exe", "Spotify");
+                foreach (var mode in new[] { DisplayMode.Capsule, DisplayMode.DynamicIsland })
+                {
+                    settings.DisplayMode = mode; Call(widget, "ApplySettings", false);
+                    Call(widget, "OfferNotification", song);
+                    Check(!peek.Active, "Matched Spotify toast leaves the normally visible " + mode + " alone");
+                }
+                settings.DisplayMode = DisplayMode.AutoHide; Call(widget, "ApplySettings", false);
                 Call(widget, "OfferNotification", song); widget.UpdateLayout();
                 Check(peek.Active && Field<Grid>(widget, "messageIcon").Visibility == Visibility.Collapsed
+                    && ReferenceEquals(Field<Image>(widget, "messageTrackArtwork").Source, cover)
                     && Field<TextBlock>(widget, "messageSender").Text == "NORMAL"
                     && Field<ScrollViewer>(widget, "messageScroll").Visibility == Visibility.Collapsed
                     && Field<Button>(widget, "messageDismiss").Visibility == Visibility.Collapsed
                     && Field<Border>(widget, "messageProgressFill").Visibility == Visibility.Collapsed
                     && shell.ActualHeight == 36 && shell.CornerRadius == new CornerRadius(18),
-                    "A matched Spotify toast shows only the track title in a 36-DIP capsule with reduced motion; active=" + peek.Active
+                    "A matched Spotify toast shows the track title and artwork in a 36-DIP capsule with reduced motion; active=" + peek.Active
                     + "; title=" + Field<TextBlock>(widget, "messageSender").Text + "; height=" + shell.ActualHeight
                     + "; corners=" + shell.CornerRadius + "; icon=" + Field<Grid>(widget, "messageIcon").Visibility
                     + "; body=" + Field<ScrollViewer>(widget, "messageScroll").Visibility + "; dismiss=" + Field<Button>(widget, "messageDismiss").Visibility
                     + "; progress=" + Field<Border>(widget, "messageProgressFill").Visibility);
                 Capture(shell, Path.Combine(output, "music-title.png"));
-                settings.Lightweight = LightweightMode.Never; settings.DisplayMode = DisplayMode.DynamicIsland;
+                settings.Lightweight = LightweightMode.Never; settings.DisplayMode = DisplayMode.Line;
                 Call(widget, "ApplySettings", false);
                 Set(media, "Title", "Uzun bir şarkı adı ve çok satıra yayılan canlı konser kaydı");
                 Set(media, "Album", "Uzun Albüm Adıyla Yayımlanan Özel Kayıtlar — Genişletilmiş Sürüm");
@@ -150,18 +160,20 @@ namespace Widgates
                 peek.Offer(longTrack, true); widget.UpdateLayout();
                 var trackTitle = Field<TextBlock>(widget, "messageSender");
                 var trackBody = Field<ScrollViewer>(widget, "messageScroll");
-                await Task.Delay(320); widget.UpdateLayout();
+                await Task.Delay(450); widget.UpdateLayout();
                 Check(trackTitle.TextWrapping == TextWrapping.NoWrap && trackTitle.TextTrimming == TextTrimming.CharacterEllipsis
-                    && trackTitle.ActualHeight == 18 && trackBody.Visibility == Visibility.Collapsed
-                    && trackTitle.TranslatePoint(new Point(0, trackTitle.ActualHeight), shell).Y <= shell.ActualHeight
-                    && shell.ActualHeight == 36 && shell.Margin.Top == 8 && !shell.HasAnimatedProperties,
-                    "The long Spotify title stays on one line at Dynamic Island height after the transition");
+                    && trackTitle.ActualHeight > 0 && trackTitle.ActualHeight <= 19 && trackBody.Visibility == Visibility.Collapsed
+                    && trackTitle.TranslatePoint(new Point(0, trackTitle.ActualHeight), shell).Y <= shell.ActualHeight + 0.5
+                    && Math.Abs(shell.ActualHeight - 36) <= 0.5 && Math.Abs(shell.Margin.Top - 4) <= 0.5 && !shell.HasAnimatedProperties,
+                    "The long Spotify title stays on one line after the thin line opens as a capsule"
+                    + " (title height=" + trackTitle.ActualHeight + ", shell height=" + shell.ActualHeight
+                    + ", top inset=" + shell.Margin.Top + ", animation=" + shell.HasAnimatedProperties + ")");
                 Capture(shell, Path.Combine(output, "music-long-track.png"));
                 Set(media, "Title", "NORMAL"); Set(media, "Album", "NORMAL DELUXE");
                 Call(widget, "UpdateMedia");
                 settings.NotificationContent = false; Call(widget, "ApplySettings", false); widget.UpdateLayout();
                 Check(Field<Image>(widget, "messageAppIcon").Source == null && Field<TextBlock>(widget, "messageSender").Text == "Yeni bildirim"
-                    && Field<TextBlock>(widget, "messageBody").Text == "İçerik gizli",
+                    && Field<Image>(widget, "messageTrackArtwork").Source == null && trackBody.Visibility == Visibility.Collapsed,
                     "Privacy mode hides matched music artwork and metadata as well as ordinary message content");
                 settings.NotificationContent = true; Call(widget, "ApplySettings", false);
                 Set(media, "TrackIdentity", "spotify:two"); Set(media, "Album", "Another album"); Set(media, "Thumbnail", null);
@@ -179,11 +191,11 @@ namespace Widgates
                 Check(!peek.Active && state.Expanded && Field<StackPanel>(widget, "panel").Visibility == Visibility.Visible,
                     "Track notifications from inside or outside the open hub cannot replace or shrink the player");
                 var screenshot = AppMessage.Create(43, DateTimeOffset.UtcNow,
-                    new[] { "Ekran görüntüsü panoya kopyalandı", "Ekran görüntüleri klasörüne otomatik olarak kaydedildi." }, "Sample.SnippingTool!App", "Ekran Alıntısı Aracı");
+                    new[] { "Ekran görüntüsü panoya kopyalandı", "Ekran görüntüleri klasörüne otomatik olarak kaydedildi." }, "Microsoft.ScreenSketch_8wekyb3d8bbwe!App", "Ekran Alıntısı Aracı");
                 Call(widget, "OfferNotification", screenshot); widget.UpdateLayout();
-                Check(peek.Active && Field<TextBlock>(widget, "messageSender").Text == screenshot.Sender
+                Check(peek.Active && Field<TextBlock>(widget, "messageSender").Text == "Ekran görüntüsü" && trackBody.Visibility == Visibility.Collapsed
                     && state.Expanded && Equals(Field<Grid>(widget, "expandedLayout").ReadLocalValue(UIElement.IsHitTestVisibleProperty), true) && shell.ActualWidth >= 379,
-                    "A screenshot notification uses its content title inside the open hub while player controls stay available; active=" + peek.Active
+                    "A screenshot notification uses a single compact label inside the open hub while player controls stay available; active=" + peek.Active
                     + "; title=" + Field<TextBlock>(widget, "messageSender").Text + "; expanded=" + state.Expanded
                     + "; player hit target=" + Field<Grid>(widget, "expandedLayout").ReadLocalValue(UIElement.IsHitTestVisibleProperty) + "; width=" + shell.ActualWidth);
                 Capture(shell, Path.Combine(output, "hub-screenshot.png"));

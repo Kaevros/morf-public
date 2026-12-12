@@ -57,6 +57,11 @@ namespace Widgates
             var coverBounds = TaskbarNativeShell.TrayCoverBounds(new Rect(0, 0, 1920, 1080));
             Check(coverBounds.Width == 1920 && coverBounds.Height < 1080 && coverBounds.Bottom == 1080,
                 "Tray capture cover stays strictly shorter than the full monitor so Explorer does not treat it as fullscreen");
+            Check(TaskbarNativeShell.IsTrayOverflowButton("NotificationChevron", "", "Gizli simgeleri göster")
+                && TaskbarNativeShell.IsTrayOverflowButton("", "", "Show hidden icons")
+                && !TaskbarNativeShell.IsTrayOverflowButton("OverflowButton", "", "Görev Yöneticisi")
+                && !TaskbarNativeShell.IsTrayOverflowButton("TaskManager", "", "Show hidden icons"),
+                "Tray overflow selection requires the tray chevron identity or an unambiguous legacy label");
             var trayGuardIsland = CreateIsland((_, __, ___) => true);
             try
             {
@@ -877,7 +882,8 @@ namespace Widgates
                     other.Activate();
                     tray.Activate();
                     other.Activate();
-                    Check(tray.IsVisible, "The hidden-icon panel survives activation changes during the native menu handoff");
+                    tray.EndNativeContext(true);
+                    Check(tray.IsVisible, "The hidden-icon panel remains visible after a successful menu handoff takes focus");
                 }
                 finally { other.Close(); tray.EndNativeContext(false); }
                 var previewSurfaceCheck = new TaskbarPreviewWindow();

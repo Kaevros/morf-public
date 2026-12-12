@@ -16,7 +16,7 @@
 
 **Ctrl + Alt + M** ile Morf’u açıp çalan parçayı yönetin, uygulama seslerini ayarlayın veya yerel dosyaları pencereler arasında kopyalayın. Medya adasını serbest konumda kullanabilir veya ekran kenarına yerleştirebilirsiniz. İsteğe bağlı **Görev Adası**, ekranın altına Başlat, Hızlı Ayarlar, bildirimler ve takvim ekler.
 
-**`1.0.0`** · [Windows x64 kurulum paketini indir](https://mustafagunay.com/morf/).
+**`1.0.1`** · [Windows x64 kurulum paketini indir](https://mustafagunay.com/morf/).
 
 ## Görünüm
 

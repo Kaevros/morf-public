@@ -18,7 +18,7 @@ namespace Widgates
     internal static partial class TaskbarNativeShell
     {
         private const ushort VkLWin = 0x5B, VkTab = 0x09;
-        private const ushort VkA = 0x41, VkB = 0x42, VkN = 0x4E, VkR = 0x52, VkS = 0x53;
+        private const ushort VkA = 0x41, VkN = 0x4E, VkR = 0x52, VkS = 0x53;
         private const uint InputKeyboard = 1, KeyEventKeyUp = 0x0002;
         private const uint SiigbfResizeToFit = 0x00, SiigbfBiggerSizeOk = 0x01, SiigbfIconOnly = 0x04;
         private static readonly Guid IidShellItemImageFactory = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
@@ -87,13 +87,6 @@ namespace Widgates
                         placeCover();
                     }
                     overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
-                    if (overflow == IntPtr.Zero && SendWinChord(VkB))
-                    {
-                        // Some auto-hidden shells expose the chevron only when the tray receives focus.
-                        await Task.Delay(150, cancellation);
-                        placeCover();
-                        overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
-                    }
                 }
             }
             return overflow;
@@ -329,12 +322,10 @@ namespace Widgates
         {
             string id = element.Current.AutomationId, name = element.Current.Name ?? "", className = element.Current.ClassName ?? "";
             string label = name.Split(',')[0].Trim();
-            bool hiddenIcons = id == "ShowHiddenIcons" || id == "SystemTray.Overflow" || id == "SystemTray.ChevronIconView"
-                || id == "NotificationChevron" || id == "OverflowButton" || id == "OverflowChevron"
-                || className == "SystemTray.ChevronIconView"
-                || string.Equals(label, "Show hidden icons", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(label, "Gizli simgeleri göster", StringComparison.OrdinalIgnoreCase);
-            if (!hiddenIcons || !element.Current.IsEnabled || cancellation.IsCancellationRequested) return false;
+            var control = element.Current.ControlType;
+            if ((control != ControlType.Button && control != ControlType.CheckBox)
+                || !IsTrayOverflowButton(id, className, label)
+                || !element.Current.IsEnabled || cancellation.IsCancellationRequested) return false;
             object pattern;
             if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern))
             {
@@ -360,13 +351,17 @@ namespace Widgates
             }
             else if (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))
                 ((InvokePattern)pattern).Invoke();
-            else
-            {
-                if (!element.Current.IsKeyboardFocusable || element.Current.IsOffscreen) return false;
-                element.SetFocus();
-                return !cancellation.IsCancellationRequested && element.Equals(AutomationElement.FocusedElement) && SendKeyTap(0x20);
-            }
+            else return false;
             return true;
+        }
+
+        internal static bool IsTrayOverflowButton(string id, string className, string label)
+        {
+            return className == "SystemTray.ChevronIconView"
+                || id == "ShowHiddenIcons" || id == "SystemTray.Overflow" || id == "SystemTray.ChevronIconView" || id == "NotificationChevron"
+                || ((string.IsNullOrEmpty(id) || id == "OverflowButton" || id == "OverflowChevron")
+                    && (string.Equals(label, "Show hidden icons", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(label, "Gizli simgeleri göster", StringComparison.OrdinalIgnoreCase)));
         }
 
         private static bool SendKeyTap(ushort vk)

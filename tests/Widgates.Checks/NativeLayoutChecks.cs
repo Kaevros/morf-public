@@ -153,26 +153,40 @@ namespace Widgates
                 media.Changed -= (Action)Delegate.CreateDelegate(typeof(Action), widget, typeof(IslandWindow).GetMethod("UpdateMedia", Private));
                 typeof(MediaController).GetProperty("Title", Private).SetValue(media, "Yeni parça · Geceye bir şarkı", null);
                 typeof(MediaController).GetProperty("Artist", Private).SetValue(media, "Örnek sanatçı", null);
+                var artwork = new DrawingImage(new GeometryDrawing(Brushes.Coral, null, new RectangleGeometry(new Rect(0, 0, 36, 36))));
+                artwork.Freeze();
                 typeof(IslandWindow).GetProperty("pinned", Private).SetValue(widget, false);
                 typeof(IslandWindow).GetMethod("SetExpanded", Private).Invoke(widget, new object[] { false });
                 var peek = (TrackPeek)typeof(IslandWindow).GetField("peek", Private).GetValue(widget);
                 var shell = (Border)typeof(IslandWindow).GetField("shell", Private).GetValue(widget);
                 var title = (TextBlock)typeof(IslandWindow).GetField("trackPreviewTitle", Private).GetValue(widget);
+                var previewArtwork = (Image)typeof(IslandWindow).GetField("trackPreviewArtwork", Private).GetValue(widget);
+                var previewGlyph = (FrameworkElement)typeof(IslandWindow).GetField("trackPreviewGlyph", Private).GetValue(widget);
                 var compact = (Grid)typeof(IslandWindow).GetField("compactContent", Private).GetValue(widget);
                 var allowed = typeof(IslandWindow).GetProperty("PeekAllowed", Private);
                 foreach (var preference in new[] { DockPreference.Top, DockPreference.Bottom })
                 foreach (var mode in new[] { DisplayMode.Capsule, DisplayMode.AutoHide, DisplayMode.DynamicIsland, DisplayMode.Line })
                 {
                     peek.Cancel(false); settings.Dock = preference; settings.DisplayMode = mode;
+                    bool hiddenMode = mode == DisplayMode.AutoHide || mode == DisplayMode.Line;
+                    typeof(MediaController).GetProperty("Thumbnail", Private).SetValue(media, mode == DisplayMode.AutoHide ? artwork : null, null);
                     typeof(IslandWindow).GetMethod("ApplySettings", Private).Invoke(widget, new object[] { false });
                     peek.Observe("native-baseline-" + preference + mode, false, false);
                     peek.Observe("native-track-" + preference + mode, true, (bool)allowed.GetValue(widget));
                     await Task.Delay(300);
+                    if (!hiddenMode)
+                    {
+                        if (peek.Active || peek.ClockRunning || title.IsVisible || !compact.IsVisible)
+                            throw new InvalidOperationException("A visible player was replaced by a track preview in " + mode);
+                        Log("PASS Visible " + mode + " keeps its regular track label at " + preference);
+                        continue;
+                    }
                     double inset = preference == DockPreference.Top ? shell.Margin.Top : shell.Margin.Bottom;
                     if (!peek.Active || Math.Abs(shell.ActualHeight - 36) > 0.5 || shell.CornerRadius != new CornerRadius(18)
-                        || inset != (mode == DisplayMode.DynamicIsland ? (preference == DockPreference.Top ? 8 : 16) : 4)
+                        || inset != 4 || previewGlyph.IsVisible != (mode == DisplayMode.Line)
+                        || (mode == DisplayMode.AutoHide && !ReferenceEquals(previewArtwork.Source, artwork))
                         || !title.IsVisible || title.Text != media.Title || compact.IsVisible || shell.HasAnimatedProperties)
-                        throw new InvalidOperationException("Track preview did not settle on a title-only capsule for " + preference + " " + mode);
+                        throw new InvalidOperationException("Track preview did not settle on a capsule with title and artwork or music glyph for " + preference + " " + mode);
                     Verify(widget, placement.Edge, "Synthetic track peek " + preference + " " + mode, false);
                     foreach (var theme in new[] { ThemePreference.Dark, ThemePreference.Light })
                     {

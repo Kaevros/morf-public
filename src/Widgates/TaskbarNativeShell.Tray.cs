@@ -81,10 +81,13 @@ namespace Widgates
                     || Math.Abs(current.X - initial.X) > 8 || Math.Abs(current.Y - initial.Y) > 8
                     || GetAncestor(WindowFromPoint(point), 2) != window) return false;
                 var positioned = FindTrayAction(TrayActions(window, cancellation), target);
-                if (positioned == null || !positioned.Bounds.Contains(new Point(x, y)) || cancellation.IsCancellationRequested)
+                if (positioned == null || !positioned.Bounds.Contains(new Point(x, y)) || !IsTrayCellVisible(window, positioned.Bounds))
                     return false;
                 IntPtr foreground = GetForegroundWindow();
                 if (foreground != foregroundAtRequest && foreground != window && !IsNativeShellHost(foreground)) return false;
+                if (cancellation.IsCancellationRequested || !GetCursorPos(out current)
+                    || Math.Abs(current.X - initial.X) > 8 || Math.Abs(current.Y - initial.Y) > 8
+                    || GetAncestor(WindowFromPoint(point), 2) != window) return false;
                 return SendTrayRightClick(point);
             }, false, contextAnchor: anchor);
         }

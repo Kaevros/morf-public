@@ -1,6 +1,6 @@
 # Roadmap
 
-The current product version is `1.0.0`.
+The current product version is `1.0.1`.
 
 ## Implemented
 
@@ -10,7 +10,7 @@ The current product version is `1.0.0`.
 - Light/dark/system themes, surface transparency and reduced-motion behavior.
 - Per-application audio mixer and experimental multi-output playback.
 - Opt-in Windows notification previews in the identity-bearing MSIX build.
-- Notifications inside the expanded hub, content-first headings and title-only track previews.
+- Compact notifications inside the expanded hub and track previews with artwork in thin-line and automatic-hide modes.
 - Per-user preferences, optional startup, tray actions and configurable shortcuts.
 - In-panel countdown and stopwatch, compact indicators and local paused stopwatch restoration.
 - Opt-in browser PiP development preview and matched expanded-artwork action; see [actual scope and verification](PICTURE-IN-PICTURE.md).

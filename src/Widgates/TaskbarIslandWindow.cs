@@ -347,7 +347,11 @@ namespace Widgates
 
             row.Margin = new Thickness(3, 0, 3, 0);
             surface = new Border { CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), BorderThickness = new Thickness(1), ClipToBounds = true, Child = row };
-            surface.MouseRightButtonUp += (_, e) => { ShowSettingsMenu(start); e.Handled = true; };
+            surface.MouseRightButtonUp += (_, e) =>
+            {
+                if (trayRequest == null) ShowSettingsMenu(start);
+                e.Handled = true;
+            };
             Deactivated += (_, __) => Keyboard.ClearFocus();
             PreviewKeyDown += OnMenuKey;
             Content = surface;

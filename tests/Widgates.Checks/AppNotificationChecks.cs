@@ -143,7 +143,8 @@ namespace Widgates
         internal static async Task RunNativeAsync(string output)
         {
             Console.WriteLine("OS " + Environment.OSVersion.VersionString + "; synthetic WhatsApp notification UI; no real notification access, message sends or player commands");
-            var settings = new WidgetSettings { AutoPauseOthers = false, RespectQuietState = false, HideWhenIdle = false, NotificationSeconds = 3, Dock = DockPreference.Top, HideInGames = false };
+            var settings = new WidgetSettings { AutoPauseOthers = false, RespectQuietState = false, HideWhenIdle = false,
+                NotificationSeconds = 3, Dock = DockPreference.Top, HideInGames = false, ShowPinButton = true, Style = SurfaceStyle.Solid };
             var widget = new IslandWindow(settings);
             try
             {
@@ -165,7 +166,8 @@ namespace Widgates
                 var messageView = Field<Grid>(widget, "messageView"); var messageButton = Field<Button>(widget, "messageOpen");
                 var messageDismiss = Field<Button>(widget, "messageDismiss"); var messageProgress = Field<Border>(widget, "messageProgressFill");
                 Check(messageView.Children.Contains(messageButton) && messageView.Children.Contains(messageDismiss) && messageView.Children.Contains(messageProgress)
-                    && messageButton.ToolTip == null && !ToolTipService.GetIsEnabled(messageButton) && !VisualChildren(messageButton).OfType<Border>().Any(),
+                    && messageButton.ToolTip == null && !ToolTipService.GetIsEnabled(messageButton)
+                    && VisualTreeHelper.GetChildrenCount(messageButton) == 1 && VisualTreeHelper.GetChild(messageButton, 0) is Grid,
                     "Notification uses a flat hit target without a nested card plus hover dismiss and thin duration bar");
                 Point topLeft = shell.TranslatePoint(new Point(), widget);
                 Check(Math.Abs(topLeft.Y) < 0.7 && Math.Abs(shell.ActualWidth - 380) < 0.7
@@ -185,7 +187,8 @@ namespace Widgates
                 Point bodyTop = body.TranslatePoint(new Point(), shell);
                 Check(body.TextWrapping == TextWrapping.Wrap && body.TextTrimming == TextTrimming.None
                     && ReferenceEquals(bodyScroll.Content, body) && bodyTop.Y >= sender.TranslatePoint(new Point(0, sender.ActualHeight), shell).Y
-                    && bodyScroll.ScrollableHeight == 0, "A medium inline notification expands below the fixed heading without clipping or scrolling");
+                    && bodyScroll.ScrollableHeight > 0 && bodyScroll.ViewportHeight <= 32.5,
+                    "An inline notification keeps two lines visible and scrolls the remaining text below the heading");
                 Capture(shell, Path.Combine(output, "notification-top.png"));
                 Capture(widget, Path.Combine(output, "notification-floating-top.png"));
                 var originalTheme = ThemePalette.Preference;
@@ -214,7 +217,7 @@ namespace Widgates
                 Check(shell.Margin == new Thickness(0), "Returning to the player removes only the temporary notification inset");
                 settings.Dock = DockPreference.Bottom; settings.NotificationContent = false; Call(widget, "ApplySettings", false);
                 Call(widget, "PreviewNotification"); await Task.Delay(300);
-                Check(Field<TextBlock>(widget, "messageSender").Text == "Yeni bildirim" && Field<TextBlock>(widget, "messageBody").Text == "İçerik gizli"
+                Check(Field<TextBlock>(widget, "messageSender").Text == "Yeni bildirim" && bodyScroll.Visibility == Visibility.Collapsed
                     && Field<Image>(widget, "messageAppIcon").Source == null,
                     "Private notification mode hides sender and body without adding a notification outline");
                 Point bottomLeft = shell.TranslatePoint(new Point(), widget);
@@ -223,9 +226,11 @@ namespace Widgates
                 Capture(shell, Path.Combine(output, "notification-bottom-private.png"));
                 Capture(widget, Path.Combine(output, "notification-floating-bottom.png"));
                 messages.Hold(); Check(!messages.ClockRunning, "Native reading hover stops the notification clock");
-                messages.Release(); await Task.Delay(3300);
+                messages.Release(); await Task.Delay(messages.RemainingDuration + TimeSpan.FromMilliseconds(650));
                 Check(!messages.Active && !messages.ClockRunning && state.Expanded && state.Persistent,
-                    "Real dispatcher expiry restores the pinned player and leaves no idle notification timer");
+                    "Real dispatcher expiry restores the pinned player and leaves no idle notification timer"
+                    + " (active=" + messages.Active + ", running=" + messages.ClockRunning + ", held=" + messages.Held
+                    + ", expanded=" + state.Expanded + ", persistent=" + state.Persistent + ")");
                 await Task.Delay(2100); // Preserve the existing burst cooldown before the next scenario.
                 Call(widget, "PreviewNotification"); await Task.Delay(260);
                 Check(messages.Active, "The next suppression scenario starts with a visible message after cooldown");
@@ -239,34 +244,38 @@ namespace Widgates
                 Call(widget, "ClosePanel"); await Task.Delay(280);
                 Call(widget, "PreviewNotification"); await Task.Delay(100);
                 Point expanding = shell.TranslatePoint(new Point(shell.ActualWidth / 2, 0), widget);
-                Check(Math.Abs(expanding.X - widget.ActualWidth / 2) < 0.7 && shell.ActualWidth >= 179.5 && shell.ActualWidth <= 380.5
+                Check(Math.Abs(expanding.X - widget.ActualWidth / 2) < 0.7 && shell.ActualWidth >= 159.5 && shell.ActualWidth <= 306.5
                     && Field<Grid>(widget, "messageView").Visibility == Visibility.Visible,
                     "The content-sized notification stays centered with a bounded width even when it equals the compact width");
                 Capture(widget, Path.Combine(output, "notification-expansion.png"));
                 settings.NotificationContent = true;
                 messages.Hold();
+                messages.Current.AppId = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
                 messages.Current.Sender = "Ekran görüntüsü panoya kopyalandı";
                 messages.Current.Body = "Ekran görüntüleri klasörüne otomatik olarak kaydedildi.";
                 Call(widget, "UpdateState", false); widget.UpdateLayout();
                 var outline = shell.BorderThickness;
                 messageButton.Focus(); widget.UpdateLayout();
-                Check(shell.BorderThickness == outline && bodyScroll.ScrollableHeight == 0 && bodyScroll.VerticalOffset == 0
-                    && body.TranslatePoint(new Point(0, body.ActualHeight), shell).Y <= shell.ActualHeight,
-                    "Focusing a screenshot notification keeps the complete title and body visible with no scroll");
+                var screenshotHeading = new FormattedText(sender.Text, System.Globalization.CultureInfo.CurrentUICulture,
+                    sender.FlowDirection, new Typeface(sender.FontFamily, sender.FontStyle, sender.FontWeight, sender.FontStretch),
+                    sender.FontSize, sender.Foreground, VisualTreeHelper.GetDpi(sender).PixelsPerDip);
+                Check(shell.BorderThickness == outline && bodyScroll.Visibility == Visibility.Collapsed
+                    && sender.Text == "Ekran görüntüsü" && screenshotHeading.Width <= sender.ActualWidth && shell.ActualHeight <= 44,
+                    "Focusing a screenshot notification preserves its short single-line presentation");
                 Capture(widget, Path.Combine(output, "notification-short-focused.png"));
                 messages.Current.Sender = "İki satıra veya daha fazlasına uzayabilecek bir bildirim başlığı ile tam görünen son satır";
                 Call(widget, "UpdateState", true); widget.UpdateLayout();
-                Check(sender.ActualHeight > 18 && bodyScroll.ScrollableHeight == 0
+                Check(sender.ActualHeight <= 17.5 && sender.TextTrimming == TextTrimming.CharacterEllipsis && bodyScroll.ScrollableHeight == 0
                     && body.TranslatePoint(new Point(0, body.ActualHeight), shell).Y + 2 <= shell.ActualHeight
                     && bodyScroll.TranslatePoint(new Point(), shell).Y >= sender.TranslatePoint(new Point(0, sender.ActualHeight), shell).Y,
-                    "A wrapping message title and its body fit immediately with space below the last line");
+                    "A long notification heading stays on one line above the body");
                 Capture(widget, Path.Combine(output, "notification-wrapped-title.png"));
                 double shortHeight = shell.ActualHeight;
                 messages.Current.Body = string.Join(" ", Enumerable.Repeat("Genişletilmiş bildirim gövdesi", 200));
                 Call(widget, "UpdateState", false); widget.UpdateLayout();
                 double titleTop = sender.TranslatePoint(new Point(), shell).Y;
                 bodyScroll.ScrollToBottom(); widget.UpdateLayout();
-                Check(shell.ActualHeight > shortHeight && shell.ActualHeight <= 320.5 && bodyScroll.VerticalOffset > 0
+                Check(shell.ActualHeight >= shortHeight && shell.ActualHeight <= 69 && bodyScroll.VerticalOffset > 0
                     && Math.Abs(sender.TranslatePoint(new Point(), shell).Y - titleTop) < 0.5,
                     "An oversized notification stops expanding at its height limit and scrolls only below the fixed title");
                 Capture(widget, Path.Combine(output, "notification-long-fixed-title.png"));
@@ -306,14 +315,6 @@ namespace Widgates
         private static IEnumerable<DependencyObject> Children(DependencyObject root)
         {
             foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()) { yield return child; foreach (var nested in Children(child)) yield return nested; }
-        }
-        private static IEnumerable<DependencyObject> VisualChildren(DependencyObject root)
-        {
-            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
-            {
-                var child = VisualTreeHelper.GetChild(root, index); yield return child;
-                foreach (var nested in VisualChildren(child)) yield return nested;
-            }
         }
         private static void Check(bool value, string name) { if (!value) throw new InvalidOperationException(name); Console.WriteLine("PASS " + name); }
     }

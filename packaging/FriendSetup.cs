@@ -8,7 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-internal static class FriendSetup
+internal static class MorfSetup
 {
     private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
     private static TextBlock status;
@@ -69,7 +69,7 @@ internal static class FriendSetup
         var intro = Label("ZIP'i bir klasöre çıkarın. Morf açıksa önce uygulamanın Çıkış menüsünü kullanın. Mevcut ayarlarınız güncellemede korunur.", 13);
         intro.Margin = new Thickness(0, 22, 0, 18); body.Children.Add(intro);
         body.Children.Add(Action("1. Sertifikayı aç", "Morf.cer"));
-        var certificate = Label("İlk kurulumda: Sertifikayı Yükle → Yerel Makine → Güvenilen Kişiler. Bu yerel test imzasıdır; Windows yönetici onayı isteyebilir. Zaten güvenilen bir güncellemede bu adımı geçebilirsiniz.", 12);
+        var certificate = Label("İlk kurulumda Sertifikayı Yükle → Yerel Makine → Güvenilen Kişiler adımlarını izleyin. Morf’un kendinden imzalı sertifikasına daha önce güven verdiyseniz doğrudan güncellemeye geçin.", 12);
         certificate.Margin = new Thickness(0, 8, 0, 18); body.Children.Add(certificate);
         body.Children.Add(Action("2. Morf’u yükle / güncelle", SetupPayload.Package));
         var install = Label("Windows’un kurulum penceresinde Yükle / Güncelle’yi seçin. Ardından Morf’u Başlat menüsünden açın. Bildirimler için Morf ayarlarından Windows iznini verin.", 12);

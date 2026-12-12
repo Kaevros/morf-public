@@ -22,6 +22,16 @@ namespace Widgates
             return !content || string.IsNullOrWhiteSpace(Sender) ? "Yeni bildirim" : Sender;
         }
         internal string DisplayBody(bool content) { return !content ? "İçerik gizli" : Body ?? ""; }
+        internal bool IsScreenshotCapture
+        {
+            get
+            {
+                return string.Equals(AppId, "Microsoft.ScreenSketch_8wekyb3d8bbwe!App", StringComparison.OrdinalIgnoreCase)
+                    && ((Sender ?? "").StartsWith("Ekran görüntüsü panoya kopyalandı", StringComparison.OrdinalIgnoreCase)
+                        || (Sender ?? "").StartsWith("Screenshot copied", StringComparison.OrdinalIgnoreCase)
+                        || (Sender ?? "").StartsWith("Snip copied", StringComparison.OrdinalIgnoreCase));
+            }
+        }
         internal static bool IsWhatsApp(string id)
         {
             if (string.IsNullOrEmpty(id)) return false;
