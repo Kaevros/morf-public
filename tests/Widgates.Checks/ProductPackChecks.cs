@@ -135,6 +135,8 @@ namespace Widgates
             try
             {
                 dialog.Show(); dialog.SelectPage(6); dialog.UpdateLayout();
+                var notificationRules = Descendants(dialog).OfType<Expander>().Single(x => Equals(x.Header, "Uygulama tercihleri"));
+                notificationRules.IsExpanded = true; dialog.UpdateLayout();
                 var source = Descendants(dialog).OfType<ComboBox>().Single(x => AutomationProperties.GetName(x) == "Bildirim uygulaması");
                 var mode = Descendants(dialog).OfType<ComboBox>().Single(x => AutomationProperties.GetName(x) == "Uygulama tercihi");
                 source.SelectedIndex = 0; mode.SelectedIndex = 2;
