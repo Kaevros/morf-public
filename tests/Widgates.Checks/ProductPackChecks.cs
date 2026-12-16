@@ -217,10 +217,24 @@ namespace Widgates
                     "The real default leads the list and the Steam microphone feed is excluded");
                 var toggle = Descendants(page).OfType<CheckBox>().Single();
                 var back = Descendants(page).OfType<Button>().Single(x => AutomationProperties.GetName(x) == "Oynatıcıya dön");
+                var singleChoice = Descendants(page).OfType<Button>().Single(x => AutomationProperties.GetName(x) == speaker.Name && x.IsVisible);
                 Check(toggle.IsChecked == false && toggle.IsEnabled && mirror.Completion.IsCompleted &&
-                    Descendants(page).OfType<Button>().Where(x => x.IsVisible).SequenceEqual(new[] { back }) &&
-                    !Descendants(page).OfType<Slider>().Any(x => x.IsVisible),
-                    "Single-output mode changes no volume, starts no capture and shows no device selection marks or Windows link");
+                    Descendants(page).OfType<Button>().Where(x => x.IsVisible).SequenceEqual(new[] { back, singleChoice }) &&
+                    !Descendants(page).OfType<Slider>().Any(x => x.IsVisible) &&
+                    !Descendants(page).OfType<TextBlock>().Any(x => x.IsVisible && x.Text == "●"),
+                    "Single-output mode offers Windows sound settings without starting capture or showing multi-output marks");
+
+                string openedSettings = null;
+                var directPage = new AudioOutputPage(mirror, () => { }, () => { }, uri => { openedSettings = uri; return true; });
+                try
+                {
+                    setDevices.Invoke(directPage, new object[] { new[] { speaker, headset } });
+                    var directTarget = Descendants(directPage).OfType<Button>().Single(x => AutomationProperties.GetName(x) == speaker.Name && x.Visibility == Visibility.Visible);
+                    directTarget.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Check(openedSettings == "ms-settings:sound" && mirror.Completion.IsCompleted,
+                        "Clicking a non-default output in single-output mode opens the documented Windows sound page");
+                }
+                finally { directPage.Dispose(); }
 
                 typeof(ToggleButton).GetMethod("OnClick", Private).Invoke(toggle, null);
                 widget.UpdateLayout();

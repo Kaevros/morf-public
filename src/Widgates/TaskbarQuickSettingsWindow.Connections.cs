@@ -361,8 +361,8 @@ namespace Widgates
                 properties, DeviceInformationKind.AssociationEndpoint), 8000, cancellation)));
             if (!CurrentDetails(revision)) return;
 
-            var pairedDevices = GroupBluetoothDevices(pairedGroups.SelectMany(group => group));
-            RenderPairedBluetooth(pairedDevices);
+            var pairedEntries = TaskbarBluetooth.GroupPaired(pairedGroups.SelectMany(group => group));
+            RenderPairedBluetooth(pairedEntries, revision);
 
             var unpairedFilters = new[] { BluetoothDevice.GetDeviceSelectorFromPairingState(false), BluetoothLEDevice.GetDeviceSelectorFromPairingState(false) };
             DeviceInformation[] nearbyDevices = new DeviceInformation[0];
@@ -371,12 +371,15 @@ namespace Widgates
                 var nearbyGroups = await Task.WhenAll(unpairedFilters.Select(filter => Complete(DeviceInformation.FindAllAsync(filter,
                     properties, DeviceInformationKind.AssociationEndpoint), 10000, cancellation)));
                 if (!CurrentDetails(revision)) return;
-                var pairedKeys = new HashSet<string>(pairedDevices.Select(BluetoothGroupKey), StringComparer.OrdinalIgnoreCase);
+                var pairedKeys = new HashSet<string>(pairedEntries.SelectMany(entry => entry.Endpoints).Select(BluetoothGroupKey), StringComparer.OrdinalIgnoreCase);
+                var pairedNames = new HashSet<string>(pairedEntries.Select(entry => entry.Name), StringComparer.CurrentCultureIgnoreCase);
                 nearbyDevices = GroupBluetoothDevices(nearbyGroups.SelectMany(group => group))
-                    .Where(device => device.Pairing.CanPair && !pairedKeys.Contains(BluetoothGroupKey(device))).ToArray();
+                    .Where(device => device.Pairing.CanPair
+                        && !pairedKeys.Contains(BluetoothGroupKey(device))
+                        && !pairedNames.Contains(SafeDeviceName(device.Name))).ToArray();
             }
             catch (TimeoutException) { }
-            if (!CurrentDetails(revision)) return;
+            if (!CurrentDetails(revision) || deviceAction) return;
             if (nearbyDevices.Length > 0) AddDeviceSection("Yakındaki cihazlar");
             foreach (var device in nearbyDevices)
             {
@@ -386,27 +389,127 @@ namespace Widgates
                     {
                         var result = await Complete(captured.Pairing.PairAsync(), 60000);
                         return result.Status == DevicePairingResultStatus.Paired || result.Status == DevicePairingResultStatus.AlreadyPaired;
-                    }, ReadBluetoothAsync), Glyph("\uE702", 14));
+                    }, ReadBluetoothAsync), Glyph(TaskbarBluetooth.DeviceGlyph(device.Name), 14));
                 deviceRows.Children.Add(button);
             }
             detailStatus.Text = deviceRows.Children.Count == 0 ? "Bluetooth cihazı bulunamadı." : "";
         }
 
-        private void RenderPairedBluetooth(DeviceInformation[] paired)
+        private void RenderPairedBluetooth(TaskbarBluetooth.DeviceEntry[] paired, int revision)
         {
             detailStatus.Text = "Yakındaki cihazlar aranıyor…";
             if (paired.Length > 0) AddDeviceSection("Eşleştirilmiş cihazlar");
-            foreach (var device in paired)
+            foreach (var entry in paired)
             {
-                // Paired rows report state only. Pairing actions always keep their individual endpoint.
-                bool connected = IsConnectedDevice(device);
-                string name = SafeDeviceName(device.Name);
-                var row = new Border { Child = DeviceInfo(name, connected ? "Bağlı" : "", Glyph("\uE702", 14)),
-                    Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(1, 0, 1, 3), Focusable = true,
-                    Background = connected ? ThemePalette.AccentDark : System.Windows.Media.Brushes.Transparent, CornerRadius = new CornerRadius(8) };
-                AutomationProperties.SetName(row, name + (connected ? ", Bağlı" : ", Eşleştirilmiş"));
-                deviceRows.Children.Add(row);
+                var captured = entry;
+                string name = entry.Name;
+                string glyph = TaskbarBluetooth.DeviceGlyph(name);
+                if (entry.Connected)
+                {
+                    TextBlock statusLabel;
+                    var line = DeviceInfo(name, "Bağlı", Glyph(glyph, 14), out statusLabel);
+                    var disconnect = QuickButton("Kes", async () => await ChangeBluetoothConnectionAsync(captured, false, statusLabel, revision), navigation: true);
+                    AutomationProperties.SetName(disconnect, name + " bağlantısını kes");
+                    disconnect.Padding = new Thickness(8, 3, 8, 3);
+                    disconnect.Margin = new Thickness(6, 0, 0, 0);
+                    DockPanel.SetDock(disconnect, Dock.Right);
+                    line.Children.Insert(0, disconnect);
+                    var row = new Border
+                    {
+                        Child = line,
+                        Padding = new Thickness(8, 4, 8, 4),
+                        Margin = new Thickness(1, 0, 1, 3),
+                        Focusable = true,
+                        Background = ThemePalette.AccentDark,
+                        CornerRadius = new CornerRadius(8)
+                    };
+                    row.SetResourceReference(FocusVisualStyleProperty, "RoundedFocusVisual");
+                    AutomationProperties.SetName(row, name + ", Bağlı");
+                    AddBluetoothDeviceMenu(row, true, () => ChangeBluetoothConnectionAsync(captured, false, statusLabel, revision));
+                    deviceRows.Children.Add(row);
+                }
+                else
+                {
+                    TextBlock statusLabel;
+                    var line = DeviceInfo(name, "Bağlan", Glyph(glyph, 14), out statusLabel);
+                    var button = QuickButton(name, async () => await ChangeBluetoothConnectionAsync(captured, true, statusLabel, revision), navigation: true);
+                    button.Content = line;
+                    button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                    button.Margin = new Thickness(1, 0, 1, 3);
+                    button.Padding = new Thickness(8, 4, 8, 4);
+                    AutomationProperties.SetName(button, name + ", Bağlan");
+                    AddBluetoothDeviceMenu(button, false, () => ChangeBluetoothConnectionAsync(captured, true, statusLabel, revision));
+                    deviceRows.Children.Add(button);
+                }
             }
+        }
+
+        private void AddBluetoothDeviceMenu(FrameworkElement target, bool connected, Func<Task> action)
+        {
+            var menu = new ContextMenu();
+            PopupTheme.ApplyMenu(menu);
+            menu.Opened += (_, __) => activeMenu = menu;
+            menu.Closed += (_, __) =>
+            {
+                if (activeMenu == menu) activeMenu = null;
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(DismissAfterDeactivation));
+            };
+            var toggleItem = new MenuItem { Header = connected ? "Bağlantıyı kes" : "Bağlan" };
+            toggleItem.Click += async (_, __) => await action();
+            menu.Items.Add(toggleItem);
+            menu.Items.Add(SettingsMenuItem("Windows Bluetooth Ayarları", BluetoothSettings));
+            target.ContextMenu = menu;
+        }
+
+        private async Task ChangeBluetoothConnectionAsync(TaskbarBluetooth.DeviceEntry entry, bool connect, TextBlock statusLabel, int revision)
+        {
+            if (deviceAction || !CurrentDetails(revision)) return;
+            if (detailRead != null) detailRead.Cancel();
+            int actionId = ++deviceActionRevision;
+            deviceAction = true;
+            deviceRows.IsEnabled = false;
+            string previousLabel = statusLabel == null ? "" : statusLabel.Text;
+            if (statusLabel != null) statusLabel.Text = connect ? "Bağlanıyor…" : "Kesiliyor…";
+            detailStatus.Text = connect ? entry.Name + " bağlanıyor…" : entry.Name + " bağlantısı kesiliyor…";
+            TaskbarBluetooth.ActionResult result = null;
+            try
+            {
+                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+                    result = connect
+                        ? await TaskbarBluetooth.ConnectAsync(entry, cts.Token)
+                        : await TaskbarBluetooth.DisconnectAsync(entry, cts.Token);
+            }
+            catch (Exception)
+            {
+                result = new TaskbarBluetooth.ActionResult
+                {
+                    Succeeded = false,
+                    Message = connect ? entry.Name + " bağlanamadı." : entry.Name + " bağlantısı kesilemedi."
+                };
+            }
+            finally
+            {
+                if (deviceActionRevision == actionId)
+                {
+                    deviceAction = false;
+                    DismissAfterDeactivation();
+                }
+            }
+            if (!CurrentDetails(revision)) return;
+            deviceRows.IsEnabled = true;
+            if (result != null && result.Succeeded)
+            {
+                var reload = RefreshDetailsAsync(ReadBluetoothAsync);
+                int refreshed = detailRevision;
+                await reload;
+                if (!CurrentDetails(refreshed)) return;
+                if (string.IsNullOrEmpty(detailStatus.Text)) detailStatus.Text = result.Message;
+                return;
+            }
+            if (statusLabel != null) statusLabel.Text = previousLabel;
+            detailStatus.Text = result != null && !string.IsNullOrEmpty(result.Message)
+                ? result.Message
+                : (connect ? entry.Name + " bağlanamadı." : entry.Name + " bağlantısı kesilemedi.");
         }
 
         private void AddDeviceSection(string title)
@@ -537,18 +640,30 @@ namespace Widgates
             foreach (var output in outputs)
             {
                 string displayName = SafeDeviceName(output.Name);
-                var row = new Border
+                if (output.Default)
                 {
-                    Child = DeviceInfo(displayName, output.Default ? "Varsayılan" : "", Glyph("\uE767", 14)),
-                    Background = output.Default ? ThemePalette.AccentDark : System.Windows.Media.Brushes.Transparent,
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(8, 4, 8, 4),
-                    Margin = new Thickness(1, 0, 1, 3),
-                    Focusable = true
-                };
-                row.SetResourceReference(FocusVisualStyleProperty, "RoundedFocusVisual");
-                AutomationProperties.SetName(row, displayName + (output.Default ? ", Varsayılan" : ""));
-                deviceRows.Children.Add(row);
+                    var row = new Border
+                    {
+                        Child = DeviceInfo(displayName, "Varsayılan", Glyph("\uE767", 14)),
+                        Background = ThemePalette.AccentDark,
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(8, 4, 8, 4),
+                        Margin = new Thickness(1, 0, 1, 3),
+                        Focusable = true
+                    };
+                    row.SetResourceReference(FocusVisualStyleProperty, "RoundedFocusVisual");
+                    AutomationProperties.SetName(row, displayName + ", Varsayılan");
+                    deviceRows.Children.Add(row);
+                }
+                else
+                {
+                    deviceRows.Children.Add(DeviceButton(displayName, "Ses ayarlarında seç", () =>
+                    {
+                        if (TaskbarWindows.Launch("ms-settings:sound")) Dismiss();
+                        else detailStatus.Text = "Windows Ses ayarları açılamadı.";
+                        return Task.CompletedTask;
+                    }, Glyph("\uE767", 14)));
+                }
             }
             if (openMixer == null) return;
             deviceRows.Children.Add(DeviceButton("Morf Ses Karıştırıcısı", "", () =>
@@ -680,7 +795,14 @@ namespace Widgates
 
         private static DockPanel DeviceInfo(string name, string state, FrameworkElement icon)
         {
+            TextBlock statusLabel;
+            return DeviceInfo(name, state, icon, out statusLabel);
+        }
+
+        private static DockPanel DeviceInfo(string name, string state, FrameworkElement icon, out TextBlock statusLabel)
+        {
             var line = new DockPanel { MinHeight = 23 };
+            statusLabel = null;
             if (icon != null)
             {
                 var leading = new Border { Width = 24, Margin = new Thickness(0, 0, 4, 0),
@@ -690,10 +812,10 @@ namespace Widgates
             }
             if (state.Length > 0)
             {
-                var status = new TextBlock { Text = state, Foreground = ThemePalette.Muted, FontSize = 11,
+                statusLabel = new TextBlock { Text = state, Foreground = ThemePalette.Muted, FontSize = 11,
                     VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
-                DockPanel.SetDock(status, Dock.Right);
-                line.Children.Add(status);
+                DockPanel.SetDock(statusLabel, Dock.Right);
+                line.Children.Add(statusLabel);
             }
             line.Children.Add(new TextBlock { Text = name, Foreground = ThemePalette.Text, FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });

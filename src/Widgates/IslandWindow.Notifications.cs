@@ -14,10 +14,10 @@ namespace Widgates
 {
     internal sealed partial class IslandWindow
     {
-        private const double NotificationIconSize = 26;
+        private const double NotificationIconSize = 22;
         private const double NotificationIconGap = 8;
-        private const double NotificationTitleLineHeight = 17;
-        private const double NotificationBodyLineHeight = 16;
+        private const double NotificationTitleLineHeight = 16;
+        private const double NotificationBodyLineHeight = 15;
         private AppNotificationListener appNotifications;
         private NotificationBannerRouting bannerRouting;
         private bool routingMasterPreference;
@@ -45,6 +45,8 @@ namespace Widgates
         private Grid messageTrackMark;
         private Image messageTrackArtwork;
         private FrameworkElement messageTrackGlyph;
+        private StackPanel messageTrackWave;
+        private Border[] messageTrackBars;
         private bool messageShowsTrackPreview;
         private Point? notificationDragStart;
         private string notificationDragKey;
@@ -74,12 +76,15 @@ namespace Widgates
                 if (!messages.Active && !pinned && !IsPointerOverIsland) collapse.Start();
             };
             messageView = new Grid { Visibility = Visibility.Collapsed, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5) };
-            var content = new Grid(); content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); content.ColumnDefinitions.Add(new ColumnDefinition());
+            var content = new Grid();
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             content.RenderTransform = notificationTranslation;
             messageIcon = new Grid { Width = NotificationIconSize, Height = NotificationIconSize, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, NotificationIconGap, 0) };
-            messageIconFallback = SourceIcon(null, "M 4 11 L 4 6 A 4 4 0 0 1 12 6 L 12 11 L 14 13 L 2 13 Z M 6 15 L 10 15", 18);
+            messageIconFallback = SourceIcon(null, "M 4 11 L 4 6 A 4 4 0 0 1 12 6 L 12 11 L 14 13 L 2 13 Z M 6 15 L 10 15", 16);
             messageAppIcon = new Image { Width = NotificationIconSize, Height = NotificationIconSize, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
-            RenderOptions.SetBitmapScalingMode(messageAppIcon, BitmapScalingMode.HighQuality); RoundImage(messageAppIcon, 8);
+            RenderOptions.SetBitmapScalingMode(messageAppIcon, BitmapScalingMode.HighQuality); RoundImage(messageAppIcon, 7);
             messageIcon.Children.Add(messageIconFallback); messageIcon.Children.Add(messageAppIcon); content.Children.Add(messageIcon);
             messageTrackMark = CreateTrackPreviewArtwork(out messageTrackArtwork, out messageTrackGlyph);
             messageTrackMark.Visibility = Visibility.Collapsed;
@@ -90,7 +95,7 @@ namespace Widgates
             messageSender = Label("", TrackPreviewFontSize, ThemePalette.Text, true);
             messageSender.LineHeight = NotificationTitleLineHeight;
             messageSender.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-            messageSender.Margin = new Thickness(0, 0, 20, 0);
+            messageSender.Margin = new Thickness(0, 0, 14, 0);
             messageBody = Label("", 11, Muted); messageBody.TextWrapping = TextWrapping.Wrap; messageBody.TextTrimming = TextTrimming.None;
             messageBody.LineHeight = NotificationBodyLineHeight;
             messageBody.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -98,11 +103,15 @@ namespace Widgates
             messageSender.SetBinding(TextBlock.ForegroundProperty, new Binding("Color") { Source = ThemePalette.Text, Converter = NotificationTextBrush.Instance });
             messageBody.SetBinding(TextBlock.ForegroundProperty, new Binding("Color") { Source = Muted, Converter = NotificationTextBrush.Instance });
             labels.Children.Add(messageSender);
-            messageScroll = new ScrollViewer { Content = messageBody, Margin = new Thickness(0, 2, 0, 0),
+            messageScroll = new ScrollViewer { Content = messageBody, Margin = new Thickness(0, 1, 0, 0),
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             AutomationProperties.SetName(messageScroll, "Bildirim içeriği");
             Grid.SetRow(messageScroll, 1); labels.Children.Add(messageScroll);
             Grid.SetColumn(labels, 1); content.Children.Add(labels);
+            messageTrackWave = CreateTrackPreviewWave(out messageTrackBars);
+            messageTrackWave.Visibility = Visibility.Collapsed;
+            Grid.SetColumn(messageTrackWave, 2);
+            content.Children.Add(messageTrackWave);
             // A single interactive surface: no nested button background, hover card or tooltip.
             messageOpen = new Button { Content = content, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
                 Padding = new Thickness(10, 7, 10, 8), Cursor = System.Windows.Input.Cursors.Hand,
@@ -141,12 +150,12 @@ namespace Widgates
             messageView.Children.Add(messageOpen);
 
             var dismissGlyph = TransportIcon("M 4 4 L 12 12 M 12 4 L 4 12");
-            dismissGlyph.Width = dismissGlyph.Height = 9;
+            dismissGlyph.Width = dismissGlyph.Height = 8;
             messageDismiss = CreateCustomButton(dismissGlyph, () => { if (messages.Active) messages.Expire(); },
-                "Bildirimi kapat", "Bildirimi kapat", 22, 22, subtle: true);
+                "Bildirimi kapat", "Bildirimi kapat", 20, 20, subtle: true);
             messageDismiss.HorizontalAlignment = HorizontalAlignment.Right;
             messageDismiss.VerticalAlignment = VerticalAlignment.Top;
-            messageDismiss.Margin = new Thickness(0, 3, 4, 0);
+            messageDismiss.Margin = new Thickness(0, 2, 3, 0);
             messageDismiss.Opacity = 0;
             messageDismiss.IsHitTestVisible = false;
             messageDismiss.IsKeyboardFocusWithinChanged += (_, __) => UpdateNotificationDismissVisibility();
@@ -157,10 +166,10 @@ namespace Widgates
             messageProgressScale = new ScaleTransform(1, 1);
             messageProgressFill = new Border
             {
-                Height = 2,
-                CornerRadius = new CornerRadius(1),
+                Height = 1.5,
+                CornerRadius = new CornerRadius(0.75),
                 Background = Accent,
-                Opacity = 0.52,
+                Opacity = 0.36,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Margin = new Thickness(18, 0, 18, 2),
@@ -248,20 +257,42 @@ namespace Widgates
             messageShowsTrackPreview = mediaContent;
             messageIcon.Visibility = mediaContent ? Visibility.Collapsed : Visibility.Visible;
             messageTrackMark.Visibility = mediaContent ? Visibility.Visible : Visibility.Collapsed;
+            messageTrackWave.Visibility = mediaContent ? Visibility.Visible : Visibility.Collapsed;
             UpdateTrackPreviewArtwork(messageTrackArtwork, messageTrackGlyph, mediaContent);
-            messageOpen.Padding = mediaContent ? new Thickness(9, 0, 14, 0) : new Thickness(10, 7, 10, 8);
-            messageSender.Margin = mediaContent ? new Thickness(0) : new Thickness(0, 0, 18, 0);
+            messageOpen.Padding = mediaContent ? new Thickness(9, 0, 11, 0) : new Thickness(10, 6, 10, 6);
+            messageSender.Margin = mediaContent ? new Thickness(0) : new Thickness(0, 0, 14, 0);
             if (mediaContent)
             {
+                string artist = TrackPreviewArtistText();
                 messageSender.Text = TrackPreviewText(media.Title);
-                messageBody.Text = "";
+                messageSender.FontSize = artist.Length > 0 ? 11.5 : 12.5;
+                messageSender.LineHeight = 14;
+                messageBody.Text = artist;
+                messageBody.FontSize = 10;
+                messageBody.LineHeight = 12;
+                messageBody.TextWrapping = TextWrapping.NoWrap;
+                messageBody.TextTrimming = TextTrimming.CharacterEllipsis;
+                messageScroll.Margin = new Thickness(0);
+                messageScroll.MaxHeight = 12;
+                messageScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+                UpdateEqualizerColor();
+            }
+            else
+            {
+                messageSender.FontSize = 12;
+                messageSender.LineHeight = NotificationTitleLineHeight;
+                messageBody.FontSize = 11;
+                messageBody.LineHeight = NotificationBodyLineHeight;
+                messageBody.TextWrapping = TextWrapping.Wrap;
+                messageBody.TextTrimming = TextTrimming.None;
+                messageScroll.Margin = new Thickness(0, 1, 0, 0);
             }
             if (!mediaContent && !string.IsNullOrEmpty(notificationActionNotice)) messageBody.Text = notificationActionNotice;
             messageScroll.Visibility = string.IsNullOrWhiteSpace(messageBody.Text) ? Visibility.Collapsed : Visibility.Visible;
             AutomationProperties.SetName(messageOpen, messages.Current.Sample ? "Örnek bildirimi kapat" : appName + " · " + messageSender.Text);
             AutomationProperties.SetHelpText(messageOpen, messageBody.Text + (AppMessage.IsWhatsApp(messages.Current.AppId)
                 ? "\nWhatsApp'ı açar; sohbet uygulama içinden seçilir." : ""));
-            Task iconUpdate = UpdateNotificationIconAsync(messages.Current.AppId, showContent && !mediaContent);
+            Task iconUpdate = UpdateNotificationIconAsync(messages.Current, showContent && !mediaContent);
             messageOpen.IsHitTestVisible = true;
             messageView.Visibility = Visibility.Visible; messageView.IsHitTestVisible = true;
             UpdateNotificationDismissVisibility();
@@ -331,25 +362,29 @@ namespace Widgates
                     messageBody.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                     contentWidth = Math.Max(contentWidth, messageBody.DesiredSize.Width);
                 }
-                // Leave room for the shell outline and text rounding at fractional display scales.
-                double horizontalInsets = messageOpen.Padding.Left + messageOpen.Padding.Right + NotificationIconSize + NotificationIconGap + 10;
-                width = Math.Min(Math.Min(available.Width, HostWidth), Math.Max(160, Math.Min(306, Math.Ceiling(contentWidth + horizontalInsets))));
+                // Leave room for the shell outline, dismiss clearance and text rounding at fractional display scales.
+                double horizontalInsets = messageOpen.Padding.Left + messageOpen.Padding.Right + NotificationIconSize + NotificationIconGap + 14 + 8;
+                width = Math.Min(Math.Min(available.Width, HostWidth), Math.Max(160, Math.Min(288, Math.Ceiling(contentWidth + horizontalInsets))));
                 gap = Math.Min(8, Math.Max(0, available.Height - 64));
                 double maxHeight = Math.Max(1, available.Height - gap);
                 height = Math.Min(maxHeight, MeasureNotificationHeight(Math.Max(1, width - 2), Math.Max(1, maxHeight - 2)) + 2);
             }
             SetNotificationInset(dockEdge == DockEdge.Top ? new Thickness(0, gap, 0, 0) : new Thickness(0, 0, 0, gap), motion);
             bool liquidBanner = settings.Style == SurfaceStyle.LiquidGlass && !SystemParameters.HighContrast;
+            bool attachedTrackCapsule = messageShowsTrackPreview && !FloatingMode;
             shell.Background = material.Background;
             shell.BorderBrush = messageShowsTrackPreview && !messageOpen.IsKeyboardFocusWithin ? material.Edge : NotificationOutline;
             shell.Opacity = 1;
-            shell.CornerRadius = new CornerRadius(Math.Min(22, height / 2));
+            shell.CornerRadius = attachedTrackCapsule ? DockLayout.Corners(dockEdge, 18) : new CornerRadius(Math.Min(20, height / 2));
             var bannerInset = InsetCornerRadius(shell.CornerRadius, 1);
             bevel.CornerRadius = bannerInset; sheen.CornerRadius = bannerInset;
-            shell.BorderThickness = new Thickness(messageShowsTrackPreview && settings.Style == SurfaceStyle.Solid
-                && !SystemParameters.HighContrast && !messageOpen.IsKeyboardFocusWithin ? 0 : 1);
+            shell.BorderThickness = attachedTrackCapsule && !messageOpen.IsKeyboardFocusWithin
+                ? DockLayout.Outline(dockEdge)
+                : new Thickness(messageShowsTrackPreview && settings.Style == SurfaceStyle.Solid
+                    && !SystemParameters.HighContrast && !messageOpen.IsKeyboardFocusWithin ? 0 : 1);
             bevel.BorderBrush = liquidBanner ? material.BevelGlow : Brushes.Transparent;
-            bevel.BorderThickness = new Thickness(liquidBanner ? 3.5 : 0);
+            bevel.BorderThickness = !liquidBanner ? new Thickness(0)
+                : (attachedTrackCapsule ? new Thickness(3.5, dockEdge == DockEdge.Top ? 0 : 3.5, 3.5, dockEdge == DockEdge.Bottom ? 0 : 3.5) : new Thickness(3.5));
             bevel.Visibility = liquidBanner ? Visibility.Visible : Visibility.Collapsed;
             sheen.Background = liquidBanner || messageShowsTrackPreview ? material.Highlight : Brushes.Transparent;
             sheen.BorderBrush = liquidBanner ? material.InnerRim : Brushes.Transparent;
@@ -443,6 +478,7 @@ namespace Widgates
             notificationIconRevision++;
             messageSender.Text = messageBody.Text = "";
             messageTrackMark.Visibility = Visibility.Collapsed;
+            messageTrackWave.Visibility = Visibility.Collapsed;
             UpdateTrackPreviewArtwork(messageTrackArtwork, messageTrackGlyph, false);
             UpdateNotificationDismissVisibility();
             AutomationProperties.SetHelpText(messageOpen, "");
@@ -507,9 +543,9 @@ namespace Widgates
             }
             finally { openingMessage = false; if (!closed && messages.Active && !IsPointerOverIsland) { messages.Release(); ResumeNotificationProgress(); } }
         }
-        private async Task UpdateNotificationIconAsync(string appId, bool showContent)
+        private async Task UpdateNotificationIconAsync(AppMessage message, bool showContent)
         {
-            appId = appId ?? "";
+            string appId = message == null ? "" : (message.AppId ?? "");
             if (!showContent)
             {
                 notificationIconRevision++; renderedIconApp = null;
@@ -518,13 +554,14 @@ namespace Widgates
                 messageIconFallback.Visibility = Visibility.Visible;
                 return;
             }
-            if (renderedIconApp == appId) return;
+            string cacheKey = appId + (message != null && message.DisplayInfo != null ? "|live" : "");
+            if (renderedIconApp == cacheKey) return;
             int revision = ++notificationIconRevision;
-            renderedIconApp = appId; messageAppIcon.Source = null; messageAppIcon.Visibility = Visibility.Collapsed; messageIconFallback.Visibility = Visibility.Visible;
+            renderedIconApp = cacheKey; messageAppIcon.Source = null; messageAppIcon.Visibility = Visibility.Collapsed; messageIconFallback.Visibility = Visibility.Visible;
             try
             {
-                var bitmap = await MediaAppIcon.GetAsync(appId);
-                if (closed || revision != notificationIconRevision || renderedIconApp != appId || !messages.Active || (messages.Current.AppId ?? "") != appId || bitmap == null) return;
+                var bitmap = message != null ? await MediaAppIcon.GetNotificationAsync(message) : await MediaAppIcon.GetAsync(appId);
+                if (closed || revision != notificationIconRevision || renderedIconApp != cacheKey || !messages.Active || (messages.Current.AppId ?? "") != appId || bitmap == null) return;
                 messageAppIcon.Source = bitmap; messageAppIcon.Visibility = Visibility.Visible; messageIconFallback.Visibility = Visibility.Collapsed;
             }
             catch { /* An unavailable app icon retains the static bell. */ }

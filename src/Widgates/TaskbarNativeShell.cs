@@ -81,12 +81,23 @@ namespace Widgates
                 if (tray != IntPtr.Zero)
                 {
                     placeCover();
-                    if (!wasVisible)
+                    // Windows 11's XAML taskbar InputSite can take 80-200ms to hydrate its UIA tree after reveal.
+                    int[] waits = wasVisible ? new[] { 0, 110 } : new[] { 70, 120, 180 };
+                    for (int attempt = 0; attempt < waits.Length && overflow == IntPtr.Zero; attempt++)
                     {
-                        await Task.Delay(50, cancellation);
-                        placeCover();
+                        if (waits[attempt] > 0)
+                        {
+                            await Task.Delay(waits[attempt], cancellation);
+                            placeCover();
+                        }
+                        overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
+                        if (overflow == IntPtr.Zero && attempt + 1 < waits.Length)
+                        {
+                            tray = revealTray();
+                            if (tray == IntPtr.Zero) break;
+                            placeCover();
+                        }
                     }
-                    overflow = await InvokeAndWaitForOverflowAsync(tray, placeCover, cancellation);
                 }
             }
             return overflow;

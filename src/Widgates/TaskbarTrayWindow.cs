@@ -25,9 +25,12 @@ namespace Widgates
         private bool handoffBounceRecovered;
         private bool nativeContextOpening;
         private IntPtr nativeMenuForeground;
-        private IntPtr nativeMenuHook;
-        private readonly WinEvent onNativeMenuForegroundChanged;
-        private bool keepOpenForNativeMenu;
+        private uint nativeMenuProcessId;
+        private DateTime nativeMenuOpenedAt;
+        private IntPtr nativeMenuHook, nativeMenuPopupHook;
+        private readonly WinEvent onNativeMenuEvent;
+        private bool keepOpenForNativeMenu, nativeMenuPopupActive;
+        private static readonly uint OwnProcessId = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         private const int TransparentInput = 0x20;
 
         internal bool RecentlyClosed { get { return (DateTime.UtcNow - closedAt).TotalMilliseconds < 200; } }
@@ -61,7 +64,7 @@ namespace Widgates
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), ClipToBounds = true, Child = root };
             Content = surface;
             backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
-            onNativeMenuForegroundChanged = OnNativeMenuForegroundChanged;
+            onNativeMenuEvent = OnNativeMenuEvent;
             Deactivated += (_, __) =>
             {
                 if (showing || nativeContextOpening || keepOpenForNativeMenu) return;
@@ -84,7 +87,11 @@ namespace Widgates
                 }
                 Dismiss();
             };
-            Activated += (_, __) => { if (!nativeContextOpening) StopNativeMenuWatch(); };
+            Activated += (_, __) =>
+            {
+                if (!nativeContextOpening && (!keepOpenForNativeMenu || (DateTime.UtcNow - nativeMenuOpenedAt).TotalMilliseconds > 250))
+                    StopNativeMenuWatch();
+            };
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; } };
             SizeChanged += (_, __) => { if (IsVisible && placement != null) { placement.Position(this, ActualHeight); backdrop.Refresh(true); } };
             ThemePalette.SurfaceChanged += OnSurfaceChanged;
@@ -200,35 +207,110 @@ namespace Widgates
             nativeContextOpening = false;
             if (!IsVisible) return;
             SetClickThrough(false);
-            if (IsActive) return;
             if (opened)
             {
-                // Leave the grid in place while the selected application's native menu owns focus.
+                // Always keep the grid open while the target app opens and displays its native context menu,
+                // even if the menu claims foreground slightly after this call returns.
                 keepOpenForNativeMenu = true;
-                nativeMenuForeground = TaskbarNativeShell.ForegroundWindow;
-                const uint foregroundChanged = 0x0003;
-                nativeMenuHook = SetWinEventHook(foregroundChanged, foregroundChanged, IntPtr.Zero, onNativeMenuForegroundChanged, 0, 0, 0);
+                nativeMenuPopupActive = false;
+                nativeMenuOpenedAt = DateTime.UtcNow;
+                IntPtr own = new WindowInteropHelper(this).Handle;
+                IntPtr current = TaskbarNativeShell.ForegroundWindow;
+                if (current != IntPtr.Zero && current != own && !TaskbarNativeShell.IsNativeShellHost(current))
+                {
+                    nativeMenuForeground = current;
+                    nativeMenuProcessId = ProcessIdOf(current);
+                }
+                else
+                {
+                    nativeMenuForeground = IntPtr.Zero;
+                    nativeMenuProcessId = 0;
+                }
+                const uint foregroundChanged = 0x0003, menuPopupStart = 0x0006, menuPopupEnd = 0x0007;
+                nativeMenuHook = SetWinEventHook(foregroundChanged, foregroundChanged, IntPtr.Zero, onNativeMenuEvent, 0, 0, 0);
+                nativeMenuPopupHook = SetWinEventHook(menuPopupStart, menuPopupEnd, IntPtr.Zero, onNativeMenuEvent, 0, 0, 0);
                 return;
             }
+            if (IsActive) return;
             IntPtr foreground = TaskbarNativeShell.ForegroundWindow;
             if (foreground == IntPtr.Zero || TaskbarNativeShell.IsNativeShellHost(foreground)) Activate();
         }
 
-        private void OnNativeMenuForegroundChanged(IntPtr hook, uint kind, IntPtr window, int objectId, int childId, uint thread, uint time)
+        private void OnNativeMenuEvent(IntPtr hook, uint kind, IntPtr window, int objectId, int childId, uint thread, uint time)
         {
-            if (hook != nativeMenuHook || !keepOpenForNativeMenu || window == IntPtr.Zero || window == nativeMenuForeground
-                || window != TaskbarNativeShell.ForegroundWindow) return;
-            if (window == new WindowInteropHelper(this).Handle) StopNativeMenuWatch();
-            else Dismiss();
+            if (!keepOpenForNativeMenu || (hook != nativeMenuHook && hook != nativeMenuPopupHook)) return;
+            if (kind == 0x0006)
+            {
+                nativeMenuPopupActive = true;
+                if (window != IntPtr.Zero)
+                {
+                    uint popupPid = ProcessIdOf(window);
+                    if (popupPid != 0 && popupPid != OwnProcessId)
+                    {
+                        nativeMenuProcessId = popupPid;
+                        nativeMenuForeground = window;
+                    }
+                }
+                return;
+            }
+            if (kind == 0x0007)
+            {
+                nativeMenuPopupActive = false;
+                return;
+            }
+            if (kind != 0x0003 || window == IntPtr.Zero || window != TaskbarNativeShell.ForegroundWindow) return;
+            IntPtr own = new WindowInteropHelper(this).Handle;
+            if (window == own)
+            {
+                if ((DateTime.UtcNow - nativeMenuOpenedAt).TotalMilliseconds > 250) StopNativeMenuWatch();
+                return;
+            }
+            if (TaskbarNativeShell.IsNativeShellHost(window)) return;
+            uint pid = ProcessIdOf(window);
+            if (nativeMenuPopupActive)
+            {
+                nativeMenuForeground = window;
+                if (pid != 0 && pid != OwnProcessId) nativeMenuProcessId = pid;
+                return;
+            }
+            if (window == nativeMenuForeground || (nativeMenuProcessId != 0 && pid == nativeMenuProcessId))
+            {
+                nativeMenuForeground = window;
+                return;
+            }
+            if ((DateTime.UtcNow - nativeMenuOpenedAt).TotalMilliseconds < 800
+                && (nativeMenuForeground == IntPtr.Zero || (window != handoffForeground && nativeMenuProcessId == 0)))
+            {
+                nativeMenuForeground = window;
+                nativeMenuProcessId = pid;
+                return;
+            }
+            Dismiss();
+        }
+
+        private static uint ProcessIdOf(IntPtr window)
+        {
+            if (window == IntPtr.Zero) return 0;
+            uint pid;
+            return GetWindowThreadProcessId(window, out pid) != 0 ? pid : 0;
         }
 
         private void StopNativeMenuWatch()
         {
             keepOpenForNativeMenu = false;
+            nativeMenuPopupActive = false;
             nativeMenuForeground = IntPtr.Zero;
-            if (nativeMenuHook == IntPtr.Zero) return;
-            UnhookWinEvent(nativeMenuHook);
-            nativeMenuHook = IntPtr.Zero;
+            nativeMenuProcessId = 0;
+            if (nativeMenuHook != IntPtr.Zero)
+            {
+                UnhookWinEvent(nativeMenuHook);
+                nativeMenuHook = IntPtr.Zero;
+            }
+            if (nativeMenuPopupHook != IntPtr.Zero)
+            {
+                UnhookWinEvent(nativeMenuPopupHook);
+                nativeMenuPopupHook = IntPtr.Zero;
+            }
         }
 
         private void SetClickThrough(bool enable)
@@ -266,5 +348,8 @@ namespace Widgates
         private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEvent callback, uint process, uint thread, uint flags);
         [DllImport("user32.dll")]
         private static extern bool UnhookWinEvent(IntPtr hook);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     }
 }

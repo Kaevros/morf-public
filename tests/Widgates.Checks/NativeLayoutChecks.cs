@@ -19,7 +19,7 @@ namespace Widgates
 
         internal static async Task RunAsync(string output)
         {
-            var settings = new WidgetSettings { HideWhenIdle = false, HideInFullscreen = false, HideInGames = false, AutoPauseOthers = false };
+            var settings = new WidgetSettings { HideWhenIdle = false, HideInFullscreen = false, HideInGames = false, AutoPauseOthers = false, RespectQuietState = false };
             var widget = new IslandWindow(settings);
             try
             {
@@ -160,8 +160,10 @@ namespace Widgates
                 var peek = (TrackPeek)typeof(IslandWindow).GetField("peek", Private).GetValue(widget);
                 var shell = (Border)typeof(IslandWindow).GetField("shell", Private).GetValue(widget);
                 var title = (TextBlock)typeof(IslandWindow).GetField("trackPreviewTitle", Private).GetValue(widget);
+                var artist = (TextBlock)typeof(IslandWindow).GetField("trackPreviewArtist", Private).GetValue(widget);
                 var previewArtwork = (Image)typeof(IslandWindow).GetField("trackPreviewArtwork", Private).GetValue(widget);
                 var previewGlyph = (FrameworkElement)typeof(IslandWindow).GetField("trackPreviewGlyph", Private).GetValue(widget);
+                var previewBars = (Border[])typeof(IslandWindow).GetField("trackPreviewBars", Private).GetValue(widget);
                 var compact = (Grid)typeof(IslandWindow).GetField("compactContent", Private).GetValue(widget);
                 var allowed = typeof(IslandWindow).GetProperty("PeekAllowed", Private);
                 foreach (var preference in new[] { DockPreference.Top, DockPreference.Bottom })
@@ -182,12 +184,21 @@ namespace Widgates
                         continue;
                     }
                     double inset = preference == DockPreference.Top ? shell.Margin.Top : shell.Margin.Bottom;
-                    if (!peek.Active || Math.Abs(shell.ActualHeight - 36) > 0.5 || shell.CornerRadius != new CornerRadius(18)
-                        || inset != 4 || previewGlyph.IsVisible != (mode == DisplayMode.Line)
+                    var expectedCorners = DockLayout.Corners(placement.Edge, 18);
+                    if (!peek.Active || Math.Abs(shell.ActualHeight - 36) > 0.5 || shell.CornerRadius != expectedCorners
+                        || inset != 0 || previewGlyph.IsVisible != (mode == DisplayMode.Line)
                         || (mode == DisplayMode.AutoHide && !ReferenceEquals(previewArtwork.Source, artwork))
-                        || !title.IsVisible || title.Text != media.Title || compact.IsVisible || shell.HasAnimatedProperties)
-                        throw new InvalidOperationException("Track preview did not settle on a capsule with title and artwork or music glyph for " + preference + " " + mode);
-                    Verify(widget, placement.Edge, "Synthetic track peek " + preference + " " + mode, false);
+                        || !title.IsVisible || title.Text != media.Title
+                        || !artist.IsVisible || artist.Text != media.Artist
+                        || previewBars == null || previewBars.Length != 3 || !previewBars[0].IsVisible
+                        || compact.IsVisible || shell.HasAnimatedProperties)
+                        throw new InvalidOperationException("Track preview did not settle on a docked capsule for " + preference + " " + mode
+                            + " (active=" + peek.Active + ", h=" + shell.ActualHeight + ", r=" + shell.CornerRadius + ", expR=" + expectedCorners
+                            + ", inset=" + inset + ", glyph=" + previewGlyph.IsVisible + ", artMatch=" + ReferenceEquals(previewArtwork.Source, artwork)
+                            + ", titleVis=" + title.IsVisible + ", artistVis=" + artist.IsVisible + ", artist='" + artist.Text
+                            + "', bars=" + (previewBars != null && previewBars[0].IsVisible) + ", compactVis=" + compact.IsVisible
+                            + ", anim=" + shell.HasAnimatedProperties + ")");
+                    Verify(widget, placement.Edge, "Synthetic track peek " + preference + " " + mode, true);
                     foreach (var theme in new[] { ThemePreference.Dark, ThemePreference.Light })
                     {
                         typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, theme);

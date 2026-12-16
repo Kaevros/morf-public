@@ -91,6 +91,7 @@ namespace Widgates
             return string.Equals(name, "Steam Streaming Microphone", StringComparison.OrdinalIgnoreCase) ||
                 (name != null && name.EndsWith("(Steam Streaming Microphone)", StringComparison.OrdinalIgnoreCase));
         }
+
         internal static MixerChannel[] Channels(string deviceId)
         {
             var result = new List<MixerChannel>();

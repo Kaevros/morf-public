@@ -34,10 +34,13 @@ namespace Widgates
         private readonly Button start, searchButton, taskViewButton, more, trayOverflowButton, quickSettingsButton, clockButton, showDesktop;
         private readonly System.Windows.Shapes.Path[] wifiBars;
         private readonly FrameworkElement wifiGlyph, ethernetGlyph, disconnectedGlyph;
-        private readonly Border networkAnchor, volumeAnchor;
-        private readonly ToolTip networkTooltip = new ToolTip(), volumeTooltip = new ToolTip();
-        private readonly TextBlock volumeGlyph;
+        private readonly Border networkAnchor, volumeAnchor, brightnessAnchor;
+        private readonly ToolTip networkTooltip = new ToolTip(), volumeTooltip = new ToolTip(), brightnessTooltip = new ToolTip();
+        private readonly TextBlock volumeGlyph, brightnessGlyph;
         private readonly SystemVolume systemVolume = new SystemVolume();
+        private int? currentBrightness, pendingBrightnessTarget;
+        private int brightnessWheelRemainder;
+        private bool writingBrightness;
         private readonly StackPanel batteryPanel;
         private readonly Border batteryFill, batteryShell, batteryCap;
         private readonly TextBlock batteryText, clockTime, clockDate;
@@ -55,6 +58,7 @@ namespace Widgates
         private readonly TaskbarStartMenuWindow startMenu;
         private readonly TaskbarCalendarWindow calendar;
         private readonly TaskbarQuickSettingsWindow quickSettings;
+        private readonly TaskbarStartKeyHook startKeyHook;
         private readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
         private readonly uint appBarCallback = RegisterWindowMessage("MorfTaskbarAppBar");
         private readonly TaskbarAppBar appBar = new TaskbarAppBar();
@@ -118,7 +122,8 @@ namespace Widgates
             startMenu = new TaskbarStartMenuWindow(() => new List<TaskbarPinItem>(pins), TogglePin, openSettings);
             calendar = new TaskbarCalendarWindow(notifications, openNotification);
             quickSettings = new TaskbarQuickSettingsWindow(ReadPower, openMixer, onVolumeChanged: HandleQuickSettingsVolumeChanged,
-                saveTileOrder: saveQuickTileOrder);
+                saveTileOrder: saveQuickTileOrder, onBrightnessChanged: HandleQuickSettingsBrightnessChanged);
+            startKeyHook = new TaskbarStartKeyHook(Dispatcher, ToggleStartFromWinKey, ShouldInterceptStartKey);
             InitializeAutoHide();
 
             // 1. Start button (real Windows 11 Start Menu by default, or Morf Start Menu)
@@ -214,6 +219,20 @@ namespace Widgates
             ToolTipService.SetShowDuration(volumeAnchor, 60000);
             volumeAnchor.ToolTipOpening += (_, __) => RefreshVolumeGlyphAsync();
             volumeAnchor.MouseLeave += (_, __) => volumeTooltip.IsOpen = false;
+            brightnessGlyph = new TextBlock
+            {
+                Text = "\uE706", FontSize = 12.5, Foreground = ThemePalette.Text, Opacity = 0.9,
+                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            brightnessAnchor = new Border { Background = Brushes.Transparent, Padding = new Thickness(4, 0, 2, 0),
+                Child = brightnessGlyph, ToolTip = brightnessTooltip, Visibility = Visibility.Collapsed };
+            brightnessTooltip.Content = "Parlaklık okunuyor…";
+            AutomationProperties.SetName(brightnessAnchor, "Ekran parlaklığı");
+            PlaceTooltip(brightnessTooltip, brightnessAnchor, row);
+            ToolTipService.SetShowDuration(brightnessAnchor, 60000);
+            brightnessAnchor.ToolTipOpening += (_, __) => RefreshBrightnessGlyphAsync();
+            brightnessAnchor.MouseLeave += (_, __) => brightnessTooltip.IsOpen = false;
             batteryFill = new Border { Width = 0, CornerRadius = new CornerRadius(2), Opacity = 0.22, HorizontalAlignment = HorizontalAlignment.Left };
             var batteryContent = new Grid();
             batteryContent.Children.Add(batteryFill);
@@ -257,6 +276,7 @@ namespace Widgates
             var quickStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
             quickStack.Children.Add(networkAnchor);
             quickStack.Children.Add(volumeAnchor);
+            quickStack.Children.Add(brightnessAnchor);
             quickStack.Children.Add(batteryPanel);
 
             quickSettingsButton = new Button
@@ -274,6 +294,22 @@ namespace Widgates
                 if (volumeAnchor.IsMouseOver && IsVisible && !InFullscreen) volumeTooltip.IsOpen = true;
                 if (quickSettings.IsVisible) quickSettings.RefreshVolumeAsync();
                 if (onSystemVolumeChanged != null) onSystemVolumeChanged();
+            };
+            brightnessAnchor.PreviewMouseWheel += (_, e) =>
+            {
+                if (closed || e.Delta == 0 || !currentBrightness.HasValue) return;
+                e.Handled = true;
+                int next = TaskbarBrightness.StepWheel(currentBrightness.Value, e.Delta, ref brightnessWheelRemainder);
+                if (next == currentBrightness.Value)
+                {
+                    if (brightnessAnchor.IsMouseOver && IsVisible && !InFullscreen) brightnessTooltip.IsOpen = true;
+                    return;
+                }
+                currentBrightness = next;
+                ApplyBrightnessGlyph(next);
+                if (brightnessAnchor.IsMouseOver && IsVisible && !InFullscreen) brightnessTooltip.IsOpen = true;
+                if (quickSettings.IsVisible) quickSettings.SyncBrightness(next);
+                QueueBrightnessWrite(next);
             };
             quickSettingsButton.Click += async (_, __) =>
             {
@@ -388,6 +424,7 @@ namespace Widgates
                 }
                 ThemePalette.SurfaceChanged -= OnPaletteSurfaceChanged;
                 clockTimer.Stop();
+                startKeyHook.Dispose();
                 appBar.Release();
                 StopAutoHide();
                 if (revealEdge != null) revealEdge.Close();
@@ -441,6 +478,7 @@ namespace Widgates
                 calendar.Dismiss();
                 quickSettings.Dismiss();
             }
+            UpdateStartKeyHook();
             if (tracker != null)
             {
                 if (ShowClock)
@@ -494,6 +532,7 @@ namespace Widgates
                 quickSettings.Dismiss();
                 clockTimer.Stop();
                 StopTracking();
+                UpdateStartKeyHook();
                 Hide();
                 backdrop.Refresh();
                 return;
@@ -509,10 +548,43 @@ namespace Widgates
             tracker = new TaskbarWindows(QueueRefresh, () => { if (statusPeek != null) statusPeek.RefreshContrast(); });
             UpdateClockAndStatus();
             RefreshVolumeGlyphAsync();
+            RefreshBrightnessGlyphAsync();
             Refresh(false);
             RefreshGeometry();
             Refresh();
+            UpdateStartKeyHook();
             backdrop.Refresh(true);
+        }
+
+        private bool ShouldInterceptStartKey()
+        {
+            return !closed && tracker != null && !InFullscreen && !cloaked && !UseNativeFlyouts;
+        }
+
+        private void UpdateStartKeyHook()
+        {
+            startKeyHook.SetEnabled(ShouldInterceptStartKey());
+        }
+
+        private void ToggleStartFromWinKey()
+        {
+            if (!ShouldInterceptStartKey() || monitor == null) return;
+            CloseMenu();
+            quickSettings.Dismiss();
+            calendar.Dismiss();
+            if (trayPanel != null) trayPanel.Dismiss();
+            if (startMenu.IsVisible)
+            {
+                startMenu.Dismiss();
+                return;
+            }
+            if (startMenu.RecentlyClosed) return;
+            if (!IsVisible)
+            {
+                revealedFromEdge = true;
+                UpdateAutoHide();
+            }
+            startMenu.ToggleAt(CenteredPanelPlacement(), false);
         }
 
         private void ApplyFullscreenVisibility()
@@ -532,6 +604,7 @@ namespace Widgates
                 Topmost = replacementActive;
             }
             UpdateAppBarReservation();
+            UpdateStartKeyHook();
             if (!InFullscreen) PlaceIsland();
             UpdateAutoHide();
             backdrop.Refresh(true);
@@ -541,11 +614,15 @@ namespace Widgates
         {
             if (!shellFullscreen) return;
             IntPtr fg = TaskbarNativeShell.ForegroundWindow;
-            if (fg == IntPtr.Zero || TaskbarWindows.IsOwnProcess(fg)) return;
+            if (fg == IntPtr.Zero)
+            {
+                shellFullscreen = false;
+                return;
+            }
+            if (TaskbarWindows.IsOwnProcess(fg)) return;
             var name = new System.Text.StringBuilder(64);
             GetClassName(fg, name, name.Capacity);
-            string cls = name.ToString();
-            if (cls == "Progman" || cls == "WorkerW")
+            if (DesktopPlacement.IsShellOverlayWindow(name.ToString(), GameDetection.ProcessName(fg)))
             {
                 shellFullscreen = false;
                 return;
@@ -607,6 +684,77 @@ namespace Widgates
             if (!state.Available) return "Ses çıkışı kullanılamıyor";
             string level = "Ses %" + Math.Round(state.Level * 100).ToString(CultureInfo.InvariantCulture);
             return state.Muted ? level + " · Sessiz" : level;
+        }
+
+        private void HandleQuickSettingsBrightnessChanged(int? level)
+        {
+            if (closed || writingBrightness || pendingBrightnessTarget.HasValue) return;
+            ApplyBrightnessGlyph(level);
+        }
+
+        private async void RefreshBrightnessGlyphAsync()
+        {
+            if (closed || writingBrightness || pendingBrightnessTarget.HasValue) return;
+            int? level = await TaskbarBrightness.ReadAsync();
+            if (!closed && !writingBrightness && !pendingBrightnessTarget.HasValue) ApplyBrightnessGlyph(level);
+        }
+
+        private void ApplyBrightnessGlyph(int? level)
+        {
+            currentBrightness = level;
+            bool visible = level.HasValue;
+            bool wasVisible = brightnessAnchor.Visibility == Visibility.Visible;
+            brightnessAnchor.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            brightnessTooltip.Content = FormatBrightnessHint(level);
+            AutomationProperties.SetName(brightnessAnchor, FormatBrightnessHint(level));
+            if (visible != wasVisible) QueueRefresh();
+        }
+
+        internal static string FormatBrightnessHint(int? level)
+        {
+            return level.HasValue
+                ? "Parlaklık %" + Math.Max(0, Math.Min(100, level.Value)).ToString(CultureInfo.InvariantCulture)
+                : "Ekran parlaklığı kullanılamıyor";
+        }
+
+        private void QueueBrightnessWrite(int target)
+        {
+            pendingBrightnessTarget = target;
+            if (!writingBrightness) WriteBrightnessLoopAsync();
+        }
+
+        private async void WriteBrightnessLoopAsync()
+        {
+            if (writingBrightness || closed) return;
+            writingBrightness = true;
+            try
+            {
+                while (!closed && pendingBrightnessTarget.HasValue)
+                {
+                    int target = pendingBrightnessTarget.Value;
+                    pendingBrightnessTarget = null;
+                    int? confirmed = await TaskbarBrightness.SetAsync(target);
+                    if (closed) return;
+                    if (!pendingBrightnessTarget.HasValue)
+                    {
+                        if (confirmed.HasValue)
+                        {
+                            ApplyBrightnessGlyph(confirmed);
+                            if (quickSettings.IsVisible) quickSettings.SyncBrightness(confirmed);
+                        }
+                        else
+                        {
+                            int? actual = await TaskbarBrightness.ReadAsync();
+                            if (!closed && !pendingBrightnessTarget.HasValue)
+                            {
+                                ApplyBrightnessGlyph(actual);
+                                if (quickSettings.IsVisible) quickSettings.SyncBrightness(actual);
+                            }
+                        }
+                    }
+                }
+            }
+            finally { writingBrightness = false; }
         }
 
         private void RestoreAfterShowDesktop()
@@ -687,7 +835,13 @@ namespace Widgates
                 catch (System.ComponentModel.Win32Exception) { }
                 catch (COMException) { }
                 catch (UnauthorizedAccessException) { }
-                finally { trayRequest = null; ScheduleEdgeHide(); }
+                finally
+                {
+                    trayRequest = null;
+                    if (!closed && replacementActive && IsVisible && source != null)
+                        SetWindowPos(source.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
+                    ScheduleEdgeHide();
+                }
             }
         }
 
@@ -724,6 +878,7 @@ namespace Widgates
         {
             ClosePreview();
             volumeTooltip.IsOpen = false;
+            brightnessTooltip.IsOpen = false;
             refresh.Stop();
             if (tracker == null) return;
             tracker.Dispose();
@@ -817,6 +972,7 @@ namespace Widgates
             {
                 cloaked = currentlyCloaked;
                 geometryDirty = true;
+                UpdateStartKeyHook();
             }
             bool reposition = geometryDirty;
             if (geometryDirty)
@@ -925,7 +1081,8 @@ namespace Widgates
                 + (ShowTaskView ? 32 : 0)
                 + (hasRightTray ? 10 : 0)
                 + (ShowTrayOverflow ? 24 : 0)
-                + (ShowQuickSettings ? (batteryPanel.Visibility == Visibility.Visible ? 77 : 45) : 0)
+                + (ShowQuickSettings ? (batteryPanel.Visibility == Visibility.Visible ? 77 : 45)
+                    + (brightnessAnchor.Visibility == Visibility.Visible ? 20 : 0) : 0)
                 + (ShowClock ? 72 : 0);
             int capacity = Math.Max(0, Math.Min(20, (int)((maxIslandDip - fixedChromeDip) / SlotWidth)));
             int shown = displayOrder.Count <= capacity ? displayOrder.Count : Math.Max(0, capacity - 1);
@@ -1322,11 +1479,11 @@ namespace Widgates
             var capabilities = TaskbarPower.Read();
             power.Items.Add(StartPowerAction("Oturumu kapat", () => TaskbarPower.Shutdown("/l")));
             if (capabilities.Sleep) power.Items.Add(StartPowerAction("Uyku", TaskbarPower.Sleep));
-            if (capabilities.Hibernate) power.Items.Add(StartPowerAction("Hazırda beklet", () => TaskbarPower.Shutdown("/h")));
+            if (capabilities.Hibernate) power.Items.Add(StartPowerAction("Hazırda beklet", TaskbarPower.Hibernate));
             if (capabilities.Power)
             {
-                power.Items.Add(StartPowerAction("Kapat", () => TaskbarPower.Shutdown("/s /t 0")));
-                power.Items.Add(StartPowerAction("Yeniden başlat", () => TaskbarPower.Shutdown("/r /t 0")));
+                power.Items.Add(StartPowerAction("Kapat", TaskbarPower.PowerOff));
+                power.Items.Add(StartPowerAction("Yeniden başlat", TaskbarPower.Restart));
             }
             yield return power;
             yield return StartAction("Masaüstü", () =>
@@ -1516,7 +1673,8 @@ namespace Widgates
             Width = desired;
             Left = x / scale;
             Top = y / scale;
-            SetWindowPos(source.Handle, IntPtr.Zero, x, y, width, height, 0x0014);
+            SetWindowPos(source.Handle, replacementActive && !InFullscreen ? new IntPtr(-1) : IntPtr.Zero, x, y, width, height,
+                replacementActive && !InFullscreen ? 0x0010u : 0x0014u);
             backdrop.Refresh(true);
         }
 
@@ -1563,7 +1721,7 @@ namespace Widgates
                         return IntPtr.Zero;
                     bool onThisMonitor = monitor != null && (lastDisplayCount <= 1 || fg == IntPtr.Zero
                         || MonitorFromWindow(fg, 2) == monitor.Handle);
-                    bool verified = !entering || fg == IntPtr.Zero || monitor == null || DesktopPlacement.IsWindowFullscreenOnMonitor(fg, monitor);
+                    bool verified = !entering || (fg != IntPtr.Zero && monitor != null && DesktopPlacement.IsWindowFullscreenOnMonitor(fg, monitor));
                     shellFullscreen = entering && onThisMonitor && verified;
                     if (previouslyFullscreen != InFullscreen)
                         Dispatcher.BeginInvoke(new Action(ApplyFullscreenVisibility));
@@ -1571,8 +1729,11 @@ namespace Widgates
             }
             if (message == 0x001A || message == 0x007E || message == 0x02E0)
                 RefreshGeometry();
-            if (message == 0x007E && quickSettings.IsVisible) // WM_DISPLAYCHANGE
-                quickSettings.OnDisplayChanged();
+            if (message == 0x007E) // WM_DISPLAYCHANGE
+            {
+                RefreshBrightnessGlyphAsync();
+                if (quickSettings.IsVisible) quickSettings.OnDisplayChanged();
+            }
             if (message == 0x001E && ShowClock) // WM_TIMECHANGE
             {
                 clockTimer.Stop();

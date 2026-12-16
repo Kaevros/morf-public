@@ -110,6 +110,50 @@ namespace Widgates
             Check(TaskbarIslandWindow.FormatVolumeHint(new VolumeState { Available = true, Level = 0.42f }) == "Ses %42"
                 && TaskbarIslandWindow.FormatVolumeHint(new VolumeState { Available = true, Level = 0.61f, Muted = true }) == "Ses %61 · Sessiz",
                 "Volume hover text follows the actual wheel-adjusted audio state");
+            int wheelRem = 0;
+            Check(TaskbarBrightness.IsMethodSuccess(true) && !TaskbarBrightness.IsMethodSuccess(false)
+                && TaskbarBrightness.IsMethodSuccess(0u) && !TaskbarBrightness.IsMethodSuccess(1u)
+                && TaskbarBrightness.IsMethodSuccess(null),
+                "WMI brightness write status accepts Boolean true, void null and numeric zero while rejecting false and non-zero errors");
+            Check(TaskbarBrightness.StepWheel(22, 120, ref wheelRem) == 23
+                && TaskbarBrightness.StepWheel(23, -120, ref wheelRem) == 22
+                && TaskbarBrightness.StepWheel(22, 60, ref wheelRem) == 22
+                && TaskbarBrightness.StepWheel(22, 60, ref wheelRem) == 23
+                && TaskbarBrightness.StepWheel(100, 120, ref wheelRem) == 100
+                && TaskbarBrightness.StepWheel(0, -120, ref wheelRem) == 0,
+                "Brightness wheel stepping moves smoothly 1-by-1 and accumulates fractional wheel deltas");
+            Check(TaskbarIslandWindow.FormatBrightnessHint(22) == "Parlaklık %22"
+                && TaskbarIslandWindow.FormatBrightnessHint(null) == "Ekran parlaklığı kullanılamıyor",
+                "Brightness hover text formats current brightness percentage cleanly");
+
+            var startKey = new TaskbarStartKeyHook.StartKeyTracker();
+            Check(!startKey.OnEvent(0x0100, 0x5B, 0, false) && startKey.OnEvent(0x0101, 0x5B, 0, false),
+                "Standalone LWin press and release triggers Morf Start");
+            Check(!startKey.OnEvent(0x0100, 0x5C, 0, false) && !startKey.OnEvent(0x0100, 0x5C, 0, false)
+                && startKey.OnEvent(0x0101, 0x5C, 0, false),
+                "Standalone RWin with key-repeat still triggers Morf Start on release");
+            Check(!startKey.OnEvent(0x0100, 0x5B, 0, false) && !startKey.OnEvent(0x0100, 0x45, 0, false)
+                && !startKey.OnEvent(0x0101, 0x45, 0, false) && !startKey.OnEvent(0x0101, 0x5B, 0, false),
+                "Win+<key> chords such as Win+E pass through untouched without triggering Morf Start");
+            Check(!startKey.OnEvent(0x0100, 0x5B, 0, true) && !startKey.OnEvent(0x0101, 0x5B, 0, true),
+                "Ctrl/Alt/Shift + Win chords do not trigger Morf Start");
+            Check(!startKey.OnEvent(0x0100, 0x5B, 0x10, false) && !startKey.OnEvent(0x0101, 0x5B, 0x10, false),
+                "Injected Win keystrokes are ignored by the start key hook");
+
+            var btDedup = TaskbarBluetooth.DeduplicateCandidates(new[]
+            {
+                new TaskbarBluetooth.PairingCandidate { Key = "BluetoothLE#a-d2:f9:22:24:2f:fb", Name = "MX Master 3S", Classic = false, Connected = false },
+                new TaskbarBluetooth.PairingCandidate { Key = "BluetoothLE#a-d2:f9:22:24:30:02", Name = "MX Master 3S", Classic = false, Connected = true },
+                new TaskbarBluetooth.PairingCandidate { Key = "Bluetooth#a-c4:d7:38:8a:4b:b2", Name = "MatePad", Classic = true, Connected = false },
+                new TaskbarBluetooth.PairingCandidate { Key = "BluetoothLE#a-4c:44:e3:7d:f6:f9", Name = "MatePad", Classic = false, Connected = false }
+            });
+            Check(btDedup.Length == 2 && btDedup[0].Name == "MX Master 3S" && btDedup[0].Connected
+                && btDedup[1].Name == "MatePad" && btDedup[1].Classic
+                && TaskbarBluetooth.NormalizeAddress("", "Bluetooth#Bluetoothf4:6d:3f:f8:8c:d3-74:77:86:65:82:89") == "747786658289"
+                && TaskbarBluetooth.DeviceGlyph("Mustafa (AirPods Pro 3)") == "\uE7F6"
+                && TaskbarBluetooth.DeviceGlyph("MX Master 3S") == "\uE962"
+                && TaskbarBluetooth.DeviceGlyph("MX Keys Mini") == "\uE765",
+                "Bluetooth deduplication collapses multi-address and dual-mode entries while preserving connected and classic endpoints");
             Check(!TaskbarWindows.EndTask(new TaskbarEntry())
                 && !TaskbarWindows.IsEndTaskPath(Path.Combine(Environment.SystemDirectory, "explorer.exe")),
                 "End Task rejects stale entries and Windows executables");
@@ -155,6 +199,13 @@ namespace Widgates
                 "A fullscreen window covering the monitor bounds is detected even with caption and zoomed flags when work area is reserved");
             Check(!DesktopPlacement.IsFullscreenBounds(fullBounds, fullBounds, fullBounds, true, true, false),
                 "A normal maximized captioned window is not misclassified as fullscreen when work area matches monitor bounds");
+            Check(!DesktopPlacement.IsFullscreenBounds(fullBounds, fullBounds, fullBounds, false, true, false)
+                && !DesktopPlacement.IsFullscreenBounds(fullBounds, fullBounds, new Rect(0, 0, 1680, 1117), true, true, false),
+                "Captioned full-work-area windows and DPI auto-hide edge slivers are not misclassified as fullscreen");
+            Check(DesktopPlacement.IsShellOverlayWindow("Windows.UI.Core.CoreWindow", "TextInputHost")
+                && DesktopPlacement.IsShellOverlayWindow("Windows.UI.Core.CoreWindow", "StartMenuExperienceHost")
+                && !DesktopPlacement.IsShellOverlayWindow("Chrome_WidgetWin_1", "brave"),
+                "Windows shell input and overlay hosts are excluded from fullscreen suppression");
             Check(DesktopPlacement.IsFullscreenBounds(fullBounds, fullBounds, fullBounds, false, false, false)
                 && DesktopPlacement.IsFullscreenBounds(fullBounds, fullBounds, fullBounds, true, true, true),
                 "Borderless and shell-reported fullscreen windows remain detected after work area release");
@@ -212,6 +263,12 @@ namespace Widgates
                     "Taskbar tooltips are horizontally centered and separated from their anchor");
                 Check(!TaskbarWindows.Activate(new TaskbarEntry()), "A stale taskbar window is rejected without trying to activate it");
                 var trayBtn = (Button)typeof(TaskbarIslandWindow).GetField("trayOverflowButton", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(island);
+                var quickBtnCheck = (Button)typeof(TaskbarIslandWindow).GetField("quickSettingsButton", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(island);
+                var quickPanel = (StackPanel)quickBtnCheck.Content;
+                var volAnchor = (Border)typeof(TaskbarIslandWindow).GetField("volumeAnchor", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(island);
+                var brightAnchor = (Border)typeof(TaskbarIslandWindow).GetField("brightnessAnchor", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(island);
+                Check(quickPanel.Children.IndexOf(brightAnchor) == quickPanel.Children.IndexOf(volAnchor) + 1,
+                    "Taskbar brightness icon sits immediately to the right of the volume icon");
                 var trayReqField = typeof(TaskbarIslandWindow).GetField("trayRequest", BindingFlags.Instance | BindingFlags.NonPublic);
                 using (var activeTrayRequest = new System.Threading.CancellationTokenSource())
                 {
@@ -724,17 +781,17 @@ namespace Widgates
                 await Task.Delay(300);
                 Check(requestedBrightness == 0 && brightness.IsEnabled && brightness.Value == 5,
                     "A rejected zero brightness leaves the slider enabled at the last confirmed level");
-                brightness.Value = TaskbarQuickSettingsWindow.WheelValue(brightness.Value, 120, 5);
-                await Task.Delay(300);
-                Check(requestedBrightness == 10 && brightness.IsEnabled && brightness.Value == 10,
-                    "Brightness accepts a new adjustment after a rejected zero");
+                brightness.Value = TaskbarQuickSettingsWindow.WheelValue(brightness.Value, 120, 1);
+                await Task.Delay(200);
+                Check(requestedBrightness == 6 && brightness.IsEnabled && brightness.Value == 6,
+                    "Brightness accepts a 1-by-1 wheel adjustment after a rejected zero");
                 var brightnessThumb = Descendants(brightness).OfType<System.Windows.Controls.Primitives.Thumb>().Single();
                 brightnessThumb.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0)
                     { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragStartedEvent });
                 brightness.Value = 15;
                 brightness.Value = 35;
                 await Task.Delay(250);
-                Check(requestedBrightness == 10, "Dragging the brightness thumb does not write intermediate WMI levels");
+                Check(requestedBrightness == 6, "Dragging the brightness thumb does not write intermediate WMI levels");
                 brightnessThumb.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false)
                     { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
                 Check(requestedBrightness == 35 && brightness.Value == 35, "Releasing the brightness thumb applies the latest level");
@@ -881,9 +938,15 @@ namespace Widgates
                     other.Show();
                     other.Activate();
                     tray.Activate();
+                    tray.EndNativeContext(true);
+                    other.Activate();
+                    await Task.Delay(60);
+                    Check(tray.IsVisible, "The hidden-icon panel remains open even when the native context menu claims focus after EndNativeContext returns");
+                    tray.BeginNativeContext();
                     other.Activate();
                     tray.EndNativeContext(true);
-                    Check(tray.IsVisible, "The hidden-icon panel remains visible after a successful menu handoff takes focus");
+                    await Task.Delay(60);
+                    Check(tray.IsVisible, "The hidden-icon panel remains visible after an immediate menu handoff takes focus");
                 }
                 finally { other.Close(); tray.EndNativeContext(false); }
                 var previewSurfaceCheck = new TaskbarPreviewWindow();

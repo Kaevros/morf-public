@@ -289,6 +289,28 @@ namespace Widgates
                 new System.Windows.Rect(monitor.Work.Left, monitor.Work.Top, Math.Max(0, monitor.Work.Right - monitor.Work.Left), Math.Max(0, monitor.Work.Bottom - monitor.Work.Top)));
         }
 
+        internal static bool IsShellOverlayWindow(string className, string processName)
+        {
+            switch (className)
+            {
+                case "Progman":
+                case "WorkerW":
+                case "Shell_TrayWnd":
+                case "Shell_SecondaryTrayWnd":
+                    return true;
+            }
+            if (string.IsNullOrEmpty(processName)) return false;
+            string name = processName;
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4);
+            return string.Equals(name, "explorer", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "ShellHost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "SearchHost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "TextInputHost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "LockApp", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool IsFullscreenOnBounds(IntPtr foreground, System.Windows.Rect monitorBounds, System.Windows.Rect monitorWork)
         {
             Rect bounds;
@@ -297,14 +319,8 @@ namespace Widgates
 
             var name = new StringBuilder(64);
             GetClassName(foreground, name, name.Capacity);
-            switch (name.ToString())
-            {
-                case "Progman":
-                case "WorkerW":
-                case "Shell_TrayWnd":
-                case "Shell_SecondaryTrayWnd":
-                    return false;
-            }
+            string className = name.ToString();
+            if (IsShellOverlayWindow(className, GameDetection.ProcessName(foreground))) return false;
             if (TaskbarNativeShell.IsTaskViewWindow(foreground)) return false;
 
             const int caption = 0x00C00000;
@@ -315,8 +331,9 @@ namespace Widgates
                 bounds = frame;
 
             int notificationState;
+            // Only QUNS_RUNNING_D3D_FULL_SCREEN (3) indicates exclusive fullscreen; QUNS_BUSY (2) fires for normal maximized apps under auto-hide taskbar.
             bool shellFullscreen = SHQueryUserNotificationState(out notificationState) >= 0
-                && (notificationState == 2 || notificationState == 3);
+                && notificationState == 3;
 
             return IsFullscreenBounds(
                 new System.Windows.Rect(bounds.Left, bounds.Top, Math.Max(0, bounds.Right - bounds.Left), Math.Max(0, bounds.Bottom - bounds.Top)),
@@ -333,12 +350,12 @@ namespace Widgates
                 && windowBounds.Bottom >= monitorBounds.Bottom - 1;
             if (!coversMonitor) return false;
             if (shellReportsFullscreen) return true;
-            bool workMatchesBounds = Math.Abs(monitorWork.Left - monitorBounds.Left) <= 2
-                && Math.Abs(monitorWork.Top - monitorBounds.Top) <= 2
-                && Math.Abs(monitorWork.Right - monitorBounds.Right) <= 2
-                && Math.Abs(monitorWork.Bottom - monitorBounds.Bottom) <= 2;
-            // A normal maximized window can cover the full monitor only when no work area is reserved.
-            if (workMatchesBounds && isZoomed && hasCaption) return false;
+            bool workMatchesBounds = Math.Abs(monitorWork.Left - monitorBounds.Left) <= 4
+                && Math.Abs(monitorWork.Top - monitorBounds.Top) <= 4
+                && Math.Abs(monitorWork.Right - monitorBounds.Right) <= 4
+                && Math.Abs(monitorWork.Bottom - monitorBounds.Bottom) <= 4;
+            // When work area is released (auto-hide taskbar), normal captioned windows (maximized or full-work-area sized) are not fullscreen.
+            if (workMatchesBounds && hasCaption) return false;
             return true;
         }
 

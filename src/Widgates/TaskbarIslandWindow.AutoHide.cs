@@ -11,7 +11,7 @@ namespace Widgates
     {
         private Window revealEdge;
         private TaskbarStatusWindow statusPeek;
-        private readonly DispatcherTimer edgeDwell = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        private readonly DispatcherTimer edgeDwell = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
         private readonly DispatcherTimer hideAfterLeave = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         private Rect barPixels = Rect.Empty;
         private Rect revealPixels = Rect.Empty;
@@ -22,7 +22,7 @@ namespace Widgates
             edgeDwell.Tick += (_, __) =>
             {
                 edgeDwell.Stop();
-                if (revealEdge == null || !revealEdge.IsMouseOver || !foregroundOverlaps || InFullscreen) return;
+                if (revealEdge == null || (!revealEdge.IsMouseOver && !IsPointerOnRevealEdge()) || !foregroundOverlaps || InFullscreen) return;
                 revealedFromEdge = true;
                 UpdateAutoHide();
                 ScheduleEdgeHide();
@@ -48,6 +48,13 @@ namespace Widgates
             if (!IsVisible || barPixels.IsEmpty) return false;
             NativeCursorPoint cursor;
             return GetCursorPos(out cursor) && barPixels.Contains(new Point(cursor.X, cursor.Y));
+        }
+
+        private bool IsPointerOnRevealEdge()
+        {
+            if (revealPixels.IsEmpty) return false;
+            NativeCursorPoint cursor;
+            return GetCursorPos(out cursor) && revealPixels.Contains(new Point(cursor.X, cursor.Y));
         }
 
         private bool HasTaskbarPanel
@@ -111,15 +118,22 @@ namespace Widgates
             if (foregroundOverlaps && IsPointerOnBar()) revealedFromEdge = true;
             HideRevealEdge();
             if (statusPeek != null) statusPeek.Dismiss(animate: true);
-            if (IsVisible) return;
+            if (IsVisible)
+            {
+                if (replacementActive && source != null)
+                    SetWindowPos(source.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
+                return;
+            }
             Show();
+            if (replacementActive && source != null)
+                SetWindowPos(source.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
             if (!clockTimer.IsEnabled) UpdateClockAndStatus();
             backdrop.Refresh(true);
         }
 
         private void ShowRevealEdge()
         {
-            if (barPixels.IsEmpty) return;
+            if (barPixels.IsEmpty || monitor == null) return;
             if (revealEdge == null)
             {
                 revealEdge = new Window
@@ -130,6 +144,7 @@ namespace Widgates
                     Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
                 };
                 revealEdge.MouseEnter += (_, __) => edgeDwell.Start();
+                revealEdge.MouseMove += (_, __) => { if (!edgeDwell.IsEnabled) edgeDwell.Start(); };
                 revealEdge.MouseLeave += (_, __) => edgeDwell.Stop();
                 revealEdge.SourceInitialized += (_, __) =>
                 {
@@ -138,12 +153,15 @@ namespace Widgates
                     SetWindowLong(native, exStyle, GetWindowLong(native, exStyle) | 0x08000080);
                 };
             }
-            var bounds = new Rect(barPixels.Left, barPixels.Bottom - 2, barPixels.Width, 2);
+            int stripHeight = Math.Max(4, (int)Math.Ceiling(3 * monitor.Scale));
+            double bottom = Math.Max(barPixels.Bottom, monitor.Bounds.Bottom);
+            var bounds = new Rect(monitor.Bounds.Left, bottom - stripHeight, monitor.Bounds.Width, stripHeight);
             bool changed = !revealEdge.IsVisible || bounds != revealPixels;
             if (!changed)
             {
                 IntPtr existing = new WindowInteropHelper(revealEdge).Handle;
                 if (existing != IntPtr.Zero) SetWindowPos(existing, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
+                if (IsPointerOnRevealEdge() && !edgeDwell.IsEnabled) edgeDwell.Start();
                 return;
             }
             revealEdge.Width = bounds.Width / monitor.Scale;
@@ -151,8 +169,9 @@ namespace Widgates
             revealEdge.Left = bounds.Left / monitor.Scale;
             revealEdge.Top = bounds.Top / monitor.Scale;
             if (!revealEdge.IsVisible) revealEdge.Show();
-            SetWindowPos(new WindowInteropHelper(revealEdge).Handle, new IntPtr(-1), (int)bounds.Left, (int)bounds.Top, (int)bounds.Width, 2, 0x0010);
+            SetWindowPos(new WindowInteropHelper(revealEdge).Handle, new IntPtr(-1), (int)bounds.Left, (int)bounds.Top, (int)bounds.Width, stripHeight, 0x0010);
             revealPixels = bounds;
+            if (IsPointerOnRevealEdge() && !edgeDwell.IsEnabled) edgeDwell.Start();
         }
 
         private void HideRevealEdge()

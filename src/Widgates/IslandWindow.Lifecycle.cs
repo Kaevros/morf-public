@@ -52,6 +52,7 @@ namespace Widgates
                 }
                 if (taskbarIsland.Enabled) return;
                 string notice = taskbarIsland.Configure(true, settings, CanShowTaskbarIsland, TaskbarSuppressedByFullscreenOrGame);
+                if (placement != null) placement.RefreshDisplayGeometry();
                 if (!string.IsNullOrEmpty(notice)) ShowSettingsNotice(notice);
             }));
         }
@@ -62,6 +63,7 @@ namespace Widgates
             placement.TrackFullscreen = settings.HideInFullscreen || enabled || settings.WindowsTaskbarHiddenStatus;
             placement.BottomBarActive = enabled;
             string notice = taskbarIsland.Configure(enabled, settings, CanShowTaskbarIsland, TaskbarSuppressedByFullscreenOrGame);
+            placement.RefreshDisplayGeometry();
             settings.TaskbarIsland = taskbarIsland.Enabled;
             placement.BottomBarActive = settings.TaskbarIsland;
             ApplySettings(true);

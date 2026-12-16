@@ -1,6 +1,6 @@
 # Release readiness
 
-The current product version is **1.0.1**. Local MSIX package revisions are installation counters, not separate public product releases. The Windows x64 installer on [the Morf website](https://mustafagunay.com/en/morf/) uses the existing self-signed Morf Preview certificate so it can update previous installations.
+The current product version is **1.0.5**. Local MSIX package revisions are installation counters, not separate public product releases. The Windows x64 installer on [the Morf website](https://mustafagunay.com/en/morf/) uses the existing self-signed Morf Preview certificate so it can update previous installations.
 
 ## Outstanding release validation
 

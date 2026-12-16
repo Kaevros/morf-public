@@ -1,6 +1,6 @@
 # Roadmap
 
-The current product version is `1.0.1`.
+The current product version is `1.0.5`.
 
 ## Implemented
 

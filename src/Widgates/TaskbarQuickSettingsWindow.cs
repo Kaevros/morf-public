@@ -42,6 +42,7 @@ namespace Widgates
         private readonly Func<Task<int?>> readBrightness;
         private readonly Func<int, Task<int?>> writeBrightness;
         private readonly Action<VolumeState> onVolumeChanged;
+        private readonly Action<int?> onBrightnessChanged;
         private readonly Action openMixer;
         private VolumeState? reportedVolume;
         private WidgetSettings settings;
@@ -51,19 +52,21 @@ namespace Widgates
         private bool wifiOn, bluetoothOn, tileRefreshRunning, tileRefreshNeeded, draggingBrightness;
         private string connectedWifi;
         private ContextMenu activeMenu;
-        private int generation;
+        private int generation, brightnessWheelRemainder;
         private int? pendingBrightness, pendingVolume, confirmedBrightness;
 
         internal bool RecentlyClosed { get { return (DateTime.UtcNow - closedAtUtc).TotalMilliseconds < 220; } }
 
         internal TaskbarQuickSettingsWindow(Func<TaskbarIslandWindow.SystemPowerStatus?> readPower, Action openMixer = null,
             Func<Task<int?>> readBrightness = null, Func<int, Task<int?>> writeBrightness = null,
-            Action<VolumeState> onVolumeChanged = null, Func<bool> saveTileOrder = null)
+            Action<VolumeState> onVolumeChanged = null, Func<bool> saveTileOrder = null,
+            Action<int?> onBrightnessChanged = null)
         {
             this.readPower = readPower;
             this.readBrightness = readBrightness ?? TaskbarBrightness.ReadAsync;
             this.writeBrightness = writeBrightness ?? TaskbarBrightness.SetAsync;
             this.onVolumeChanged = onVolumeChanged;
+            this.onBrightnessChanged = onBrightnessChanged;
             this.openMixer = openMixer;
             this.saveTileOrder = saveTileOrder;
             Title = "Morf Hızlı Ayarlar";
@@ -137,7 +140,7 @@ namespace Widgates
                 null, DisplaySettings);
             var volumeRow = SliderRow("Sistem sesi", "\uE767", out volume, out volumeValue, out volumeIcon, ToggleMuteAsync, "ms-settings:sound",
                 () => OpenDetailsAsync("Ses çıkışları", ReadAudioOutputsAsync, "ms-settings:sound"));
-            lightRow.PreviewMouseWheel += (_, e) => AdjustOnWheel(brightness, e, 5);
+            lightRow.PreviewMouseWheel += (_, e) => AdjustBrightnessOnWheel(e);
             volumeRow.PreviewMouseWheel += (_, e) => AdjustOnWheel(volume, e, 2);
             sliders.Children.Add(lightRow);
             sliders.Children.Add(volumeRow);
@@ -165,7 +168,7 @@ namespace Widgates
                 Child = content };
             Content = surface;
             backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
-            edits = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(145) };
+            edits = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
             edits.Tick += (_, __) => { edits.Stop(); FlushEdits(); };
             volume.ValueChanged += (_, e) => QueueEdit(e.NewValue, true);
             brightness.ValueChanged += (_, e) => QueueEdit(e.NewValue, false);
@@ -766,6 +769,14 @@ namespace Widgates
             if (volumeRefreshNeeded || !Current(revision)) RefreshVolumeAsync();
         }
 
+        private void AdjustBrightnessOnWheel(MouseWheelEventArgs e)
+        {
+            if (!brightness.IsEnabled || e.Delta == 0) return;
+            int next = TaskbarBrightness.StepWheel((int)Math.Round(brightness.Value), e.Delta, ref brightnessWheelRemainder);
+            if ((int)Math.Round(brightness.Value) != next) brightness.Value = next;
+            e.Handled = true;
+        }
+
         private static void AdjustOnWheel(Slider slider, MouseWheelEventArgs e, double step)
         {
             if (!slider.IsEnabled || e.Delta == 0) return;
@@ -807,7 +818,18 @@ namespace Widgates
             volumeIcon.Foreground = available && !muted ? ThemePalette.Accent : ThemePalette.Muted;
         }
 
+        internal void SyncBrightness(int? value)
+        {
+            if (closed || !IsVisible || draggingBrightness || pendingBrightness.HasValue) return;
+            ApplyBrightnessCore(value, generation, false, false);
+        }
+
         private void ApplyBrightness(int? value, int revision, bool failedWrite = false)
+        {
+            ApplyBrightnessCore(value, revision, failedWrite, true);
+        }
+
+        private void ApplyBrightnessCore(int? value, int revision, bool failedWrite, bool notifyExternal)
         {
             if (!Current(revision)) return;
             confirmedBrightness = value;
@@ -818,6 +840,7 @@ namespace Widgates
             brightness.ToolTip = failedWrite ? "Parlaklık değiştirilemedi. Yeniden deneyin."
                 : (value.HasValue ? null : "Bu ekranda Windows dahili parlaklık denetimi desteklenmiyor.");
             adjusting = false;
+            if (notifyExternal && onBrightnessChanged != null && !closed) onBrightnessChanged(value);
         }
 
         private void AddSettingsMenu(FrameworkElement target, string uri, string label = "Ayrıntılı ayarlar")

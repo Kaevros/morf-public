@@ -524,11 +524,11 @@ namespace Widgates
             var options = TaskbarPower.Read();
             if (options.Lock) menu.Items.Add(PowerMenuItem("Kilitle", "\uE72E", TaskbarPower.LockWorkStation));
             if (options.Sleep) menu.Items.Add(PowerMenuItem("Uyku", "\uE708", TaskbarPower.Sleep));
-            if (options.Hibernate) menu.Items.Add(PowerMenuItem("Hazırda beklet", "\uE823", () => TaskbarPower.Shutdown("/h")));
+            if (options.Hibernate) menu.Items.Add(PowerMenuItem("Hazırda beklet", "\uE823", TaskbarPower.Hibernate));
             if (options.Power)
             {
-                menu.Items.Add(PowerMenuItem("Kapat", "\uE7E8", () => TaskbarPower.Shutdown("/s /t 0")));
-                menu.Items.Add(PowerMenuItem("Yeniden başlat", "\uE72C", () => TaskbarPower.Shutdown("/r /t 0")));
+                menu.Items.Add(PowerMenuItem("Kapat", "\uE7E8", TaskbarPower.PowerOff));
+                menu.Items.Add(PowerMenuItem("Yeniden başlat", "\uE72C", TaskbarPower.Restart));
             }
             if (menu.Items.Count == 0) return;
             activeMenu = menu;
@@ -554,10 +554,11 @@ namespace Widgates
                 if (powerActionPending) return;
                 powerActionPending = true;
                 if (activeMenu != null) activeMenu.IsOpen = false;
+                // Dismiss immediately so Start never hangs open while Windows suspends or shuts down.
+                Dismiss();
                 try
                 {
-                    if (await Task.Run(action)) Dismiss();
-                    else if (IsVisible) ShowLaunchFailure("Windows güç işlemini başlatamadı.");
+                    await Task.Run(action);
                 }
                 finally { powerActionPending = false; }
             };

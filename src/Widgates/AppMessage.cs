@@ -26,10 +26,20 @@ namespace Widgates
         {
             get
             {
-                return string.Equals(AppId, "Microsoft.ScreenSketch_8wekyb3d8bbwe!App", StringComparison.OrdinalIgnoreCase)
-                    && ((Sender ?? "").StartsWith("Ekran görüntüsü panoya kopyalandı", StringComparison.OrdinalIgnoreCase)
-                        || (Sender ?? "").StartsWith("Screenshot copied", StringComparison.OrdinalIgnoreCase)
-                        || (Sender ?? "").StartsWith("Snip copied", StringComparison.OrdinalIgnoreCase));
+                bool snippingApp = (AppId ?? "").StartsWith("Microsoft.ScreenSketch", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(AppName, "Ekran Alıntısı Aracı", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(AppName, "Snipping Tool", StringComparison.OrdinalIgnoreCase);
+                if (!snippingApp) return false;
+                string combined = ((Sender ?? "") + " " + (Body ?? "")).Trim();
+                bool mentionsCapture = combined.IndexOf("ekran görüntüsü", StringComparison.OrdinalIgnoreCase) >= 0
+                    || combined.IndexOf("ekran alıntısı", StringComparison.OrdinalIgnoreCase) >= 0
+                    || combined.IndexOf("screenshot", StringComparison.OrdinalIgnoreCase) >= 0
+                    || combined.IndexOf("snip", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool mentionsResult = combined.IndexOf("kopyalandı", StringComparison.OrdinalIgnoreCase) >= 0
+                    || combined.IndexOf("kaydedildi", StringComparison.OrdinalIgnoreCase) >= 0
+                    || combined.IndexOf("copied", StringComparison.OrdinalIgnoreCase) >= 0
+                    || combined.IndexOf("saved", StringComparison.OrdinalIgnoreCase) >= 0;
+                return mentionsCapture && mentionsResult;
             }
         }
         internal static bool IsWhatsApp(string id)

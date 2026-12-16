@@ -66,13 +66,39 @@ namespace Widgates
                     CreateNoWindow = true
                 };
                 using (var process = Process.Start(command))
-                    return process != null && (!process.WaitForExit(5000) || process.ExitCode == 0);
+                    return process != null && (!process.WaitForExit(1500) || process.ExitCode == 0);
             }
             catch (Win32Exception) { return false; }
             catch (InvalidOperationException) { return false; }
         }
 
         internal static bool Sleep()
+        {
+            return WithShutdownPrivilege(() => SetSuspendState(false, false, false));
+        }
+
+        internal static bool Hibernate()
+        {
+            return WithShutdownPrivilege(() => SetSuspendState(true, false, false)) || Shutdown("/h");
+        }
+
+        internal static bool PowerOff()
+        {
+            const uint ewxPowerOff = 0x00000008, ewxHybridShutdown = 0x00400000, reasonPlanned = 0x80000000;
+            return WithShutdownPrivilege(() =>
+                ExitWindowsEx(ewxPowerOff | ewxHybridShutdown, reasonPlanned)
+                || ExitWindowsEx(ewxPowerOff, reasonPlanned))
+                || Shutdown("/s /t 0");
+        }
+
+        internal static bool Restart()
+        {
+            const uint ewxReboot = 0x00000002, reasonPlanned = 0x80000000;
+            return WithShutdownPrivilege(() => ExitWindowsEx(ewxReboot, reasonPlanned))
+                || Shutdown("/r /t 0");
+        }
+
+        private static bool WithShutdownPrivilege(Func<bool> operation)
         {
             IntPtr token;
             if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token)) return false; // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY
@@ -85,7 +111,7 @@ namespace Widgates
                 int size = Marshal.SizeOf(typeof(TokenPrivileges)), returned;
                 if (!AdjustTokenPrivileges(token, false, ref request, size, out old, out returned) || Marshal.GetLastWin32Error() != 0)
                     return false;
-                try { return SetSuspendState(false, false, false); }
+                try { return operation(); }
                 finally
                 {
                     if (old.Count != 0) AdjustTokenPrivileges(token, false, ref old, size, out request, out returned);
@@ -122,6 +148,8 @@ namespace Widgates
         [return: MarshalAs(UnmanagedType.U1)]
         private static extern bool SetSuspendState([MarshalAs(UnmanagedType.U1)] bool hibernate,
             [MarshalAs(UnmanagedType.U1)] bool forceCritical, [MarshalAs(UnmanagedType.U1)] bool disableWakeEvent);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool ExitWindowsEx(uint flags, uint reason);
         [DllImport("user32.dll")] internal static extern bool LockWorkStation();
         [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);

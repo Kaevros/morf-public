@@ -25,7 +25,7 @@ namespace Widgates
     {
         private const double HostWidth = 420;
         private const double CompactHeight = 36;
-        private const double TrackPreviewFontSize = 13;
+        private const double TrackPreviewFontSize = 12;
         private const string CompactMusicGlyph = "M 12 3 L 12 11 A 3 3 0 1 1 9 8 L 9 4 L 5 5 L 5 13 A 3 3 0 1 1 2 10 L 2 3 Z";
         private static readonly Brush Surface = ThemePalette.Surface;
         private static readonly Brush Accent = ThemePalette.Accent;
@@ -50,10 +50,11 @@ namespace Widgates
         private readonly Grid shellGrid;
         private readonly Grid compactContent;
         private readonly Grid compact;
-        private readonly TextBlock trackPreviewTitle;
+        private readonly TextBlock trackPreviewTitle, trackPreviewArtist;
         private readonly Grid trackPreviewContent;
         private readonly Image trackPreviewArtwork;
         private readonly FrameworkElement trackPreviewGlyph;
+        private readonly Border[] trackPreviewBars;
         private readonly Grid compactMarkContainer;
         private readonly TextBlock compactClock;
         private readonly DispatcherTimer clockTimer;
@@ -690,15 +691,28 @@ namespace Widgates
             shellGrid = new Grid();
             shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             shellGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            trackPreviewContent = new Grid { Margin = new Thickness(9, 0, 14, 0), Visibility = Visibility.Collapsed };
+            trackPreviewContent = new Grid { Margin = new Thickness(9, 0, 11, 0), Visibility = Visibility.Collapsed };
             trackPreviewContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            trackPreviewContent.ColumnDefinitions.Add(new ColumnDefinition());
+            trackPreviewContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            trackPreviewContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             trackPreviewContent.Children.Add(CreateTrackPreviewArtwork(out trackPreviewArtwork, out trackPreviewGlyph));
-            trackPreviewTitle = Label("", TrackPreviewFontSize, ThemePalette.Text, true);
-            trackPreviewTitle.VerticalAlignment = VerticalAlignment.Center;
+            var trackPreviewText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            trackPreviewTitle = Label("", 12, ThemePalette.Text, true);
+            trackPreviewTitle.LineHeight = 14;
+            trackPreviewTitle.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
             trackPreviewTitle.TextTrimming = TextTrimming.CharacterEllipsis;
-            Grid.SetColumn(trackPreviewTitle, 1);
-            trackPreviewContent.Children.Add(trackPreviewTitle);
+            trackPreviewArtist = Label("", 10, Muted);
+            trackPreviewArtist.LineHeight = 12;
+            trackPreviewArtist.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            trackPreviewArtist.TextTrimming = TextTrimming.CharacterEllipsis;
+            trackPreviewArtist.Visibility = Visibility.Collapsed;
+            trackPreviewText.Children.Add(trackPreviewTitle);
+            trackPreviewText.Children.Add(trackPreviewArtist);
+            Grid.SetColumn(trackPreviewText, 1);
+            trackPreviewContent.Children.Add(trackPreviewText);
+            var previewWave = CreateTrackPreviewWave(out trackPreviewBars);
+            Grid.SetColumn(previewWave, 2);
+            trackPreviewContent.Children.Add(previewWave);
             compact = new Grid();
             compact.Children.Add(compactContent);
             compact.Children.Add(trackPreviewContent);
@@ -1110,16 +1124,38 @@ namespace Widgates
                 return FloatingMode ? Math.Min(gap, Math.Max(0, available - CompactHeight)) : 0;
             }
         }
-        private double TrackPreviewWidth { get { return Math.Min(Width, settings.CompactWidth + 24); } }
-        private double TrackPreviewGap
+        private double TrackPreviewWidth { get { return Math.Min(Width, Math.Max(settings.CompactWidth + 24, 244)); } }
+        private double TrackPreviewGap { get { return 0; } }
+        private static string TrackPreviewText(string title) { return (title ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim(); }
+        private string TrackPreviewArtistText()
         {
-            get
-            {
-                double available = placement == null ? SystemParameters.WorkArea.Height : placement.AvailableSize.Height;
-                return Math.Min(4, Math.Max(0, available - CompactHeight));
-            }
+            string artist = TrackPreviewText(media.Artist);
+            if (artist.Length == 0 || string.Equals(artist, TrackPreviewText(media.Title), StringComparison.OrdinalIgnoreCase)) return "";
+            return artist;
         }
-        private static string TrackPreviewText(string title) { return title.Replace('\r', ' ').Replace('\n', ' '); }
+        private static StackPanel CreateTrackPreviewWave(out Border[] bars)
+        {
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0), IsHitTestVisible = false };
+            double[] heights = { 6, 11, 8 };
+            bars = new Border[heights.Length];
+            for (int index = 0; index < heights.Length; index++)
+            {
+                bars[index] = new Border
+                {
+                    Width = 2.2, Height = heights[index], CornerRadius = new CornerRadius(1.1),
+                    Background = Accent, VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, index < heights.Length - 1 ? 2 : 0, 0)
+                };
+                panel.Children.Add(bars[index]);
+            }
+            return panel;
+        }
+        private static void UpdateTrackPreviewWaveBrush(Border[] bars, Brush brush)
+        {
+            if (bars == null || brush == null) return;
+            foreach (var bar in bars) bar.Background = brush;
+        }
         private static Grid CreateTrackPreviewArtwork(out Image artwork, out FrameworkElement glyph)
         {
             var mark = new Grid { Width = 22, Height = 22, Margin = new Thickness(0, 0, 8, 0),
@@ -1180,7 +1216,7 @@ namespace Widgates
             bool trackPreview = peek.Active && !expanded;
             bool previewChanged = stateTrackPreview != trackPreview;
             bool closingPreview = stateTrackPreview && animateToHidden;
-            bool roundSurface = FloatingMode || trackPreview;
+            bool roundSurface = FloatingMode;
             material.Update(settings, SystemParameters.HighContrast);
             UpdateClockMaterial();
             if (messages.Active && !expanded) { ReleaseExpansionLayout(); RenderNotification(animate); return; }
@@ -1191,7 +1227,12 @@ namespace Widgates
                 compactContent.Visibility = trackPreview ? Visibility.Collapsed : Visibility.Visible;
                 trackPreviewContent.Visibility = trackPreview ? Visibility.Visible : Visibility.Collapsed;
                 trackPreviewTitle.Text = trackPreview ? TrackPreviewText(media.Title) : "";
+                string previewArtist = trackPreview ? TrackPreviewArtistText() : "";
+                trackPreviewArtist.Text = previewArtist;
+                trackPreviewArtist.Visibility = previewArtist.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                trackPreviewTitle.FontSize = previewArtist.Length > 0 ? 11.5 : 12.5;
                 UpdateTrackPreviewArtwork(trackPreviewArtwork, trackPreviewGlyph, trackPreview);
+                if (trackPreview) UpdateEqualizerColor();
             }
             shell.BorderThickness = hidden ? new Thickness(0) : roundSurface ? new Thickness(settings.Style != SurfaceStyle.Solid || SystemParameters.HighContrast ? 1 : 0) : DockLayout.Outline(dockEdge);
             if (!expanded) { CloseSourceDrawer(false); CancelTrackSwipe(); }
@@ -1335,7 +1376,7 @@ namespace Widgates
             if (hidden)
             {
                 shell.Background = material.Background; shell.BorderBrush = material.Edge; shell.BorderThickness = DockLayout.Outline(dockEdge); shell.Opacity = 1;
-                shell.CornerRadius = closingPreview ? new CornerRadius(CompactHeight / 2) : DockLayout.Corners(dockEdge, 18);
+                shell.CornerRadius = DockLayout.Corners(dockEdge, 18);
                 // A disappearing Windows toast already has its own fade.
                 compact.Visibility = closingPreview && messageView.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
                 var fade = new DoubleAnimation { To = 0, Duration = duration, EasingFunction = ease }; Timeline.SetDesiredFrameRate(fade, 60);
@@ -1611,6 +1652,8 @@ namespace Widgates
                 }
             }
             compactEqualizer.SetBrush(equalizerAccentBrush);
+            UpdateTrackPreviewWaveBrush(trackPreviewBars, equalizerAccentBrush);
+            UpdateTrackPreviewWaveBrush(messageTrackBars, equalizerAccentBrush);
         }
 
         private void UpdateCompactContent() { RenderCompactContent(media.IsPlaying); }

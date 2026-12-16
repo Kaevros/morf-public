@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5 - 2026-12-16
+
+- Refine track capsules, media notifications and screenshot previews.
+- Improve hidden tray context menus, smart-hide edge behavior and standalone Windows-key handling when Taskbar Island is active.
+- Expand Quick Settings controls for Bluetooth, display brightness and audio outputs, and improve Start power actions.
+
 ## 1.0.1 - 2026-12-12
 
 - Show a track title and artwork in a capsule when thin-line or auto-hide mode is active.

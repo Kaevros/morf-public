@@ -23,6 +23,11 @@ namespace Widgates
             Check(first.DisplayTitle(true) == "Başlık" && first.DisplayBody(true) == "İçerik"
                 && new AppMessage { AppName = "Takvim", Sender = "Toplantı" }.DisplayBody(true) == "",
                 "Visible notification text omits the app prefix and never substitutes an empty body with the app name");
+            Check(new AppMessage { AppId = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App", Sender = "Ekran görüntüsü panoya kopyalandı", Body = "Klasöre kaydedildi." }.IsScreenshotCapture
+                && new AppMessage { AppId = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App", Sender = "Ekran Alıntısı Aracı", Body = "Ekran görüntüsü kaydedildi." }.IsScreenshotCapture
+                && new AppMessage { AppId = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App", Sender = "Screenshot saved", Body = "" }.IsScreenshotCapture
+                && !new AppMessage { AppId = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App", Sender = "Ayarlar güncellendi", Body = "" }.IsScreenshotCapture,
+                "Screenshot capture simplification matches Turkish and English Snipping Tool capture toasts");
             var music = AppMessage.Create(4, moment, new[] { "NORMAL", "Da Poet & Kayra — NORMAL DELUXE" }, "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", "Apple Music");
             Check(MediaNotification.Matches(music, music.AppId, "NORMAL", "Da Poet & Kayra", "NORMAL DELUXE", "track-one")
                 && !MediaNotification.Matches(music, "Spotify.exe", "NORMAL", "Da Poet & Kayra", "", "track-one")
@@ -136,16 +141,18 @@ namespace Widgates
                 Call(widget, "OfferNotification", song); widget.UpdateLayout();
                 Check(peek.Active && Field<Grid>(widget, "messageIcon").Visibility == Visibility.Collapsed
                     && ReferenceEquals(Field<Image>(widget, "messageTrackArtwork").Source, cover)
+                    && Field<StackPanel>(widget, "messageTrackWave").Visibility == Visibility.Visible
                     && Field<TextBlock>(widget, "messageSender").Text == "NORMAL"
-                    && Field<ScrollViewer>(widget, "messageScroll").Visibility == Visibility.Collapsed
+                    && Field<TextBlock>(widget, "messageBody").Text == "Da Poet & Kayra"
+                    && Field<ScrollViewer>(widget, "messageScroll").Visibility == Visibility.Visible
                     && Field<Button>(widget, "messageDismiss").Visibility == Visibility.Collapsed
                     && Field<Border>(widget, "messageProgressFill").Visibility == Visibility.Collapsed
-                    && shell.ActualHeight == 36 && shell.CornerRadius == new CornerRadius(18),
-                    "A matched Spotify toast shows the track title and artwork in a 36-DIP capsule with reduced motion; active=" + peek.Active
-                    + "; title=" + Field<TextBlock>(widget, "messageSender").Text + "; height=" + shell.ActualHeight
-                    + "; corners=" + shell.CornerRadius + "; icon=" + Field<Grid>(widget, "messageIcon").Visibility
-                    + "; body=" + Field<ScrollViewer>(widget, "messageScroll").Visibility + "; dismiss=" + Field<Button>(widget, "messageDismiss").Visibility
-                    + "; progress=" + Field<Border>(widget, "messageProgressFill").Visibility);
+                    && shell.ActualHeight == 36 && shell.Margin.Top == 0
+                    && shell.CornerRadius == DockLayout.Corners(DockEdge.Top, 18)
+                    && shell.BorderThickness == DockLayout.Outline(DockEdge.Top),
+                    "A matched Spotify toast shows artwork, title, artist and wave bars in a 36-DIP docked capsule; active=" + peek.Active
+                    + "; title=" + Field<TextBlock>(widget, "messageSender").Text + "; artist=" + Field<TextBlock>(widget, "messageBody").Text
+                    + "; height=" + shell.ActualHeight + "; marginTop=" + shell.Margin.Top + "; corners=" + shell.CornerRadius);
                 Capture(shell, Path.Combine(output, "music-title.png"));
                 settings.Lightweight = LightweightMode.Never; settings.DisplayMode = DisplayMode.Line;
                 Call(widget, "ApplySettings", false);
@@ -159,13 +166,17 @@ namespace Widgates
                 // fixture directly and exercise the live notification rendering path.
                 peek.Offer(longTrack, true); widget.UpdateLayout();
                 var trackTitle = Field<TextBlock>(widget, "messageSender");
+                var trackArtist = Field<TextBlock>(widget, "messageBody");
                 var trackBody = Field<ScrollViewer>(widget, "messageScroll");
                 await Task.Delay(450); widget.UpdateLayout();
                 Check(trackTitle.TextWrapping == TextWrapping.NoWrap && trackTitle.TextTrimming == TextTrimming.CharacterEllipsis
-                    && trackTitle.ActualHeight > 0 && trackTitle.ActualHeight <= 19 && trackBody.Visibility == Visibility.Collapsed
-                    && trackTitle.TranslatePoint(new Point(0, trackTitle.ActualHeight), shell).Y <= shell.ActualHeight + 0.5
-                    && Math.Abs(shell.ActualHeight - 36) <= 0.5 && Math.Abs(shell.Margin.Top - 4) <= 0.5 && !shell.HasAnimatedProperties,
-                    "The long Spotify title stays on one line after the thin line opens as a capsule"
+                    && trackTitle.ActualHeight > 0 && trackTitle.ActualHeight <= 16
+                    && trackArtist.Text == media.Artist && trackArtist.TextWrapping == TextWrapping.NoWrap
+                    && trackArtist.TextTrimming == TextTrimming.CharacterEllipsis && trackBody.Visibility == Visibility.Visible
+                    && trackArtist.TranslatePoint(new Point(0, trackArtist.ActualHeight), shell).Y <= shell.ActualHeight + 0.5
+                    && Math.Abs(shell.ActualHeight - 36) <= 0.5 && Math.Abs(shell.Margin.Top) <= 0.5
+                    && shell.CornerRadius == DockLayout.Corners(DockEdge.Top, 18) && !shell.HasAnimatedProperties,
+                    "The long Spotify title and artist stay single-line inside the docked 36-DIP capsule"
                     + " (title height=" + trackTitle.ActualHeight + ", shell height=" + shell.ActualHeight
                     + ", top inset=" + shell.Margin.Top + ", animation=" + shell.HasAnimatedProperties + ")");
                 Capture(shell, Path.Combine(output, "music-long-track.png"));

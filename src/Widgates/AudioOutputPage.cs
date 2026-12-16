@@ -23,16 +23,18 @@ namespace Widgates
         private readonly TextBlock notice;
         private readonly Button back;
         private readonly Action layoutChanged;
+        private readonly Func<string, bool> openSettings;
         private AudioOutputWatch watch;
         private AudioDevice primary;
         private string routingError;
         private bool disposed, applying, loaded, settingLevels;
         private int refreshQueued, refreshNeeded, levelsQueued;
 
-        internal AudioOutputPage(AudioMirror mirror, Action close, Action layoutChanged)
+        internal AudioOutputPage(AudioMirror mirror, Action close, Action layoutChanged, Func<string, bool> openSettings = null)
         {
             this.mirror = mirror;
             this.layoutChanged = layoutChanged;
+            this.openSettings = openSettings ?? (uri => TaskbarWindows.Launch(uri));
             Margin = new Thickness(18, 12, 18, 14);
             PopupTheme.ApplyControls(Resources);
 
@@ -179,7 +181,15 @@ namespace Widgates
 
         private void SelectDevice(AudioDevice device)
         {
-            if (mode.IsChecked != true || primary == null || device.Default) return;
+            if (disposed || device.Default) return;
+            if (mode.IsChecked != true)
+            {
+                routingError = openSettings("ms-settings:sound") ? null : "Windows Ses ayarları açılamadı.";
+                UpdateRows();
+                if (IsOpen) layoutChanged();
+                return;
+            }
+            if (primary == null) return;
             routingError = null;
             if (selected.Remove(device.Id)) mirror.ResetLevel(device.Id);
             else if (selected.Count < AudioMirror.MaximumTargets) selected.Add(device.Id);
@@ -265,17 +275,18 @@ namespace Widgates
             mode.IsEnabled = multi || (primary != null && rows.Count > 1);
             foreach (var row in rows)
             {
-                bool editable = multi && primary != null && !row.Device.Default;
-                bool included = editable && selected.Contains(row.Device.Id);
-                row.Button.Visibility = editable ? Visibility.Visible : Visibility.Collapsed;
-                row.Button.IsEnabled = included || selected.Count < AudioMirror.MaximumTargets;
-                row.ReadOnly.Visibility = editable ? Visibility.Collapsed : Visibility.Visible;
+                bool selectable = !row.Device.Default && (!multi || primary != null);
+                bool included = multi && selectable && selected.Contains(row.Device.Id);
+                row.Button.Visibility = selectable ? Visibility.Visible : Visibility.Collapsed;
+                row.Button.IsEnabled = !multi || included || selected.Count < AudioMirror.MaximumTargets;
+                AutomationProperties.SetHelpText(row.Button, multi ? "" : "Windows Ses ayarlarını açar");
+                row.ReadOnly.Visibility = selectable ? Visibility.Collapsed : Visibility.Visible;
                 row.Selection.Visibility = included ? Visibility.Visible : Visibility.Collapsed;
                 row.Level.Visibility = included ? Visibility.Visible : Visibility.Collapsed;
                 AutomationProperties.SetItemStatus(row.Button, included ? "Seçili" : "");
             }
             RefreshLevels();
-            notice.Text = multi && routingError != null ? routingError :
+            notice.Text = routingError != null ? routingError :
                 !loaded ? "Çıkışlar yükleniyor…" : rows.Count == 0 ? "Ses çıkışı bulunamadı." : "";
             notice.Visibility = notice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
