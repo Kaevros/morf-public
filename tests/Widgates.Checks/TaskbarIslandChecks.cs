@@ -164,6 +164,13 @@ namespace Widgates
             var imported = new TaskbarPinItem { Key = "imported" };
             var merged = TaskbarPins.Merge(new[] { local, previous }, new[] { duplicate, imported });
             Check(merged.SequenceEqual(new[] { local, previous, imported }), "Windows pin import preserves the local list and appends only missing pins");
+            var pinA = new TaskbarPinItem { Key = "app:first", LaunchPath = @"shell:AppsFolder\First!App", Name = "First" };
+            var pinB = new TaskbarPinItem { Key = "other", LaunchPath = @"shell:AppsFolder\FIRST!APP", Name = "First" };
+            var pinC = new TaskbarPinItem { Key = "exe:brave", LaunchPath = @"C:\Program Files\Brave\brave.exe", Name = "Brave" };
+            Check(TaskbarPins.SamePin(pinA, pinB) && !TaskbarPins.SamePin(pinA, pinC),
+                "SamePin matches pins by normalized AppsFolder or executable identity across key variations");
+            var probeNet = TaskbarNetwork.Read();
+            Check(probeNet.Hint != null, "TaskbarNetwork.Read returns a valid struct without throwing");
             var firstStart = new TaskbarPinItem { Key = "app:first", LaunchPath = @"shell:AppsFolder\First!App" };
             var secondStart = new TaskbarPinItem { Key = "app:second", LaunchPath = @"shell:AppsFolder\Second" };
             var startLayout = TaskbarStartLayout.Parse("{\"pinnedList\":[{\"desktopAppId\":\"Second\"},{\"packagedAppId\":\"First!App\"},{\"desktopAppId\":\"Second\"}]}",
@@ -613,7 +620,7 @@ namespace Widgates
                 IntPtr before = GetForegroundWindow();
                 TaskbarEntry clicked = null, closed = null;
                 preview.ShowAt(anchor, new[] { entry }, null, selected => clicked = selected, selected => closed = selected);
-                Check(preview.IsVisible && preview.LiveCount == 1 && GetForegroundWindow() == before,
+                Check(preview.IsVisible && preview.LiveCount == 1 && GetForegroundWindow() == before && !preview.Pinned,
                     "DWM registers a live desktop thumbnail without stealing focus");
                 Descendants(preview).OfType<Button>().Single(button => Equals(AutomationProperties.GetName(button), entry.Title))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -621,10 +628,17 @@ namespace Widgates
                 Descendants(preview).OfType<Button>().Single(button => Equals(button.Content, "×"))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(closed == entry, "The thumbnail close button targets its own window");
+                preview.PromoteToPinned("sample-slot");
+                Check(preview.Pinned && preview.Topmost, "Promoting a multi-window preview enters interactive topmost pinned mode");
+                var minimizedEntry = new TaskbarEntry { Handle = entry.Handle, ProcessId = entry.ProcessId, Title = "Küçültülmüş Pencere", Minimized = true };
+                preview.ShowAt(anchor, new[] { minimizedEntry }, null, selected => clicked = selected, selected => closed = selected, pinned: true, slotKey: "sample-slot");
+                Check(preview.Pinned && Descendants(preview).OfType<TextBlock>().Any(tb => tb.Text == "Küçültülmüş"),
+                    "Pinned preview displays a clear placeholder card for minimized windows");
                 sample.Close();
                 Check(!preview.UpdateEntries(new TaskbarEntry[0]), "A disappeared source invalidates its preview");
                 preview.Dismiss();
-                Check(preview.LiveCount == 0 && !preview.IsVisible, "Dismissing the preview releases the native thumbnail");
+                Check(preview.LiveCount == 0 && !preview.IsVisible && preview.RecentlyClosedFor("sample-slot"),
+                    "Dismissing the preview releases the native thumbnail and records toggle cooldown");
             }
             finally { preview.Close(); if (sample.IsVisible) sample.Close(); }
         }
@@ -681,7 +695,7 @@ namespace Widgates
             try
             {
                 start.ApplySurface(settings); start.ToggleAt(first, false); start.UpdateLayout();
-                Check(start.IsVisible && !start.Topmost, "Morf Start opens as an anchored normal WPF window");
+                Check(start.IsVisible && start.Topmost, "Morf Start opens above PiP and normal windows as an anchored topmost WPF panel");
                 var search = Descendants(start).OfType<TextBox>().Single();
                 Check(FocusManager.GetFocusedElement(start) == search, "Opening Start from its normal button focuses search for the first keystroke");
                 int expectedIcons = Math.Max(1, (liveStart ?? fixtures).Count);
@@ -696,6 +710,13 @@ namespace Widgates
                         && button.Content is TextBlock && ((TextBlock)button.Content).Text == "\uE713"),
                     "Start uses the Morf logo and the shared Windows settings glyph");
                 Capture(start, Path.Combine(output, "start.png"));
+                var startPinSample = new TaskbarPinItem { Key = "test:intel", Name = "Intel Graphics", LaunchPath = @"shell:AppsFolder\Intel!App" };
+                start.ToggleStartPin(startPinSample);
+                Check(start.IsStartPinned(startPinSample),
+                    "Start pin management adds a pin immediately and tracks its pinned state");
+                start.ToggleStartPin(startPinSample);
+                Check(!start.IsStartPinned(startPinSample),
+                    "Toggling an existing Start pin removes it cleanly");
                 var power = Descendants(start).OfType<Button>().Single(button => Equals(button.ToolTip, "Güç seçenekleri"));
                 power.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var powerMenu = (ContextMenu)typeof(TaskbarStartMenuWindow).GetField("activeMenu", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(start);

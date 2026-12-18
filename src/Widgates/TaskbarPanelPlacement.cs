@@ -14,8 +14,31 @@ namespace Widgates
         private readonly bool trailing, centered;
 
         internal TaskbarPanelPlacement(DisplayMonitor monitor, FrameworkElement target, bool trailing, bool centered = false)
-            : this(monitor.Work, new Rect(target.PointToScreen(new Point()), target.PointToScreen(new Point(target.ActualWidth, target.ActualHeight))), monitor.Scale, trailing, centered)
+            : this(monitor.Work, SafeAnchorPixels(monitor, target), monitor.Scale, trailing, centered)
         {
+        }
+
+        private static Rect SafeAnchorPixels(DisplayMonitor monitor, FrameworkElement target)
+        {
+            if (target != null && PresentationSource.FromVisual(target) != null)
+            {
+                try
+                {
+                    return new Rect(target.PointToScreen(new Point()),
+                        target.PointToScreen(new Point(Math.Max(1, target.ActualWidth), Math.Max(1, target.ActualHeight))));
+                }
+                catch (InvalidOperationException) { }
+            }
+            double height = Math.Max(1, Math.Round(40 * (monitor.Scale > 0 ? monitor.Scale : 1)));
+            return new Rect(monitor.Work.Left, monitor.Bounds.Bottom - height, Math.Max(1, monitor.Work.Width), height);
+        }
+
+        internal static void RaiseTopmost(Window window)
+        {
+            if (window == null) return;
+            IntPtr handle = new WindowInteropHelper(window).EnsureHandle();
+            if (handle != IntPtr.Zero)
+                SetWindowPos(handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
         }
 
         internal TaskbarPanelPlacement(Rect workPixels, Rect anchorPixels, double scale, bool trailing, bool centered = false)

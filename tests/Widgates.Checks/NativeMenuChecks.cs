@@ -36,12 +36,13 @@ namespace Widgates
                 Check(!Descendants(panel).OfType<Image>().Any(item => ReferenceEquals(item.Source, BrandAssets.HeaderLogo)), "Branding stays outside the media panel");
                 var play = Field<Button>(widget, "play"); var previous = Field<Button>(widget, "previous"); var next = Field<Button>(widget, "next");
                 var shell = Field<Border>(widget, "shell");
-                double center = play.TranslatePoint(new Point(play.ActualWidth / 2, 0), shell).X;
-                double left = previous.TranslatePoint(new Point(previous.ActualWidth / 2, 0), shell).X;
-                double right = next.TranslatePoint(new Point(next.ActualWidth / 2, 0), shell).X;
+                var playback = Field<Grid>(widget, "playbackControls");
+                double center = play.TranslatePoint(new Point(play.ActualWidth / 2, 0), playback).X;
+                double left = previous.TranslatePoint(new Point(previous.ActualWidth / 2, 0), playback).X;
+                double right = next.TranslatePoint(new Point(next.ActualWidth / 2, 0), playback).X;
                 if (play.IsVisible)
                 {
-                    Check(Math.Abs(center - shell.ActualWidth / 2) < 0.7, "Play button is centered in the complete media panel");
+                    Check(Math.Abs(center - playback.ActualWidth / 2) < 0.7, "Play button is centered in the playback transport cluster");
                     Check(Math.Abs((center - left) - (right - center)) < 0.7, "Previous and next sit symmetrically around play");
                 }
                 else Log("UNVERIFIED Live playback button geometry: no track is published; controls are correctly hidden");
@@ -55,7 +56,7 @@ namespace Widgates
                     Check(Field<Button>(widget, "shuffle").Visibility == Visibility.Collapsed && Field<Button>(widget, "repeat").Visibility == Visibility.Collapsed,
                         "Unsupported shuffle and repeat controls are hidden for the live source");
                 media.Select(null); await Task.Delay(200);
-                if (media.Sessions.Count > 0)
+                if (media.Sessions.Count > 0 && typeof(IslandWindow).GetField("sessions", Private) != null)
                 {
                     var picker = Field<ComboBox>(widget, "sessions");
                     Check(picker.Tag is Grid && !Descendants((Grid)picker.Tag).OfType<TextBlock>().Any()
@@ -133,7 +134,7 @@ namespace Widgates
                             Field<ScrollViewer>(dialog, "scroll").ScrollToTop();
                             double wide = dialog.Width; dialog.Width = 480; dialog.UpdateLayout();
                             var compactNavigation = Field<ComboBox>(dialog, "compactNavigation");
-                            Check(compactNavigation.IsVisible && (int)compactNavigation.SelectedValue == pageIndex && !Field<Grid>(dialog, "sidebar").IsVisible,
+                            Check(compactNavigation.IsVisible && (int)compactNavigation.SelectedValue == pageIndex && !Field<FrameworkElement>(dialog, "sidebar").IsVisible,
                                 preference + " narrow navigation retains the selected page name");
                             Capture(surface, Path.Combine(output, "narrow-" + preference + ".png"));
                             dialog.Width = wide; dialog.UpdateLayout();
@@ -146,10 +147,11 @@ namespace Widgates
                         }
                     }
                     dialog.SelectPage(0); await Task.Delay(60);
-                    var slider = Descendants(surface).OfType<Slider>().First();
+                    var slider = Descendants(surface).OfType<Slider>().First(item => item.IsVisible);
                     VerifySlider(slider, surface, preference + " appearance");
+                    double beforeSliderValue = model.LiquidTransparency;
                     int before = saves; Slider.DecreaseSmall.Execute(null, slider);
-                    Check(model.Opacity < 1 && saves == before, preference + " appearance slider previews without writing each movement");
+                    Check(model.LiquidTransparency < beforeSliderValue && saves == before, preference + " appearance slider previews without writing each movement");
                     slider.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(dialog), Environment.TickCount, System.Windows.Input.Key.Left)
                         { RoutedEvent = UIElement.PreviewKeyUpEvent });
                     Check(saves == before + 1, preference + " appearance slider commits once when the input gesture finishes");

@@ -66,8 +66,11 @@ namespace Widgates
 
         internal bool IsLight { get; private set; }
         internal Color BaseSurfaceColor { get; private set; }
+        internal Color AccentColor { get; private set; }
         internal bool IsLiquidGlass { get; private set; }
+        internal bool HasBackdrop { get; private set; }
         internal float LiquidBlurIntensity { get; private set; }
+        internal float BackdropBlurIntensity { get { return LiquidBlurIntensity; } }
 
         internal UiPalette()
         {
@@ -84,14 +87,16 @@ namespace Widgates
                 new[] { 0.0, 0.50, 1.0 });
         }
 
-        internal void Apply(bool light, SurfaceStyle style, double liquidTransparency, bool highContrast)
+        internal void Apply(bool light, SurfaceStyle style, double liquidTransparency, bool highContrast, double opacity = 0.85, string glassTint = "")
         {
             if (highContrast)
             {
                 IsLight = false;
                 IsLiquidGlass = false;
+                HasBackdrop = false;
                 LiquidBlurIntensity = 0f;
                 BaseSurfaceColor = SystemColors.WindowColor;
+                AccentColor = SystemColors.HighlightColor;
                 foreach (var brush in new[] { Surface, Card, Shelf, Button, PopupSurface, TooltipSurface, PopupCard }) Set(brush, SystemColors.WindowColor);
                 foreach (var brush in new[] { Text, Muted }) Set(brush, SystemColors.WindowTextColor);
                 foreach (var brush in new[] { Accent, StrokeHover, Stroke, ControlTrack, ControlBorder, popupEdgeTop, popupEdgeMid, popupEdgeBottom }) Set(brush, SystemColors.HighlightColor);
@@ -108,30 +113,34 @@ namespace Widgates
             }
 
             bool liquid = style == SurfaceStyle.LiquidGlass;
+            bool backdrop = MaterialSurface.UsesBackdrop(style);
             IsLight = light;
             IsLiquidGlass = liquid;
-            LiquidBlurIntensity = liquid ? MaterialSurface.BlurForTransparency(liquidTransparency) : 0f;
+            HasBackdrop = backdrop;
+            LiquidBlurIntensity = backdrop ? MaterialSurface.BlurForSurface(style, liquidTransparency, opacity) : 0f;
             BaseSurfaceColor = light ? Color.FromRgb(0xF3, 0xF3, 0xF5) : Color.FromRgb(0x24, 0x24, 0x26);
             Set(Surface, BaseSurfaceColor);
 
             if (liquid)
             {
-                int level = MaterialSurface.LevelOf(liquidTransparency);
-                byte popupAlpha = level == 0 ? MaterialSurface.LiquidFillOpacity(level, light)
-                    : (light ? (byte)(level == 1 ? 163 : 196) : (byte)(level == 1 ? 149 : 178));
-                byte cardAlpha = light
-                    ? (byte)(level == 0 ? 64 : level == 1 ? 96 : 132)
-                    : (byte)(level == 0 ? 14 : level == 1 ? 20 : 28);
-                byte shelfAlpha = light
-                    ? (byte)(level == 0 ? 48 : level == 1 ? 74 : 104)
-                    : (byte)(level == 0 ? 42 : level == 1 ? 58 : 76);
-                byte buttonAlpha = light
-                    ? (byte)(level == 0 ? 72 : level == 1 ? 104 : 138)
-                    : (byte)(level == 0 ? 18 : level == 1 ? 26 : 36);
+                double t = WidgetSettings.ClampLiquidTransparency(liquidTransparency);
+                byte popupAlpha = (byte)Math.Round(light
+                    ? MaterialSurface.Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 212.0, 196.0, 163.0, 56.0, 32.0 })
+                    : MaterialSurface.Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 198.0, 178.0, 149.0, 41.0, 26.0 }));
+                byte cardAlpha = (byte)Math.Round(light
+                    ? MaterialSurface.Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 150.0, 132.0, 96.0, 64.0, 44.0 })
+                    : MaterialSurface.Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 34.0, 28.0, 20.0, 14.0, 10.0 }));
+                byte shelfAlpha = (byte)Math.Round(light
+                    ? MaterialSurface.Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 120.0, 104.0, 74.0, 48.0, 34.0 })
+                    : MaterialSurface.Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 88.0, 76.0, 58.0, 42.0, 32.0 }));
+                byte buttonAlpha = (byte)Math.Round(light
+                    ? MaterialSurface.Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 156.0, 138.0, 104.0, 72.0, 52.0 })
+                    : MaterialSurface.Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 42.0, 36.0, 26.0, 18.0, 14.0 }));
 
                 Set(Text, light ? 0x111318 : 0xFFFFFF);
                 Set(Muted, light ? Color.FromArgb(198, 36, 40, 50) : Color.FromArgb(208, 224, 228, 236));
                 Set(Accent, light ? 0x0A84FF : 0x5E9BFF);
+                AccentColor = Accent.Color;
                 Set(AccentInk, light ? 0xFFFFFF : 0x0E131F);
                 Set(AccentDark, light ? Color.FromArgb(46, 10, 132, 255) : Color.FromArgb(58, 94, 155, 255));
                 Set(AccentHover, light ? 0x262830 : 0xECEEF2);
@@ -152,26 +161,34 @@ namespace Widgates
             }
             else
             {
-                Set(Text, light ? 0x202024 : 0xF5F5F7);
-                Set(Muted, light ? 0x66666D : 0xAEAEB5);
-                Set(Accent, light ? 0x5856D6 : 0xA5A3FF);
-                Set(AccentInk, light ? 0xFFFFFF : 0x14141C);
-                Set(AccentDark, light ? 0xEBEAFF : 0x35334F);
-                Set(AccentHover, light ? 0x424246 : 0xD7D7DC);
-                Set(Stroke, light ? 0xD4D4DA : 0x48484D);
-                Set(StrokeHover, light ? 0xA9A9B0 : 0x6E6E76);
-                Set(ControlTrack, light ? 0xC6C6CE : 0x55555E);
-                Set(ControlBorder, light ? 0xD4D4DA : 0x48484D);
-                Set(Card, light ? 0xFFFFFF : 0x303034);
-                Set(Shelf, light ? 0xE8E8ED : 0x202023);
-                Set(Button, light ? 0xE4E4E9 : 0x3A3A40);
-                Set(Hover, light ? 0xDADAE2 : 0x46464E);
-                Set(Pressed, light ? 0xCACAD4 : 0x51515B);
-                Set(PlaySurface, light ? 0x262629 : 0xF5F5F7);
-                Set(PlayInk, light ? 0xFFFFFF : 0x232326);
-                Set(PopupSurface, BaseSurfaceColor);
-                Set(TooltipSurface, BaseSurfaceColor);
-                Set(PopupCard, light ? 0xFFFFFF : 0x303034);
+                string normTint = WidgetSettings.NormalizeGlassTint(glassTint);
+                Color tintBase = normTint.Length == 0
+                    ? (light ? Color.FromRgb(244, 245, 248) : Color.FromRgb(26, 26, 30))
+                    : MaterialSurface.Mix(BaseSurfaceColor, (Color)ColorConverter.ConvertFromString(normTint), light ? 0.28 : 0.42);
+                double clampedOpacity = WidgetSettings.ClampOpacity(opacity);
+                byte popupAlpha = (byte)Math.Max(140, Math.Min(250, Math.Round(140 + (clampedOpacity - 0.45) / 0.55 * 108)));
+
+                Set(Text, light ? 0x14161C : 0xFFFFFF);
+                Set(Muted, light ? Color.FromArgb(204, 42, 46, 56) : Color.FromArgb(212, 224, 228, 236));
+                Set(Accent, light ? 0x0A84FF : 0x5E9BFF);
+                AccentColor = Accent.Color;
+                Set(AccentInk, light ? 0xFFFFFF : 0x0E131F);
+                Set(AccentDark, light ? Color.FromArgb(48, 10, 132, 255) : Color.FromArgb(62, 94, 155, 255));
+                Set(AccentHover, light ? 0x262830 : 0xECEEF2);
+                Set(Stroke, light ? Color.FromArgb(44, 18, 22, 32) : Color.FromArgb(42, 255, 255, 255));
+                Set(StrokeHover, light ? Color.FromArgb(76, 18, 22, 32) : Color.FromArgb(78, 255, 255, 255));
+                Set(ControlTrack, light ? Color.FromArgb(88, 18, 22, 32) : Color.FromArgb(96, 255, 255, 255));
+                Set(ControlBorder, light ? Color.FromArgb(66, 18, 22, 32) : Color.FromArgb(68, 255, 255, 255));
+                Set(Card, light ? Color.FromArgb(128, 255, 255, 255) : Color.FromArgb(28, 255, 255, 255));
+                Set(Shelf, light ? Color.FromArgb(92, 232, 236, 244) : Color.FromArgb(72, 0, 0, 0));
+                Set(Button, light ? Color.FromArgb(136, 255, 255, 255) : Color.FromArgb(36, 255, 255, 255));
+                Set(Hover, light ? Color.FromArgb(186, 255, 255, 255) : Color.FromArgb(62, 255, 255, 255));
+                Set(Pressed, light ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(90, 255, 255, 255));
+                Set(PlaySurface, light ? Color.FromArgb(240, 22, 24, 30) : Color.FromArgb(245, 255, 255, 255));
+                Set(PlayInk, light ? 0xFFFFFF : 0x16181E);
+                Set(PopupSurface, Color.FromArgb(popupAlpha, tintBase.R, tintBase.G, tintBase.B));
+                Set(TooltipSurface, Color.FromArgb(242, tintBase.R, tintBase.G, tintBase.B));
+                Set(PopupCard, Color.FromArgb(popupAlpha, tintBase.R, tintBase.G, tintBase.B));
             }
 
             Set(ToggleKnob, 0xFFFFFF);
@@ -193,7 +210,7 @@ namespace Widgates
             Set(sheenStop0, Color.FromArgb((byte)(light ? 24 : 10), 255, 255, 255));
             Set(sheenStop1, Colors.Transparent);
 
-            if (liquid)
+            if (backdrop)
             {
                 Set(popupEdgeTop, Color.FromArgb((byte)(light ? 175 : 64), 255, 255, 255));
                 Set(popupEdgeMid, light ? Color.FromArgb(34, 20, 24, 36) : Color.FromArgb(20, 255, 255, 255));
@@ -305,10 +322,15 @@ namespace Widgates
         internal static ThemePreference Preference { get; private set; }
         internal static bool IsLight { get { return Global.IsLight; } }
         internal static Color BaseSurfaceColor { get { return Global.BaseSurfaceColor; } }
+        internal static Color AccentColor { get { return Global.AccentColor; } }
         internal static SurfaceStyle ActiveSurfaceStyle { get; private set; }
         internal static double ActiveLiquidTransparency { get; private set; }
+        internal static double ActiveOpacity { get; private set; }
+        internal static string ActiveGlassTint { get; private set; }
         internal static bool IsLiquidGlass { get { return Global.IsLiquidGlass; } }
+        internal static bool HasBackdrop { get { return Global.HasBackdrop; } }
         internal static float LiquidBlurIntensity { get { return Global.LiquidBlurIntensity; } }
+        internal static float BackdropBlurIntensity { get { return Global.BackdropBlurIntensity; } }
         internal static event Action SurfaceChanged;
 
         private static readonly string SettingsPath = Path.Combine(
@@ -316,8 +338,10 @@ namespace Widgates
 
         static ThemePalette()
         {
-            ActiveSurfaceStyle = SurfaceStyle.SoftGlass;
+            ActiveSurfaceStyle = SurfaceStyle.LiquidGlass;
             ActiveLiquidTransparency = 0.50;
+            ActiveOpacity = 0.85;
+            ActiveGlassTint = "";
             try
             {
                 string stored = AtomicTextFile.Read(SettingsPath, 64, value => { ThemePreference parsed; return Enum.TryParse(value.Trim(), out parsed) && Enum.IsDefined(typeof(ThemePreference), parsed); });
@@ -354,12 +378,19 @@ namespace Widgates
             catch (SecurityException) { return false; }
         }
 
-        internal static void ApplySurface(SurfaceStyle style, double liquidTransparency)
+        internal static void ApplySurface(SurfaceStyle style, double liquidTransparency, double opacity = 0.85, string glassTint = "")
         {
             double clamped = WidgetSettings.ClampLiquidTransparency(liquidTransparency);
-            bool changed = ActiveSurfaceStyle != style || Math.Abs(ActiveLiquidTransparency - clamped) > 0.001;
+            double clampedOpacity = WidgetSettings.ClampOpacity(opacity);
+            string normalizedTint = WidgetSettings.NormalizeGlassTint(glassTint);
+            bool changed = ActiveSurfaceStyle != style
+                || Math.Abs(ActiveLiquidTransparency - clamped) > 0.001
+                || Math.Abs(ActiveOpacity - clampedOpacity) > 0.001
+                || !string.Equals(ActiveGlassTint ?? "", normalizedTint, StringComparison.OrdinalIgnoreCase);
             ActiveSurfaceStyle = style;
             ActiveLiquidTransparency = clamped;
+            ActiveOpacity = clampedOpacity;
+            ActiveGlassTint = normalizedTint;
             Refresh();
             if (changed) NotifySurfaceChanged();
         }
@@ -387,7 +418,7 @@ namespace Widgates
                 catch (UnauthorizedAccessException) { light = true; }
                 catch (IOException) { light = true; }
             }
-            Global.Apply(light, ActiveSurfaceStyle, ActiveLiquidTransparency, highContrast);
+            Global.Apply(light, ActiveSurfaceStyle, ActiveLiquidTransparency, highContrast, ActiveOpacity, ActiveGlassTint);
         }
     }
 }

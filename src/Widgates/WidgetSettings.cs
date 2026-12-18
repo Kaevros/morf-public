@@ -87,9 +87,9 @@ namespace Widgates
         internal WidgetSettings()
         {
             HideWhenIdle = OpenOnHover = true;
-            Opacity = 1;
-            LiquidTransparency = 0.55;
-            Style = SurfaceStyle.SoftGlass;
+            Opacity = 0.85;
+            LiquidTransparency = 0.50;
+            Style = SurfaceStyle.LiquidGlass;
             GlassStrength = 0.6;
             FollowDesktops = true;
             AutoPauseOthers = ScrollVolume = HideInGames = true;
@@ -114,6 +114,7 @@ namespace Widgates
             var settings = new WidgetSettings();
             bool hasGamePreference = false, hasWindowsNotifications = false;
             bool advancedPip = false, nativePip = false;
+            bool legacyGlassStyle = false;
             try
             {
                 string text = AtomicTextFile.Read(path, MaximumLength, value => value.Contains("=") && !value.Contains("\0")
@@ -194,11 +195,22 @@ namespace Widgates
                         else if (key == "TaskbarQuickTileOrder") settings.TaskbarQuickTileOrder = QuickTileOrder.Normalize(value);
                         else if (key == "TaskbarShowClock" && bool.TryParse(value, out enabled)) settings.TaskbarShowClock = enabled;
                         else if (key == "Dock" && Enum.TryParse(value, out dock) && Enum.IsDefined(typeof(DockPreference), dock)) settings.Dock = dock;
-                        else if (key == "Style" && Enum.TryParse(value, out style) && Enum.IsDefined(typeof(SurfaceStyle), style)) settings.Style = style;
+                        else if (key == "Style")
+                        {
+                            if (Enum.TryParse(value, out style) && Enum.IsDefined(typeof(SurfaceStyle), style))
+                                settings.Style = style;
+                            else if (string.Equals(value, "Solid", StringComparison.OrdinalIgnoreCase))
+                                settings.Style = SurfaceStyle.Gradient;
+                            else if (string.Equals(value, "Glass", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(value, "SoftGlass", StringComparison.OrdinalIgnoreCase))
+                                legacyGlassStyle = true;
+                        }
                         else if (key == "GlassTint") settings.GlassTint = NormalizeGlassTint(value);
                         else if (key == "GlassStrength" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out opacity)
                             && !double.IsNaN(opacity) && !double.IsInfinity(opacity)) settings.GlassStrength = ClampStrength(opacity);
                     }
+                    if (legacyGlassStyle)
+                        settings.Style = string.IsNullOrEmpty(settings.GlassTint) ? SurfaceStyle.LiquidGlass : SurfaceStyle.Gradient;
                     if (!hasGamePreference) settings.HideInFullscreen = false;
                 }
             }

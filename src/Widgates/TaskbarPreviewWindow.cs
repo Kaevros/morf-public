@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -13,13 +14,29 @@ namespace Widgates
 {
     internal sealed class TaskbarPreviewWindow : Window
     {
-        private const double CardWidth = 238;
-        private const double PreviewHeight = 220;
+        private const double DefaultCardWidth = 238;
+        private const double MinCardWidth = 168;
+        private const double MaxRowHeight = 205;
+        private const int ExNoActivate = 0x08000000;
+        private const int ExToolWindow = 0x00000080;
         private readonly UniformGrid cards = new UniformGrid();
         private readonly List<PreviewCard> content = new List<PreviewCard>();
+        private readonly ControlTemplate previewButtonTemplate;
         private IntPtr handle;
-        private int regionWidth, regionHeight, regionDiameter, lastCapacity = 4;
+        private int regionWidth, regionHeight, regionDiameter, lastCapacity = 12;
+        private bool pinnedMode, showing;
+        private long closedAtTick;
+        private string lastSlotKey;
+        private TaskbarPanelPlacement placement;
         internal int LiveCount { get { return content.FindAll(card => card.Thumbnail != IntPtr.Zero).Count; } }
+        internal bool Pinned { get { return pinnedMode && IsVisible; } }
+        internal event Action Dismissed;
+
+        internal bool RecentlyClosedFor(string slotKey)
+        {
+            return !string.IsNullOrEmpty(slotKey) && string.Equals(lastSlotKey, slotKey, StringComparison.OrdinalIgnoreCase)
+                && closedAtTick > 0 && ClockTools.GetTickCount64() - closedAtTick < 240;
+        }
 
         internal TaskbarPreviewWindow()
         {
@@ -33,49 +50,115 @@ namespace Widgates
             WindowStartupLocation = WindowStartupLocation.Manual;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
             PopupTheme.ApplyTooltips(Resources);
+            previewButtonTemplate = PreviewButtonTemplate();
             Background = ThemePalette.Surface;
             Content = new Border { BorderThickness = new Thickness(1), BorderBrush = ThemePalette.Stroke,
                 CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), Padding = new Thickness(5), Child = cards };
             SourceInitialized += (_, __) =>
             {
                 handle = new WindowInteropHelper(this).Handle;
-                int style = GetWindowLong(handle, -20);
-                SetWindowLong(handle, -20, style | 0x08000080); // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW.
+                ApplyActivationStyle(pinnedMode);
+            };
+            Deactivated += (_, __) =>
+            {
+                if (pinnedMode && !showing && IsVisible) Dismiss();
+            };
+            PreviewKeyDown += (_, e) =>
+            {
+                if (!pinnedMode) return;
+                if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; }
             };
             SizeChanged += (_, __) => { if (IsVisible) UpdateSurface(); };
             DpiChanged += (_, __) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { if (IsVisible) UpdateSurface(); }));
             Closed += (_, __) => ReleaseThumbnails();
         }
 
-        internal void ShowAt(TaskbarPanelPlacement placement, IEnumerable<TaskbarEntry> entries, ImageSource icon,
-            Action<TaskbarEntry> activate, Action<TaskbarEntry> close)
+        internal void PromoteToPinned(string slotKey)
         {
-            Dismiss();
+            if (!IsVisible) return;
+            pinnedMode = true;
+            lastSlotKey = slotKey;
+            ApplyActivationStyle(true);
+            TaskbarPanelPlacement.RaiseTopmost(this);
+            Activate();
+            if (content.Count > 0 && content[0].Button != null) content[0].Button.Focus();
+        }
+
+        internal void RepositionAt(TaskbarPanelPlacement anchor)
+        {
+            if (!IsVisible || anchor == null) return;
+            placement = anchor;
+            placement.Position(this, Height);
+            TaskbarPanelPlacement.RaiseTopmost(this);
+            UpdateSurface();
+        }
+
+        internal void ShowAt(TaskbarPanelPlacement anchor, IEnumerable<TaskbarEntry> entries, ImageSource icon,
+            Action<TaskbarEntry> activate, Action<TaskbarEntry> close, bool pinned = false, IntPtr activeWindow = default(IntPtr), string slotKey = null)
+        {
+            DismissSilent();
+            placement = anchor;
+            pinnedMode = pinned;
+            lastSlotKey = slotKey;
             if (placement.AvailableHeight < 68 || placement.WorkWidth < 110) return;
-            int capacity = Math.Max(1, Math.Min(4, (int)((placement.WorkWidth - 26) / CardWidth)));
-            lastCapacity = capacity;
+
+            var currentEntries = new List<TaskbarEntry>();
             foreach (var entry in entries)
+                if (TaskbarWindows.IsCurrent(entry)) currentEntries.Add(entry);
+            if (currentEntries.Count == 0) return;
+
+            double maxWindowWidth = Math.Max(110, placement.WorkWidth - 24);
+            int maxColumnsFit = Math.Max(1, (int)((maxWindowWidth - 10) / MinCardWidth));
+            int preferredCols = Math.Max(1, (int)((maxWindowWidth - 10) / DefaultCardWidth));
+            int columns = currentEntries.Count <= preferredCols
+                ? currentEntries.Count
+                : Math.Min(maxColumnsFit, Math.Min(6, currentEntries.Count));
+            int maxRows = Math.Max(1, Math.Min(3, (int)((placement.AvailableHeight - 10) / 118)));
+            int capacity = Math.Max(1, columns * maxRows);
+            lastCapacity = capacity;
+            double cardWidth = Math.Max(MinCardWidth, Math.Min(DefaultCardWidth, (maxWindowWidth - 10) / columns));
+
+            for (int i = 0; i < currentEntries.Count && content.Count < capacity; i++)
             {
-                if (content.Count >= capacity) break;
-                if (!TaskbarWindows.IsCurrent(entry)) continue;
+                var entry = currentEntries[i];
+                bool minimized = entry.Minimized || IsIconic(entry.Handle);
+                bool isActive = activeWindow != IntPtr.Zero && entry.Handle == activeWindow;
                 var title = new TextBlock { Text = entry.Title, Foreground = ThemePalette.Text, FontSize = 11,
+                    FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
                     TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
-                UIElement placeholder;
+
+                var placeholderStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 if (icon != null)
                 {
-                    var placeholderImage = new Image { Source = icon, Width = 28, Height = 28 };
+                    var placeholderImage = new Image { Source = icon, Width = 30, Height = 30, HorizontalAlignment = HorizontalAlignment.Center };
                     RenderOptions.SetBitmapScalingMode(placeholderImage, BitmapScalingMode.HighQuality);
-                    placeholder = placeholderImage;
+                    placeholderStack.Children.Add(placeholderImage);
                 }
                 else
                 {
-                    var glyph = TaskbarIslandWindow.StrokeGlyph("M 2,3 H 14 V 13 H 2 Z M 2,6 H 14", 16);
+                    var glyph = TaskbarIslandWindow.StrokeGlyph("M 2,3 H 14 V 13 H 2 Z M 2,6 H 14", 18);
                     glyph.Stroke = ThemePalette.Muted;
                     glyph.HorizontalAlignment = HorizontalAlignment.Center;
-                    glyph.VerticalAlignment = VerticalAlignment.Center;
-                    placeholder = glyph;
+                    placeholderStack.Children.Add(glyph);
                 }
-                var image = new Border { Background = ThemePalette.Card, CornerRadius = new CornerRadius(6), ClipToBounds = true, Child = placeholder };
+                if (minimized)
+                {
+                    placeholderStack.Children.Add(new TextBlock
+                    {
+                        Text = "Küçültülmüş", Foreground = ThemePalette.Muted, FontSize = 10,
+                        HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0)
+                    });
+                }
+
+                var image = new Border
+                {
+                    Background = ThemePalette.Card,
+                    BorderBrush = isActive ? ThemePalette.Accent : Brushes.Transparent,
+                    BorderThickness = new Thickness(isActive ? 1.5 : 0),
+                    CornerRadius = new CornerRadius(6),
+                    ClipToBounds = true,
+                    Child = placeholderStack
+                };
                 var layout = new DockPanel { LastChildFill = true };
                 var heading = new DockPanel { Margin = new Thickness(7, 0, 4, 1), Height = 24 };
                 var closeButton = SettingsWindow.Button("Pencereyi kapat", () => close(entry), navigation: true);
@@ -102,30 +185,51 @@ namespace Widgates
                 button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 button.VerticalContentAlignment = VerticalAlignment.Stretch;
                 // Use the card's entire arranged area for the desktop thumbnail.
-                button.Template = PreviewButtonTemplate();
+                button.Template = previewButtonTemplate;
                 AutomationProperties.SetName(button, entry.Title);
                 layout.Children.Add(button);
                 cards.Children.Add(layout);
-                content.Add(new PreviewCard { Entry = entry, Title = title, Area = image, Placeholder = placeholder });
+                content.Add(new PreviewCard { Entry = entry, Title = title, Area = image, Placeholder = placeholderStack, Button = button, Minimized = minimized });
             }
             if (content.Count == 0) return;
-            cards.Columns = content.Count;
-            placement.Fit(this, content.Count * CardWidth + 10, PreviewHeight);
-            new WindowInteropHelper(this).EnsureHandle();
-            double contentWidth = Width / content.Count - 24;
-            double height = 0;
+
+            int actualCols = Math.Min(columns, content.Count);
+            int rows = (content.Count + actualCols - 1) / actualCols;
+            cards.Columns = actualCols;
+            cards.Rows = rows;
+            double maxTotalHeight = Math.Min(placement.AvailableHeight, rows * MaxRowHeight + 14);
+            placement.Fit(this, actualCols * cardWidth + 10, maxTotalHeight);
+            handle = new WindowInteropHelper(this).EnsureHandle();
+            ApplyActivationStyle(pinnedMode);
+            double contentWidth = Math.Max(48, Width / actualCols - 24);
+            double singleRowHeight = 0;
             foreach (var card in content)
             {
+                if (card.Minimized) continue;
                 NativeSize size;
                 if (ReadThumbnailSize(card, out size))
-                    height = Math.Max(height, contentWidth * size.Height / size.Width);
+                    singleRowHeight = Math.Max(singleRowHeight, contentWidth * size.Height / size.Width);
             }
-            Height = Math.Min(MaxHeight, height > 0 ? Math.Max(72, 49 + height) : 145);
+            double perRow = singleRowHeight > 0 ? Math.Max(96, Math.Min(MaxRowHeight, 46 + singleRowHeight)) : 142;
+            Height = Math.Min(MaxHeight, perRow * rows + 10);
+            regionWidth = regionHeight = regionDiameter = 0;
             placement.Position(this, Height);
-            Show();
-            UpdateLayout();
-            placement.Position(this, Height);
-            UpdateSurface();
+            showing = true;
+            try
+            {
+                ShowActivated = pinnedMode;
+                Show();
+                UpdateLayout();
+                placement.Position(this, Height);
+                TaskbarPanelPlacement.RaiseTopmost(this);
+                UpdateSurface();
+                if (pinnedMode)
+                {
+                    Activate();
+                    if (content.Count > 0 && content[0].Button != null) content[0].Button.Focus();
+                }
+            }
+            finally { showing = false; }
         }
 
         internal bool UpdateEntries(IReadOnlyList<TaskbarEntry> entries)
@@ -144,6 +248,8 @@ namespace Widgates
                 foreach (var entry in entries)
                     if (entry.Handle == card.Entry.Handle && entry.ProcessId == card.Entry.ProcessId) { current = entry; break; }
                 if (current == null || !TaskbarWindows.IsCurrent(current)) return false;
+                bool nowMinimized = current.Minimized || IsIconic(current.Handle);
+                if (nowMinimized != card.Minimized) return false;
                 card.Title.Text = current.Title;
             }
             return content.Count > 0;
@@ -151,10 +257,29 @@ namespace Widgates
 
         internal void Dismiss()
         {
+            bool wasVisible = IsVisible;
+            if (pinnedMode && wasVisible) closedAtTick = ClockTools.GetTickCount64();
+            DismissSilent();
+            if (wasVisible && Dismissed != null) Dismissed();
+        }
+
+        private void DismissSilent()
+        {
+            pinnedMode = false;
             ReleaseThumbnails();
             if (IsVisible) Hide();
             cards.Children.Clear();
             content.Clear();
+        }
+
+        private void ApplyActivationStyle(bool interactive)
+        {
+            if (handle == IntPtr.Zero) return;
+            int style = GetWindowLong(handle, -20);
+            int target = interactive
+                ? (style | ExToolWindow) & ~ExNoActivate
+                : style | ExNoActivate | ExToolWindow;
+            if (target != style) SetWindowLong(handle, -20, target);
         }
 
         private void DrawThumbnails()
@@ -163,6 +288,11 @@ namespace Widgates
             if (handle == IntPtr.Zero || !ClientToScreen(handle, ref origin)) return;
             foreach (var card in content)
             {
+                if (card.Minimized)
+                {
+                    ReleaseThumbnail(card);
+                    continue;
+                }
                 if (card.Area.ActualWidth <= 1 || card.Area.ActualHeight <= 1) continue;
                 NativeSize size;
                 if (!ReadThumbnailSize(card, out size)) continue;
@@ -184,6 +314,7 @@ namespace Widgates
         private bool ReadThumbnailSize(PreviewCard card, out NativeSize size)
         {
             size = new NativeSize();
+            if (card.Minimized) return false;
             if (card.Thumbnail == IntPtr.Zero && DwmRegisterThumbnail(handle, card.Entry.Handle, out card.Thumbnail) < 0) return false;
             if (DwmQueryThumbnailSourceSize(card.Thumbnail, out size) >= 0 && size.Width > 0 && size.Height > 0) return true;
             ReleaseThumbnail(card);
@@ -262,6 +393,8 @@ namespace Widgates
             internal TextBlock Title;
             internal Border Area;
             internal UIElement Placeholder;
+            internal Button Button;
+            internal bool Minimized;
             internal IntPtr Thumbnail;
         }
 
@@ -278,6 +411,7 @@ namespace Widgates
         }
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
         [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(IntPtr window, int index, int style);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref NativePoint point);
         [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out NativeRect rect);
         [DllImport("user32.dll")] private static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);

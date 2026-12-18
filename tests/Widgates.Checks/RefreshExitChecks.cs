@@ -29,7 +29,7 @@ namespace Widgates
             {
                 dialog.RequestExitConfirmation();
                 Check(exits == 0 && Field<Border>(dialog, "exitOverlay") != null, "An empty shelf still opens the modal exit popup");
-                Check(!Field<Grid>(dialog, "sidebar").IsEnabled && !Field<Grid>(dialog, "body").IsEnabled,
+                Check(!Field<FrameworkElement>(dialog, "sidebar").IsEnabled && !Field<Grid>(dialog, "body").IsEnabled,
                     "The exit popup disables the settings underneath it");
                 var cancel = Nodes(dialog).OfType<Button>().Single(button => button.Content as string == "Vazgeç");
                 Check(cancel.IsDefault && cancel.IsCancel, "Enter and Escape use the safe cancellation action"); Click(cancel);

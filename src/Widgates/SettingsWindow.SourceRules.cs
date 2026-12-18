@@ -11,13 +11,24 @@ namespace Widgates
         private void SourceRuleControls(bool notifications, StackPanel target = null)
         {
             var content = Labels(notifications ? "Uygulamaya göre bildirim" : "Medya kaynak önceliği",
-                notifications ? "Yeni uygulamalar genel ayarı izler. Windows'ta bırakılan uygulamaların önceki başlık tercihleri korunur. Listede bu oturumda bildirimi görülen uygulamalar yer alır."
-                : "Öncelikli kaynak çalarken diğer kaynaklara karşı korunur. Hariç kaynaklar otomatik seçilmez veya duraklatılmaz; elle seçilebilir. Tarayıcı sekmeleri tek uygulamadır.");
-            var source = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 6), Foreground = Palette.Text, FontSize = 12 };
+                notifications ? "Yeni uygulamalar genel ayarı izler. Listede bu oturumda bildirimi görülen uygulamalar yer alır."
+                : "Öncelikli kaynak korunur; hariç kaynaklar otomatik duraklatılmaz veya seçilmez.");
+
+            var pickerGrid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            pickerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pickerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            pickerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var source = new ComboBox { MinHeight = 34, Foreground = Palette.Text, FontSize = 12 };
             IslandWindow.StyleSessionPicker(source, false, Palette); AutomationProperties.SetName(source, notifications ? "Bildirim uygulaması" : "Medya uygulaması");
+            pickerGrid.Children.Add(source);
+
             var mode = new ComboBox { ItemsSource = notifications ? new[] { "Genel ayarı izle", "Morf · İçeriği gizle", "Windows'ta bırak" }
                 : new[] { "Normal otomatik takip", "Öncelikli kaynak", "Otomatik kontrolden hariç" }, SelectedIndex = 0, MinHeight = 34, Foreground = Palette.Text, FontSize = 12 };
             IslandWindow.StyleSessionPicker(mode, false, Palette); AutomationProperties.SetName(mode, "Uygulama tercihi");
+            Grid.SetColumn(mode, 2);
+            pickerGrid.Children.Add(mode);
+
             var notice = Text("", 11); notice.Foreground = Palette.Muted; notice.Margin = new Thickness(0, 6, 0, 0);
             var saved = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             Func<SourceRules> rules = () => SourceRules.Parse(notifications ? settings.NotificationRules : settings.MediaRules);
@@ -50,7 +61,7 @@ namespace Widgates
             };
             source.DropDownOpened += (_, __) => refreshSources();
             source.SelectionChanged += (_, __) => { var selected = source.SelectedItem as SourceChoice; if (selected != null) mode.SelectedIndex = rules().Get(selected.Id); };
-            content.Children.Add(source); content.Children.Add(mode);
+            content.Children.Add(pickerGrid);
             var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             var applyRule = SettingsButton("Uygula", () => {
                 var selected = source.SelectedItem as SourceChoice; if (selected == null) { refreshSources(); return; }
@@ -58,13 +69,13 @@ namespace Widgates
                 if (!next.Set(selected.Id, mode.SelectedIndex, !notifications)) { notice.Text = "Uygulama sınırına ulaşıldı. Önce bir tercihi kaldırın."; return; }
                 commit(next); notice.Text = "Tercih uygulandı."; render();
             });
-            applyRule.Margin = new Thickness(0, 0, 8, 6);
+            applyRule.Margin = new Thickness(0, 0, 8, 4);
             buttons.Children.Add(applyRule);
             var refreshBtn = SettingsButton("Listeyi yenile", async () => {
                 if (notifications && actions.RefreshNotifications != null) await actions.RefreshNotifications();
                 refreshSources(); render();
             });
-            refreshBtn.Margin = new Thickness(0, 0, 0, 6);
+            refreshBtn.Margin = new Thickness(0, 0, 0, 4);
             buttons.Children.Add(refreshBtn);
             content.Children.Add(buttons); content.Children.Add(notice); content.Children.Add(saved);
             refreshSources(); render();

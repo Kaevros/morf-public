@@ -380,8 +380,7 @@ namespace Widgates
             bevel.CornerRadius = bannerInset; sheen.CornerRadius = bannerInset;
             shell.BorderThickness = attachedTrackCapsule && !messageOpen.IsKeyboardFocusWithin
                 ? DockLayout.Outline(dockEdge)
-                : new Thickness(messageShowsTrackPreview && settings.Style == SurfaceStyle.Solid
-                    && !SystemParameters.HighContrast && !messageOpen.IsKeyboardFocusWithin ? 0 : 1);
+                : new Thickness(1);
             bevel.BorderBrush = liquidBanner ? material.BevelGlow : Brushes.Transparent;
             bevel.BorderThickness = !liquidBanner ? new Thickness(0)
                 : (attachedTrackCapsule ? new Thickness(3.5, dockEdge == DockEdge.Top ? 0 : 3.5, 3.5, dockEdge == DockEdge.Bottom ? 0 : 3.5) : new Thickness(3.5));

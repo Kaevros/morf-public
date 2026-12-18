@@ -63,7 +63,7 @@ namespace Widgates
             layers.Children.Add(surfaceSheen);
             surfaceRim = new RimOverlayImage();
             layers.Children.Add(surfaceRim);
-            backdrop = GlassBackdrop.Attach(this, surface, () => !disposed && ThemePalette.IsLiquidGlass);
+            backdrop = GlassBackdrop.Attach(this, surface, () => !disposed && ThemePalette.HasBackdrop);
             surface.SizeChanged += (_, __) => UpdateSurfaceRim();
             var header = new DockPanel { Background = Brushes.Transparent }; var close = Button("×", Close); close.Width = 32; AutomationProperties.SetName(close, "Ses karıştırıcısını kapat");
             DockPanel.SetDock(close, Dock.Right); header.Children.Add(close);
@@ -109,37 +109,28 @@ namespace Widgates
         }
         internal void ApplyWindowMaterial()
         {
-            if (ThemePalette.IsLiquidGlass)
+            bool highContrast = SystemParameters.HighContrast;
+            var active = appearance ?? new WidgetSettings
             {
-                windowMaterial.Update(new WidgetSettings { Style = ThemePalette.ActiveSurfaceStyle, LiquidTransparency = ThemePalette.ActiveLiquidTransparency }, false);
-                surface.Background = windowMaterial.Background;
-                surface.BorderBrush = windowMaterial.Edge;
-                surface.CornerRadius = new CornerRadius(22);
-                surfaceBevel.BorderBrush = windowMaterial.BevelGlow;
-                surfaceBevel.BorderThickness = new Thickness(3.5);
-                surfaceBevel.CornerRadius = new CornerRadius(21);
-                surfaceBevel.Visibility = Visibility.Visible;
-                surfaceSheen.Background = windowMaterial.Highlight;
-                surfaceSheen.BorderBrush = windowMaterial.InnerRim;
-                surfaceSheen.BorderThickness = new Thickness(1);
-                surfaceSheen.CornerRadius = new CornerRadius(21);
-                surfaceSheen.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                bool styled = appearance != null && !SystemParameters.HighContrast;
-                if (styled) windowMaterial.Update(appearance, false, 0.9);
-                surface.Background = styled ? windowMaterial.Background : ThemePalette.Surface;
-                surface.BorderBrush = styled ? windowMaterial.Edge : ThemePalette.Stroke;
-                surface.CornerRadius = new CornerRadius(16);
-                surfaceBevel.BorderBrush = Brushes.Transparent;
-                surfaceBevel.BorderThickness = new Thickness(0);
-                surfaceBevel.Visibility = Visibility.Collapsed;
-                surfaceSheen.Background = Brushes.Transparent;
-                surfaceSheen.BorderBrush = Brushes.Transparent;
-                surfaceSheen.BorderThickness = new Thickness(0);
-                surfaceSheen.Visibility = Visibility.Collapsed;
-            }
+                Style = ThemePalette.ActiveSurfaceStyle,
+                LiquidTransparency = ThemePalette.ActiveLiquidTransparency,
+                Opacity = ThemePalette.ActiveOpacity,
+                GlassTint = ThemePalette.ActiveGlassTint
+            };
+            windowMaterial.Update(active, highContrast);
+            surface.Background = windowMaterial.Background;
+            surface.BorderBrush = windowMaterial.Edge;
+            surface.CornerRadius = new CornerRadius(highContrast ? 16 : 22);
+            bool liquid = !highContrast && active.Style == SurfaceStyle.LiquidGlass;
+            surfaceBevel.BorderBrush = liquid ? windowMaterial.BevelGlow : Brushes.Transparent;
+            surfaceBevel.BorderThickness = new Thickness(liquid ? 3.5 : 0);
+            surfaceBevel.CornerRadius = new CornerRadius(21);
+            surfaceBevel.Visibility = liquid ? Visibility.Visible : Visibility.Collapsed;
+            surfaceSheen.Background = liquid ? windowMaterial.Highlight : Brushes.Transparent;
+            surfaceSheen.BorderBrush = liquid ? windowMaterial.InnerRim : Brushes.Transparent;
+            surfaceSheen.BorderThickness = new Thickness(liquid ? 1 : 0);
+            surfaceSheen.CornerRadius = new CornerRadius(21);
+            surfaceSheen.Visibility = liquid ? Visibility.Visible : Visibility.Collapsed;
             if (backdrop != null) backdrop.Refresh();
             UpdateSurfaceRim();
         }

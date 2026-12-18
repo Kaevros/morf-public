@@ -35,6 +35,9 @@ namespace Widgates
         [DataMember(Name = "value", EmitDefaultValue = false)] public double Value { get; set; }
         [DataMember(Name = "seekSeconds", EmitDefaultValue = false)] public int SeekSeconds { get; set; }
         [DataMember(Name = "command", EmitDefaultValue = false)] public string Command { get; set; }
+        [DataMember(Name = "theme", EmitDefaultValue = false)] public string Theme { get; set; }
+        [DataMember(Name = "accent", EmitDefaultValue = false)] public string Accent { get; set; }
+        [DataMember(Name = "mode", EmitDefaultValue = false)] public string Mode { get; set; }
         internal PipMessage() { Version = 1; }
     }
 
@@ -67,6 +70,26 @@ namespace Widgates
         {
             return value == "chrome" || value == "edge" || value == "brave" || value == "firefox" || value == "opera" || value == "vivaldi";
         }
+        internal static bool ValidTheme(string value)
+        {
+            return value == null || value == "dark" || value == "light";
+        }
+        internal static bool ValidAccent(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return true;
+            if (value.Length != 7 || value[0] != '#') return false;
+            for (int i = 1; i < 7; i++)
+            {
+                char c = value[i];
+                bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!hex) return false;
+            }
+            return true;
+        }
+        internal static bool ValidMode(string value)
+        {
+            return value == null || value == "standard" || value == "advanced" || value == "native";
+        }
         internal static bool ValidSite(string value)
         {
             Uri uri;
@@ -81,13 +104,16 @@ namespace Widgates
         }
         internal static bool Valid(PipMessage message)
         {
-            if (message == null || message.Version != 1) return false;
+            if (message == null || (message.Version != 1 && message.Version != 2)) return false;
             if (message.Type == "hello") return ValidSession(message.Session) && ValidBrowser(message.Browser);
             if (message.Type == "status") return ValidSession(message.Session) && ValidBrowser(message.Browser)
                 && ValidSite(message.Site) && !IsMusicSite(message.Site) && message.Video
                 && !string.IsNullOrWhiteSpace(message.Title) && ValidText(message.Title, 512) && ValidText(message.Artist, 256)
                 && FiniteRange(message.Position, 2678400) && FiniteRange(message.Duration, 2678400);
-            if (message.Type == "config") return message.SeekSeconds == 5 || message.SeekSeconds == 10 || message.SeekSeconds == 15;
+            if (message.Type == "config") return (message.SeekSeconds == 5 || message.SeekSeconds == 10 || message.SeekSeconds == 15)
+                && ValidTheme(message.Theme) && ValidAccent(message.Accent);
+            if (message.Type == "settings") return message.Version == 2 && ValidSession(message.Session)
+                && (message.SeekSeconds == 5 || message.SeekSeconds == 10 || message.SeekSeconds == 15) && ValidMode(message.Mode);
             if (message.Type == "command") return ValidSession(message.Session) && ValidCommand(message.Command) && FiniteRange(message.Value, 2678400);
             return false;
         }

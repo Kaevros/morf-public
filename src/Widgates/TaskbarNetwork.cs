@@ -39,19 +39,22 @@ namespace Widgates
                     && char.GetUnicodeCategory(character) != System.Globalization.UnicodeCategory.Format).ToArray()).Trim();
                 int? bars = null;
                 try { if (wifi) bars = BarsForGlyph(connection.GetSignalBars()); }
-                catch (UnauthorizedAccessException) { }
-                catch (COMException) { }
+                catch (Exception) { }
                 return new TaskbarNetwork { Wifi = wifi, Ethernet = !wifi,
                     Online = connection.GetNetworkConnectivityLevel() == NetworkConnectivityLevel.InternetAccess, Name = name, Bars = bars };
             }
-            catch (UnauthorizedAccessException) { return new TaskbarNetwork(); }
-            catch (COMException) { return new TaskbarNetwork(); }
+            catch (Exception) { return new TaskbarNetwork(); }
         }
 
         private static bool IsPhysicalNetwork(ConnectionProfile profile)
         {
-            return profile != null && (profile.IsWlanConnectionProfile
-                || (profile.NetworkAdapter != null && profile.NetworkAdapter.IanaInterfaceType == 6));
+            if (profile == null) return false;
+            try
+            {
+                return profile.IsWlanConnectionProfile
+                    || (profile.NetworkAdapter != null && profile.NetworkAdapter.IanaInterfaceType == 6);
+            }
+            catch (Exception) { return false; }
         }
 
         internal static int? BarsForGlyph(byte? windowsBars)

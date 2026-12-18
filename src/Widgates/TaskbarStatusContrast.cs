@@ -56,6 +56,7 @@ namespace Widgates
                 }
                 return result;
             }
+            catch (Exception) { return result; }
             finally
             {
                 if (previous != IntPtr.Zero && previous != new IntPtr(-1)) SelectObject(buffer, previous);

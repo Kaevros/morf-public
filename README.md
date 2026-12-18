@@ -16,7 +16,7 @@
 
 Open Morf with **Ctrl + Alt + M** to control the current track, adjust application audio or copy local files between windows. The media island can float or dock to a screen edge. The optional **Taskbar Island** adds Start, Quick Settings, notifications and a calendar at the bottom of the screen.
 
-**`1.0.5`** · [Download the Windows x64 installer](https://mustafagunay.com/en/morf/).
+**`1.0.6`** · [Download the Windows x64 installer](https://mustafagunay.com/en/morf/).
 
 ## A look at Morf
 
@@ -71,9 +71,9 @@ Use the chevron on Taskbar Island to see hidden Windows tray icons. In Quick Set
 - **Windows notifications:** optional previews with application preferences, content visibility, readable text, swipe dismissal and source-application opening. WhatsApp chats are selected inside WhatsApp. Live notifications require the MSIX build and Windows permission.
 - **Compact views:** capsule, thin line, automatic hiding and a floating island. An idle clock appears in supported visible modes.
 - **Time tools:** countdown and stopwatch controls below the player, with a compact indicator. The stopwatch restores its saved elapsed time paused after reopening; countdowns last for the current app session.
-- **Appearance and behavior:** light, dark and system themes, tintable Glass and Soft Glass, independent Liquid Glass levels, monitor selection and reduced-motion support.
+- **Appearance and behavior:** light, dark and system themes, **Liquid Glass** (3 presets plus continuous `0%–100%` transparency), uniform blurred **Gradyan** with custom tint, monitor selection and reduced-motion support.
 - **Media handoff:** optional pausing of other sources and guarded return to music that Morf previously paused.
-- **Browser picture-in-picture:** enable PiP in **Settings → Media and sound** and choose **Eklentiyi kur** to set up the local companion extension. Pick standard browser PiP, Morf's frameless click-to-toggle controls, or the advanced browser player. [Setup and supported flows](browser-extension/README.md)
+- **Browser picture-in-picture:** standalone Chromium companion extension (`morf-pip`, works on its own and syncs optionally with Morf via Protocol v2 for capsule artwork opening, theme sync and frameless DWM controls). [Scope and verification](docs/PICTURE-IN-PICTURE.md)
 
 The **Audio outputs** page shows the current Windows output first. Enable multi-output playback, then select additional devices to mirror it. Each mirrored stream follows the main output level until you adjust its slider. Turning off multi-output playback resets those overrides. Bluetooth delay, device clocks and protected/exclusive streams can affect playback. Physical speaker-plus-Bluetooth validation is still pending.
 
@@ -137,7 +137,7 @@ When notification previews are enabled, the packaged build can temporarily manag
 - The portable build cannot receive live Windows notifications. Notification previews do not provide quick replies or call controls.
 - Transparent surfaces do not provide Apple-style background refraction or a guarantee of native blur.
 - Multi-output synchronization, physical multi-monitor/DPI transitions and broader Windows compatibility need further device testing.
-- Opt-in browser picture-in-picture is a development preview requiring a companion extension. See [scope and actual verification](docs/PICTURE-IN-PICTURE.md) and [setup](browser-extension/README.md); store distribution, broader browser/device support, desktop pinning and power validation remain open.
+- Opt-in browser picture-in-picture uses the standalone `morf-pip` extension with optional Morf native host sync (`com.morf.pip`). See [scope and actual verification](docs/PICTURE-IN-PICTURE.md); store publication, broader browser/device support, desktop pinning and power validation remain open.
 
 ## Development
 

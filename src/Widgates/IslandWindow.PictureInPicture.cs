@@ -32,6 +32,25 @@ namespace Widgates
                 {
                     if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(() => { if (!closed) UpdatePictureInPictureAction(); }));
                 };
+                pictureInPicture.RemoteSettingsChanged += (remoteSeek, remoteMode) =>
+                {
+                    if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (closed) return;
+                        bool updated = false;
+                        if (settings.PictureInPictureSeekSeconds != remoteSeek)
+                        {
+                            settings.PictureInPictureSeekSeconds = remoteSeek;
+                            updated = true;
+                        }
+                        if (remoteMode.HasValue && settings.PictureInPictureMode != remoteMode.Value)
+                        {
+                            settings.PictureInPictureMode = remoteMode.Value;
+                            updated = true;
+                        }
+                        if (updated) ApplySettings(true);
+                    }));
+                };
             }
             if (pictureInPicture != null) pictureInPicture.Configure(settings.PictureInPicture && pipRegistered, settings.PictureInPictureSeekSeconds,
                 settings.PictureInPictureMode == PipMode.Advanced, settings.PictureInPictureMode == PipMode.Native);
@@ -75,8 +94,8 @@ namespace Widgates
             if (!string.IsNullOrEmpty(pipSetupFailure)) return pipSetupFailure;
             if (nativePip != null && !string.IsNullOrEmpty(nativePip.Failure)) return nativePip.Failure;
             if (pictureInPicture != null && !string.IsNullOrEmpty(pictureInPicture.Failure)) return pictureInPicture.Failure;
-            if (pictureInPicture != null && pictureInPicture.Current != null) return "Video bağlı";
-            return "Video oynatıcısındaki Morf düğmesiyle açın.";
+            if (pictureInPicture != null && pictureInPicture.Current != null) return "Morf PiP uzantısı bağlı";
+            return "Morf PiP uzantısındaki “Morf ile bağla” ile eşleyin.";
         }
         private void RefreshPictureInPictureStatus()
         {
@@ -85,21 +104,15 @@ namespace Widgates
         private void SetupPictureInPicture()
         {
             if (!settings.PictureInPicture) return;
-            var choice = PictureInPictureSetup.Choose(settingsWindow);
-            if (choice == null) return;
             ConfigurePictureInPicture();
-            if (!pipRegistered)
+            if (!pipRegistered && !string.IsNullOrEmpty(pipSetupFailure))
             {
                 if (settingsWindow != null && settingsWindow.IsVisible) MessageBox.Show(settingsWindow, pipSetupFailure, "Morf · PiP");
                 else MessageBox.Show(pipSetupFailure, "Morf · PiP");
                 return;
             }
-            PictureInPictureRegistration.OpenFolder();
-            if (!choice.Open())
-            {
-                if (settingsWindow != null && settingsWindow.IsVisible) MessageBox.Show(settingsWindow, "Tarayıcınızın uzantılar sayfasından açılan klasörü yükleyin.", "Morf · PiP");
-                else MessageBox.Show("Tarayıcınızın uzantılar sayfasından açılan klasörü yükleyin.", "Morf · PiP");
-            }
+            if (PictureInPictureSetup.ShowDialog(settingsWindow, pipRegistered))
+                PictureInPictureSetup.OpenExtensionPage();
         }
     }
 }

@@ -98,13 +98,18 @@ namespace Widgates
             try
             {
                 Check(reports == 0, "Diagnostics are not sampled when their page is closed");
-                dialog.SelectPage(5); Check(reports == 1, "Opening diagnostics takes one on-demand snapshot");
+                dialog.SelectPage(5);
+                Check(reports == 0, "Diagnostics stay unsampled while the drawer is collapsed");
+                var pagePanel = (StackPanel)typeof(SettingsWindow).GetField("page", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(dialog);
+                var diagExpander = LogicalDescendants(pagePanel).OfType<Expander>().Single();
+                diagExpander.IsExpanded = true;
+                Check(reports == 1, "Opening diagnostics takes one on-demand snapshot");
                 Click(FindButton(dialog, "Tanılamayı kopyala")); Check(copies == 1, "Diagnostics copy is explicit and routed through the user's copy action");
-                Click(FindButton(dialog, "Varsayılan ayarlara döndür…"));
+                Click(FindButton(dialog, "Varsayılanlara dön…"));
                 Check(resets == 0 && FindButton(dialog, "Vazgeç").IsDefault && !FindButton(dialog, "Evet, varsayılanlara dön").IsDefault,
                     "Reset first opens confirmation and defaults Enter to cancellation");
                 Click(FindButton(dialog, "Vazgeç")); Check(resets == 0 && model.CompactWidth == 240, "Cancelling reset leaves every preference untouched");
-                Click(FindButton(dialog, "Varsayılan ayarlara döndür…")); Click(FindButton(dialog, "Evet, varsayılanlara dön"));
+                Click(FindButton(dialog, "Varsayılanlara dön…")); Click(FindButton(dialog, "Evet, varsayılanlara dön"));
                 Check(resets == 1 && model.CompactWidth == 210 && !model.ShowPinButton && model.HoverDelayMs == 250, "Only an explicit second confirmation restores defaults");
             }
             finally { dialog.Close(); }
@@ -112,11 +117,15 @@ namespace Widgates
         private static Button FindButton(SettingsWindow dialog, string label)
         {
             var page = (StackPanel)typeof(SettingsWindow).GetField("page", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(dialog);
-            return Descendants(page).OfType<Button>().Single(button => button.Content as string == label);
+            return LogicalDescendants(page).OfType<Button>().Single(button => button.Content as string == label);
         }
-        private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+        private static IEnumerable<DependencyObject> LogicalDescendants(DependencyObject root)
         {
-            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++) { var item = VisualTreeHelper.GetChild(root, i); yield return item; foreach (var child in Descendants(item)) yield return child; }
+            foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+            {
+                yield return child;
+                foreach (var nested in LogicalDescendants(child)) yield return nested;
+            }
         }
         private static void Click(Button button) { button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
         private static void Check(bool condition, string label) { if (!condition) throw new InvalidOperationException(label); Console.WriteLine("PASS " + label); }

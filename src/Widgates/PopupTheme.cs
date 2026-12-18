@@ -40,18 +40,25 @@ namespace Widgates
             menu.Opened += (_, __) =>
             {
                 var overlay = menu.Template.FindName("PopupGlass", menu) as Border;
-                if (overlay != null) overlay.Visibility = p.IsLiquidGlass ? Visibility.Visible : Visibility.Collapsed;
+                if (overlay != null) overlay.Visibility = p.HasBackdrop ? Visibility.Visible : Visibility.Collapsed;
             };
-            GlassBackdrop.AttachMenu(menu, () => p.IsLiquidGlass, () => p.LiquidBlurIntensity);
+            GlassBackdrop.AttachMenu(menu, () => p.HasBackdrop, () => p.BackdropBlurIntensity);
             var style = new Style(typeof(MenuItem)); style.Setters.Add(new Setter(Control.ForegroundProperty, p.Text));
             var itemTemplate = new ControlTemplate(typeof(MenuItem));
             var itemBorder = new FrameworkElementFactory(typeof(Border)); itemBorder.Name = "Highlight"; itemBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
             itemBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(8)); itemBorder.SetValue(Border.PaddingProperty, new Thickness(10, scroll ? 5 : 8, 10, scroll ? 5 : 8));
             var row = new FrameworkElementFactory(typeof(DockPanel));
-            var arrow = new FrameworkElementFactory(typeof(TextBlock), "SubmenuArrow");
+            var arrow = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path), "SubmenuArrow");
             arrow.SetValue(DockPanel.DockProperty, Dock.Right);
-            arrow.SetValue(TextBlock.TextProperty, "›");
-            arrow.SetValue(TextBlock.ForegroundProperty, p.Muted);
+            arrow.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M 2.5,1 L 6,4.5 L 2.5,8"));
+            arrow.SetValue(System.Windows.Shapes.Path.StrokeProperty, p.Muted);
+            arrow.SetValue(System.Windows.Shapes.Path.StrokeThicknessProperty, 1.5);
+            arrow.SetValue(System.Windows.Shapes.Path.StrokeStartLineCapProperty, PenLineCap.Round);
+            arrow.SetValue(System.Windows.Shapes.Path.StrokeEndLineCapProperty, PenLineCap.Round);
+            arrow.SetValue(System.Windows.Shapes.Path.StrokeLineJoinProperty, PenLineJoin.Round);
+            arrow.SetValue(FrameworkElement.WidthProperty, 8.0);
+            arrow.SetValue(FrameworkElement.HeightProperty, 9.0);
+            arrow.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
             arrow.SetValue(FrameworkElement.MarginProperty, new Thickness(10, 0, 0, 0));
             arrow.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
             row.AppendChild(arrow);
@@ -156,6 +163,7 @@ namespace Widgates
             resources["MenuAccentInk"] = p.AccentInk;
             resources["MenuCard"] = p.Card;
             resources["MenuShelf"] = p.Shelf;
+            resources["MenuPopupBorder"] = p.PopupBorder;
         }
 
         private const string Templates = @"
@@ -169,17 +177,26 @@ namespace Widgates
                       IsChecked='{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}'
                       AutomationProperties.Name='{Binding Header, RelativeSource={RelativeSource TemplatedParent}}'>
           <ToggleButton.Template><ControlTemplate TargetType='{x:Type ToggleButton}'>
-            <Border x:Name='HeaderSurface' Background='Transparent' BorderBrush='Transparent' BorderThickness='1' CornerRadius='9' Padding='10,10' Cursor='Hand'>
+            <Border x:Name='HeaderSurface' Background='{DynamicResource MenuCard}' BorderBrush='{DynamicResource MenuPopupBorder}' BorderThickness='1' CornerRadius='14' Padding='17,13' Cursor='Hand'>
               <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width='18'/><ColumnDefinition Width='*'/></Grid.ColumnDefinitions>
-                <Path x:Name='Chevron' Data='M 2 0 L 6 4 L 2 8' Stroke='{DynamicResource MenuText}' StrokeThickness='1.5'
-                      StrokeStartLineCap='Round' StrokeEndLineCap='Round' VerticalAlignment='Center' HorizontalAlignment='Left'/>
-                <ContentPresenter Grid.Column='1' VerticalAlignment='Center' RecognizesAccessKey='True'/>
+                <Grid.ColumnDefinitions><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>
+                <ContentPresenter Grid.Column='0' VerticalAlignment='Center' RecognizesAccessKey='True' TextElement.FontWeight='SemiBold' TextElement.FontSize='13'/>
+                <Border x:Name='ChevronBadge' Grid.Column='1' Width='26' Height='26' CornerRadius='8' Background='Transparent' VerticalAlignment='Center' Margin='12,0,-4,0'>
+                  <Path x:Name='Chevron' Data='M 1.5,3.25 L 5,6.75 L 8.5,3.25' Stroke='{DynamicResource MenuMuted}' StrokeThickness='1.6'
+                        StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'
+                        Width='10' Height='10' HorizontalAlignment='Center' VerticalAlignment='Center' SnapsToDevicePixels='True'/>
+                </Border>
               </Grid>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property='IsChecked' Value='True'><Setter TargetName='Chevron' Property='Data' Value='M 0 2 L 4 6 L 8 2'/></Trigger>
-              <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='HeaderSurface' Property='Background' Value='{DynamicResource MenuHover}'/></Trigger>
+              <Trigger Property='IsChecked' Value='True'>
+                <Setter TargetName='Chevron' Property='Data' Value='M 1.5,6.75 L 5,3.25 L 8.5,6.75'/>
+                <Setter TargetName='Chevron' Property='Stroke' Value='{DynamicResource MenuText}'/>
+              </Trigger>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='HeaderSurface' Property='Background' Value='{DynamicResource MenuHover}'/>
+                <Setter TargetName='Chevron' Property='Stroke' Value='{DynamicResource MenuText}'/>
+              </Trigger>
               <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='HeaderSurface' Property='BorderBrush' Value='{DynamicResource MenuAccent}'/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate></ToggleButton.Template>

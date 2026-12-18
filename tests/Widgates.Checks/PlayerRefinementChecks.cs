@@ -100,7 +100,7 @@ namespace Widgates
                         && clockPanel.Background == Brushes.Transparent && clockPanel.BorderThickness == new Thickness(0),
                         style + " keeps volume and clock controls flat without card-inside-card chrome");
                     var material = new MaterialSurface(); material.Update(settings, false);
-                    bool correctFill = MaterialSurface.IsTintable(style) ? material.Background is LinearGradientBrush : material.Background is SolidColorBrush;
+                    bool correctFill = material.Background is SolidColorBrush;
                     Check(correctFill && material.Background.IsFrozen && (style == SurfaceStyle.LiquidGlass
                         ? material.Highlight is LinearGradientBrush && material.Highlight.IsFrozen
                         : ReferenceEquals(material.Highlight, Brushes.Transparent)),

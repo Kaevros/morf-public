@@ -54,9 +54,28 @@ namespace Widgates
                     if (setting.Id == Display) { State.DisplayOn = value != 0; changed = true; }
                 }
             }
-            if (message == 0x0218 && (wparam.ToInt32() == 7 || wparam.ToInt32() == 18)) changed = true;
+            if (message == 0x0218 && (wparam.ToInt32() == 7 || wparam.ToInt32() == 18))
+            {
+                State.DisplayOn = true;
+                if (State.Locked && IsInputDesktopAccessible()) State.Locked = false;
+                changed = true;
+            }
             if (changed && Changed != null) Changed();
             return IntPtr.Zero;
+        }
+        internal void ReconcileOnActivation()
+        {
+            bool changed = false;
+            if (!State.DisplayOn) { State.DisplayOn = true; changed = true; }
+            if (State.Locked && IsInputDesktopAccessible()) { State.Locked = false; changed = true; }
+            if (changed && Changed != null) Changed();
+        }
+        private static bool IsInputDesktopAccessible()
+        {
+            IntPtr desktop = OpenInputDesktop(0, false, 0x0100);
+            if (desktop == IntPtr.Zero) return false;
+            CloseDesktop(desktop);
+            return true;
         }
         public void Dispose()
         {
@@ -69,6 +88,8 @@ namespace Widgates
         [DllImport("kernel32.dll")] private static extern bool GetSystemPowerStatus(out PowerStatus status);
         [DllImport("user32.dll")] private static extern IntPtr RegisterPowerSettingNotification(IntPtr window, ref Guid setting, uint flags);
         [DllImport("user32.dll")] private static extern bool UnregisterPowerSettingNotification(IntPtr handle);
+        [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
         [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr window, uint flags);
         [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr window);
     }

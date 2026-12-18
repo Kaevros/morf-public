@@ -57,42 +57,45 @@ namespace Widgates
                 surfaceDialog.SelectPage(0);
                 var root = (StackPanel)typeof(SettingsWindow).GetField("page", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(surfaceDialog);
                 var controls = Descendants(root).ToArray();
-                var liquid = controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Liquid Glass seviyesi · Saydam");
-                var tinted = controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Liquid Glass seviyesi · Hafif Renkli");
+                var liquidClear = controls.OfType<Button>().Single(item => AutomationProperties.GetName(item) == "Liquid Glass seviyesi · Saydam");
+                var liquidTinted = controls.OfType<Button>().Single(item => AutomationProperties.GetName(item) == "Liquid Glass seviyesi · Hafif Renkli");
+                var liquidSlider = controls.OfType<Slider>().Single(item => AutomationProperties.GetName(item) == "Liquid Glass yüzdesi");
                 var opacity = controls.OfType<Slider>().Single(item => AutomationProperties.GetName(item) == "Yüzey opaklığı");
-                var liquidCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(liquid)));
+                var liquidCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(liquidSlider));
                 var opacityCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(opacity));
-                Check(liquidCard.Visibility == Visibility.Collapsed && opacityCard.Visibility == Visibility.Visible,
-                    "Other surfaces show only their own opacity control");
-                controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Yüzey · Liquid Glass").IsChecked = true;
                 Check(liquidCard.Visibility == Visibility.Visible && opacityCard.Visibility == Visibility.Collapsed,
-                    "Selecting Liquid Glass reveals only its own level control");
-                liquid.IsChecked = true;
+                    "Default Liquid Glass reveals its level slider and presets while hiding Gradyan opacity");
+                liquidClear.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Check(Math.Abs(surfaceModel.LiquidTransparency - MaterialSurface.TransparencyForLevel(0)) < 0.001 && surfaceModel.Opacity == 0.8,
-                    "Saydam Liquid Glass level updates its own saved value without changing other surfaces");
-                tinted.IsChecked = true;
+                    "Saydam Liquid Glass preset updates its own saved value without changing Gradyan opacity");
+                liquidTinted.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Check(Math.Abs(surfaceModel.LiquidTransparency - MaterialSurface.TransparencyForLevel(2)) < 0.001 && surfaceModel.Opacity == 0.8,
-                    "Hafif Renkli Liquid Glass level updates its own saved value without changing other surfaces");
-                controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Yüzey · Yumuşak cam").IsChecked = true;
-                Check(liquidCard.Visibility == Visibility.Collapsed && opacityCard.Visibility == Visibility.Visible && tinted.IsChecked == true,
-                    "Switching away preserves the independent Liquid Glass level");
-                var colorInput = controls.OfType<TextBox>().Single(item => AutomationProperties.GetName(item) == "Cam rengi HEX kodu");
+                    "Hafif Renkli Liquid Glass preset updates its own saved value without changing Gradyan opacity");
+                liquidSlider.Value = 37;
+                Check(Math.Abs(surfaceModel.LiquidTransparency - 0.37) < 0.001 && surfaceModel.Opacity == 0.8,
+                    "Liquid Glass percentage slider adjusts transparency continuously to custom values");
+                controls.OfType<RadioButton>().Single(item => AutomationProperties.GetName(item) == "Yüzey · Gradyan").IsChecked = true;
+                Check(liquidCard.Visibility == Visibility.Collapsed && opacityCard.Visibility == Visibility.Visible
+                    && Math.Abs(surfaceModel.LiquidTransparency - 0.37) < 0.001,
+                    "Switching to Gradyan reveals opacity controls and preserves the custom Liquid Glass percentage");
+                var colorInput = controls.OfType<TextBox>().Single(item => AutomationProperties.GetName(item) == "Yüzey rengi HEX kodu");
                 colorInput.Text = "#5078ba";
                 controls.OfType<Button>().Single(button => Equals(button.Content, "Uygula")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(surfaceModel.GlassTint == "#5078BA" && tinted.IsChecked == true,
-                    "The material color editor stores a normalized tint and preserves the Liquid Glass level");
+                Check(surfaceModel.GlassTint == "#5078BA" && Math.Abs(surfaceModel.LiquidTransparency - 0.37) < 0.001,
+                    "The uniform Gradyan color editor stores a normalized color and preserves the Liquid Glass level");
 
                 surfaceDialog.SelectPage(7);
                 var toggles = Toggles(surfaceDialog);
-                Check(AutomationProperties.GetName(toggles[0]) == "Windows görev çubuğu gizliyken durum özeti"
-                    && AutomationProperties.GetName(toggles[1]) == "Görev Adası" && toggles[0].IsChecked == false,
-                    "The Windows summary has an independent opt-in directly above the Taskbar Island switch");
-                Click(toggles[0]);
+                Check(AutomationProperties.GetName(toggles[0]) == "Görev Adası"
+                    && AutomationProperties.GetName(toggles[1]) == "Windows görev çubuğu gizliyken durum özeti"
+                    && toggles[0].IsChecked == false && toggles[1].IsEnabled,
+                    "Taskbar Island leads the page with the independent Windows summary toggle active beneath while off");
+                Click(toggles[1]);
                 Check(surfaceModel.WindowsTaskbarHiddenStatus && !surfaceModel.TaskbarIsland,
                     "Enabling the Windows summary preserves the disabled Taskbar Island preference");
-                Click(toggles[1]);
-                Check(surfaceModel.TaskbarIsland && surfaceModel.WindowsTaskbarHiddenStatus,
-                    "Switching on Taskbar Island preserves the separate Windows summary preference");
+                Click(toggles[0]);
+                Check(surfaceModel.TaskbarIsland && surfaceModel.WindowsTaskbarHiddenStatus && !toggles[1].IsEnabled,
+                    "Switching on Taskbar Island preserves the Windows summary preference and dims the fallback row");
                 var modes = Descendants(root).OfType<RadioButton>().Where(item => AutomationProperties.GetName(item).StartsWith("Pencere yerleşimi")).ToArray();
                 Check(modes.Length == 2 && modes[0].IsChecked == true, "Taskbar settings expose smart hide as the default and reserve space as an option");
                 modes[1].IsChecked = true;

@@ -20,14 +20,19 @@ namespace Widgates
         private const string PrimaryHiddenJournalValue = "TaskbarPrimaryHiddenRestoreV2";
         private const string WorkAreaJournalValue = "TaskbarWorkAreaRestoreV3";
         private delegate void WinEventDelegate(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+        private static readonly object ProcessLeaseLock = new object();
+        private static TaskbarAutoHideSession activeProcessOwner;
         private Mutex lease;
         private IntPtr showHook;
         private WinEventDelegate showCallback;
         private uint hookedShellProcess;
+        private IntPtr cachedPrimary;
         private bool active;
         private bool hideSuspended;
         private bool recoveryPending;
         private bool releaseWorkArea;
+        private bool revealedRepositioned;
+        private NativeBounds revealedOriginalRect;
 
         internal bool Active { get { return active; } }
 
@@ -37,14 +42,41 @@ namespace Widgates
             IntPtr tray = GetTaskbarWindow(out process);
             if (!active || tray == IntPtr.Zero) return tray;
             hideSuspended = true;
-            return SetVisible(tray, true) ? tray : IntPtr.Zero;
+            revealedRepositioned = false;
+            bool visible = SetVisible(tray, true);
+            if (visible && !IsOnDisplay(tray))
+            {
+                NativeBounds original;
+                var display = new MonitorBounds { Size = Marshal.SizeOf(typeof(MonitorBounds)) };
+                if (GetWindowRect(tray, out original) && GetMonitorInfo(MonitorFromWindow(tray, 2), ref display))
+                {
+                    int trayHeight = Math.Max(40, Math.Min(96, original.Bottom - original.Top));
+                    int screenWidth = Math.Max(320, display.Screen.Right - display.Screen.Left);
+                    int targetTop = display.Screen.Bottom - trayHeight;
+                    revealedOriginalRect = original;
+                    if (SetWindowPos(tray, IntPtr.Zero, display.Screen.Left, targetTop, screenWidth, trayHeight, ShowWithoutMoving & ~3u))
+                        revealedRepositioned = true;
+                }
+            }
+            return visible ? tray : IntPtr.Zero;
         }
 
         internal void FinishTrayReveal()
         {
             if (!hideSuspended) return;
             hideSuspended = false;
+            bool repositioned = revealedRepositioned;
+            revealedRepositioned = false;
             if (active) SetNativeTaskbarsVisible(false, false);
+            if (repositioned)
+            {
+                uint process;
+                IntPtr tray = GetTaskbarWindow(out process);
+                int w = revealedOriginalRect.Right - revealedOriginalRect.Left;
+                int h = revealedOriginalRect.Bottom - revealedOriginalRect.Top;
+                if (tray != IntPtr.Zero && w > 0 && h > 0)
+                    SetWindowPos(tray, IntPtr.Zero, revealedOriginalRect.Left, revealedOriginalRect.Top, w, h, 0x0214u);
+            }
         }
 
         internal bool Enable(bool freeWorkArea)
@@ -71,6 +103,7 @@ namespace Widgates
                 }
                 releaseWorkArea = freeWorkArea;
                 active = true;
+                lock (ProcessLeaseLock) activeProcessOwner = this;
                 if (!EnsureShowHook() || !SetNativeTaskbarsVisible(false, false))
                     return false;
                 enabled = true;
@@ -95,8 +128,13 @@ namespace Widgates
         {
             active = false;
             hideSuspended = false;
+            revealedRepositioned = false;
             releaseWorkArea = false;
             UnhookShow();
+            lock (ProcessLeaseLock)
+            {
+                if (ReferenceEquals(activeProcessOwner, this)) activeProcessOwner = null;
+            }
             if (lease == null && !recoveryPending) return true;
             if (lease == null) lease = Acquire();
             if (lease == null) return false;
@@ -106,6 +144,18 @@ namespace Widgates
                 return !recoveryPending;
             }
             finally { lease.Dispose(); lease = null; }
+        }
+
+        internal static bool RecoverCurrentProcess()
+        {
+            TaskbarAutoHideSession owner;
+            lock (ProcessLeaseLock) owner = activeProcessOwner;
+            if (owner != null)
+            {
+                try { owner.Disable(); }
+                catch (Exception) { }
+            }
+            return Recover();
         }
 
         internal static bool Recover()
@@ -119,6 +169,7 @@ namespace Widgates
             uint taskbarProcess;
             IntPtr primary = GetTaskbarWindow(out taskbarProcess);
             if (primary == IntPtr.Zero || taskbarProcess == 0) return false;
+            cachedPrimary = primary;
             if (showHook != IntPtr.Zero && hookedShellProcess == taskbarProcess) return true;
             UnhookShow();
             showCallback = OnShellObjectShow;
@@ -135,14 +186,18 @@ namespace Widgates
                 showHook = IntPtr.Zero;
             }
             hookedShellProcess = 0;
+            cachedPrimary = IntPtr.Zero;
             showCallback = null;
         }
 
         private void OnShellObjectShow(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
         {
             if (!active || hideSuspended || hwnd == IntPtr.Zero || idObject != 0 || idChild != 0) return;
+            if (cachedPrimary != IntPtr.Zero && hwnd != cachedPrimary) return;
             uint process;
-            if (hwnd == GetTaskbarWindow(out process)) SetVisible(hwnd, false);
+            IntPtr primary = GetTaskbarWindow(out process);
+            cachedPrimary = primary;
+            if (hwnd == primary) SetVisible(hwnd, false);
         }
 
         private static Mutex Acquire()
@@ -197,6 +252,11 @@ namespace Widgates
             if ((state & AutoHide) != 0) return true;
             IntPtr primary = GetTaskbarWindow(out process);
             if (IsOnDisplay(primary)) return true;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                Thread.Sleep(45);
+                if (IsOnDisplay(primary)) return true;
+            }
             var position = AppBarData();
             // If Explorer showed the HWND before moving it back, use its registered taskbar geometry.
             if (primary == IntPtr.Zero || position.Window != primary || SHAppBarMessage(GetPosition, ref position) == UIntPtr.Zero)

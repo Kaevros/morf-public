@@ -23,14 +23,18 @@ namespace Widgates
             try
             {
                 var radios = Children(window.Content as DependencyObject).OfType<RadioButton>().ToArray();
-                Check(radios.Length == 10 && !Children(Page(window)).OfType<ComboBox>().Any(), "Theme, four surfaces and three Liquid Glass levels expose choice tiles");
+                var liquidSlider = Children(Page(window)).OfType<Slider>().Single(slider => AutomationProperties.GetName(slider) == "Liquid Glass yüzdesi");
+                var liquidCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(liquidSlider));
+                Check(radios.Length == 5 && !Children(Page(window)).OfType<ComboBox>().Any() && liquidCard.Visibility == Visibility.Visible,
+                    "Theme and two surfaces expose choice tiles alongside the continuous Liquid Glass slider");
                 int targetTheme = ThemePalette.Preference == ThemePreference.Light ? 2 : 1;
                 Radio(window, targetTheme == 1 ? "Tema · Açık" : "Tema · Koyu").IsChecked = true;
                 Check(theme == targetTheme, "Visual theme selection routes to the existing theme preference");
-                Radio(window, "Yüzey · Düz").IsChecked = true;
-                var glassSlider = Children(Page(window)).OfType<Slider>().Single(slider => AutomationProperties.GetName(slider) == "Cam etkisi");
-                var glassCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(glassSlider));
-                Check(model.Style == SurfaceStyle.Solid && glassCard.Visibility == Visibility.Collapsed && saves == 1, "Solid surface selection commits once and hides irrelevant glass intensity");
+                Radio(window, "Yüzey · Gradyan").IsChecked = true;
+                var opacitySlider = Children(Page(window)).OfType<Slider>().Single(slider => AutomationProperties.GetName(slider) == "Yüzey opaklığı");
+                var opacityCard = (Border)LogicalTreeHelper.GetParent(LogicalTreeHelper.GetParent(opacitySlider));
+                Check(model.Style == SurfaceStyle.Gradient && liquidCard.Visibility == Visibility.Collapsed && opacityCard.Visibility == Visibility.Visible && saves == 1,
+                    "Gradyan selection commits once, hides Liquid Glass controls and reveals opacity controls");
                 var exit = Children((DependencyObject)window.Content).OfType<Button>().First(button => button.Content as string == "Morf'tan Çık");
                 Check(ReferenceEquals(exit.Background, ThemePalette.Settings.Danger) && ReferenceEquals(exit.Foreground, ThemePalette.Settings.DangerInk) && exits == 0,
                     "Exit is a dedicated red action on the isolated Settings palette without triggering on settings creation");
@@ -41,7 +45,7 @@ namespace Widgates
                 {
                     var settingsSurface = (Border)typeof(SettingsWindow).GetField("root", Private).GetValue(window);
                     typeof(ThemePalette).GetField("<Preference>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, ThemePreference.Light);
-                    ThemePalette.ApplySurface(SurfaceStyle.Solid, 0.85);
+                    ThemePalette.ApplySurface(SurfaceStyle.Gradient, 0.85);
                     window.ApplyWindowMaterial();
                     var expectedMaterial = new MaterialSurface();
                     expectedMaterial.Update(MaterialSurface.FixedSettingsAppearance, SystemParameters.HighContrast,

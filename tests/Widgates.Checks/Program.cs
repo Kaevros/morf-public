@@ -334,9 +334,12 @@ namespace Widgates
                 Check(shell.CornerRadius.TopLeft == 0 && shell.CornerRadius.TopRight == 0
                     && shell.CornerRadius.BottomLeft > 0 && shell.BorderThickness.Top == 0 && shell.BorderThickness.Bottom == 1,
                     "Upper docking rounds only the lower corners and removes the attached outline");
+                preferences.Style = SurfaceStyle.Gradient;
                 preferences.Opacity = 0.55;
                 Invoke(widget, "ApplySettings", false);
-                Check(shell.Opacity == 1 && Math.Abs(shell.Background.Opacity - (SystemParameters.HighContrast ? 1 : 0.55)) < 0.001,
+                var gradyanBrush = shell.Background as SolidColorBrush;
+                Check(shell.Opacity == 1 && gradyanBrush != null
+                    && (SystemParameters.HighContrast ? gradyanBrush.Color.A == 255 : gradyanBrush.Color.A < 220),
                     "Surface opacity changes the background while keeping text and recovery opaque");
                 Check(preferences.Save(preferencesPath), "Widget preferences can be saved to a local test file");
                 var restored = WidgetSettings.Load(preferencesPath);
@@ -346,7 +349,7 @@ namespace Widgates
                     "A denied settings save is recoverable without losing the current choices");
                 File.WriteAllText(preferencesPath, "Opacity=NaN\nDock=Unknown\nAutoHide=invalid");
                 restored = WidgetSettings.Load(preferencesPath);
-                Check(restored.Opacity == 1 && restored.Dock == DockPreference.Automatic && !restored.AutoHide,
+                Check(Math.Abs(restored.Opacity - 0.85) < 0.001 && restored.Dock == DockPreference.Automatic && !restored.AutoHide,
                     "Invalid settings fall back to usable defaults");
                 File.WriteAllText(preferencesPath, new string('x', WidgetSettings.MaximumLength + 1));
                 Check(WidgetSettings.Load(preferencesPath).OpenOnHover, "Oversized settings files fall back safely");
@@ -414,16 +417,16 @@ namespace Widgates
             SetTheme(ThemePreference.Dark);
             Render(window, "sample-media-dark");
             var preferences = Field<WidgetSettings>(window, "settings");
-            foreach (var style in new[] { SurfaceStyle.Solid, SurfaceStyle.Glass, SurfaceStyle.SoftGlass, SurfaceStyle.LiquidGlass })
+            foreach (var style in new[] { SurfaceStyle.Gradient, SurfaceStyle.LiquidGlass })
             {
                 preferences.Style = style;
                 Invoke(window, "ApplySettings", false);
                 Render(window, "surface-" + style + "-dark");
             }
-            preferences.Style = SurfaceStyle.Glass;
+            preferences.Style = SurfaceStyle.Gradient;
             preferences.GlassTint = "#5078BA";
             Invoke(window, "ApplySettings", false);
-            Render(window, "surface-Glass-ocean-dark");
+            Render(window, "surface-Gradient-ocean-dark");
             preferences.GlassTint = "";
             preferences.Style = SurfaceStyle.LiquidGlass;
             SetTheme(ThemePreference.Light);

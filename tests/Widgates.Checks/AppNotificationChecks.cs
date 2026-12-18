@@ -91,7 +91,7 @@ namespace Widgates
                 Check(settings.NotificationSeconds == 3 && settings.NotificationContent, "Applications duration and content choices update their own preferences");
                 Check(!Children(page).OfType<Button>().Single(x => x.Content as string == "Windows iznini bağla").IsEnabled,
                     "An unpackaged Applications view explains unavailable permission instead of prompting incorrectly");
-                Children(page).OfType<Button>().Single(x => x.Content as string == "Örnek bildirim göster").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Children(page).OfType<Button>().Single(x => x.Content as string == "Örnek göster").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Check(previews == 1 && !Children(page).OfType<TextBox>().Any(), "Preview is explicit and no unsupported message reply editor is offered");
             }
             finally { dialog.Close(); }
@@ -144,7 +144,7 @@ namespace Widgates
         {
             Console.WriteLine("OS " + Environment.OSVersion.VersionString + "; synthetic WhatsApp notification UI; no real notification access, message sends or player commands");
             var settings = new WidgetSettings { AutoPauseOthers = false, RespectQuietState = false, HideWhenIdle = false,
-                NotificationSeconds = 3, Dock = DockPreference.Top, HideInGames = false, ShowPinButton = true, Style = SurfaceStyle.Solid };
+                NotificationSeconds = 3, Dock = DockPreference.Top, HideInGames = false, ShowPinButton = true, Style = SurfaceStyle.Gradient };
             var widget = new IslandWindow(settings);
             try
             {

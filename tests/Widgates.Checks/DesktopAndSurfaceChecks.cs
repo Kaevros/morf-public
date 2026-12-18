@@ -29,9 +29,19 @@ namespace Widgates
             File.WriteAllText(path, "HideWhenIdle=False\nOpacity=0.75");
             restored = WidgetSettings.Load(path);
             Check(!restored.WindowsTaskbarHiddenStatus, "Older preferences leave the Windows summary off");
-            Check(restored.Style == SurfaceStyle.SoftGlass && restored.FollowDesktops && !restored.HideWhenIdle
-                && restored.LiquidTransparency == 0.55 && !restored.TaskbarReserveSpace,
+            Check(restored.Style == SurfaceStyle.LiquidGlass && restored.FollowDesktops && !restored.HideWhenIdle
+                && Math.Abs(restored.LiquidTransparency - 0.50) < 0.001 && !restored.TaskbarReserveSpace,
                 "Older settings retain their choices and receive safe material/desktop defaults");
+            File.WriteAllText(path, "Style=Solid\nOpacity=0.80");
+            Check(WidgetSettings.Load(path).Style == SurfaceStyle.Gradient,
+                "Legacy Solid settings migrate to the blurred Gradyan surface");
+            File.WriteAllText(path, "Style=SoftGlass\nGlassTint=");
+            Check(WidgetSettings.Load(path).Style == SurfaceStyle.LiquidGlass,
+                "Legacy untinted SoftGlass settings migrate to Liquid Glass");
+            File.WriteAllText(path, "Style=Glass\nGlassTint=#5078BA");
+            var migratedGlass = WidgetSettings.Load(path);
+            Check(migratedGlass.Style == SurfaceStyle.Gradient && migratedGlass.GlassTint == "#5078BA",
+                "Legacy tinted Glass settings migrate to Gradyan preserving their color");
             var material = new MaterialSurface();
             material.Update(preferences, false);
             var background = material.Background;
@@ -44,6 +54,8 @@ namespace Widgates
                 "Liquid Glass uses cached optical edge, highlight and inset brushes without an animation clock");
             var previousStyle = ThemePalette.ActiveSurfaceStyle;
             double previousLiquid = ThemePalette.ActiveLiquidTransparency;
+            double previousOpacity = ThemePalette.ActiveOpacity;
+            string previousTint = ThemePalette.ActiveGlassTint;
             try
             {
                 ThemePalette.ApplySurface(SurfaceStyle.LiquidGlass, MaterialSurface.TransparencyForLevel(0));
@@ -54,17 +66,21 @@ namespace Widgates
                 ThemePalette.ApplySurface(SurfaceStyle.LiquidGlass, MaterialSurface.TransparencyForLevel(1));
                 float balancedBlur = ThemePalette.LiquidBlurIntensity;
                 byte balancedPopup = ThemePalette.PopupSurface.Color.A;
+                ThemePalette.ApplySurface(SurfaceStyle.LiquidGlass, 0.32);
+                byte customPopup = ThemePalette.PopupSurface.Color.A;
                 ThemePalette.ApplySurface(SurfaceStyle.LiquidGlass, MaterialSurface.TransparencyForLevel(2));
                 float tintedBlur = ThemePalette.LiquidBlurIntensity;
                 byte tintedPopup = ThemePalette.PopupSurface.Color.A;
-                Check(ThemePalette.IsLiquidGlass && clearBlur > 0 && clearBlur < balancedBlur && balancedBlur > 0.7 && balancedBlur < tintedBlur && tintedBlur >= 0.99f
-                    && clearPopup < balancedPopup && balancedPopup < tintedPopup && tintedPopup < 255,
-                    "Liquid Glass provides three distinct translucent levels from Saydam to Hafif Renkli");
-                ThemePalette.ApplySurface(SurfaceStyle.Solid, 0.55);
-                Check(!ThemePalette.IsLiquidGlass && ThemePalette.LiquidBlurIntensity == 0f && ThemePalette.Card.Color.A == 255 && ThemePalette.PopupSurface.Color.A == 255,
-                    "Non-liquid surface styles restore opaque secondary window and popup tokens");
+                Check(ThemePalette.IsLiquidGlass && ThemePalette.HasBackdrop
+                    && clearBlur > 0 && clearBlur < balancedBlur && balancedBlur > 0.7 && balancedBlur < tintedBlur && tintedBlur >= 0.99f
+                    && clearPopup < balancedPopup && balancedPopup < customPopup && customPopup < tintedPopup && tintedPopup < 255,
+                    "Liquid Glass provides continuous translucent interpolation from Saydam through custom percentages to Hafif Renkli");
+                ThemePalette.ApplySurface(SurfaceStyle.Gradient, 0.50, 0.72, "#5078BA");
+                Check(!ThemePalette.IsLiquidGlass && ThemePalette.HasBackdrop && ThemePalette.BackdropBlurIntensity > 0.5f
+                    && ThemePalette.PopupSurface.Color.A < 255 && ThemePalette.PopupCard.Color.A < 255,
+                    "Gradyan provides a single uniform color with live backdrop blur across windows and popups");
             }
-            finally { ThemePalette.ApplySurface(previousStyle, previousLiquid); }
+            finally { ThemePalette.ApplySurface(previousStyle, previousLiquid, previousOpacity, previousTint); }
             byte previousAlpha = ((SolidColorBrush)material.Background).Color.A;
             preferences.LiquidTransparency = 0.25;
             material.Update(preferences, false);
@@ -74,25 +90,26 @@ namespace Widgates
             preferences.Opacity = 0.45; preferences.GlassStrength = 0;
             material.Update(preferences, false);
             Check(((SolidColorBrush)material.Background).Color.A == liquidAlpha && material.Background.Opacity == 1,
-                "Other surface opacity and soft glass strength cannot alter Liquid Glass transparency");
-            preferences.Style = SurfaceStyle.Solid;
+                "Other surface opacity cannot alter Liquid Glass transparency");
+            preferences.Style = SurfaceStyle.Gradient;
+            preferences.GlassTint = "";
             material.Update(preferences, false);
-            Check(material.Background is SolidColorBrush && material.Background.Opacity == 0.45,
-                "Solid material retains the independent surface opacity setting");
-            material.Update(preferences, true);
-            Check(material.Background.Opacity == 1 && ReferenceEquals(material.Highlight, Brushes.Transparent),
-                "High contrast removes glass highlights and forces opaque system colors");
-            preferences.Style = SurfaceStyle.Glass;
+            var neutralGradyan = (SolidColorBrush)material.Background;
+            Check(neutralGradyan.IsFrozen && neutralGradyan.Color.A < 255 && ReferenceEquals(material.Highlight, Brushes.Transparent),
+                "Gradyan uses a single uniform translucent SolidColorBrush without multi-stop gradients");
+            preferences.Opacity = 0.90;
             material.Update(preferences, false);
-            Color clearTop = ((LinearGradientBrush)material.Background).GradientStops[0].Color;
-            preferences.Style = SurfaceStyle.SoftGlass;
-            material.Update(preferences, false);
-            var soft = (LinearGradientBrush)material.Background;
-            Check(soft.IsFrozen && soft.GradientStops[0].Color != clearTop, "Cam and Yumuşak cam produce distinct cached gradients");
+            Check(((SolidColorBrush)material.Background).Color.A > neutralGradyan.Color.A,
+                "Gradyan opacity adjusts fill alpha independently of text");
             preferences.GlassTint = "#BA6786";
             material.Update(preferences, false);
-            Check(((LinearGradientBrush)material.Background).GradientStops[1].Color != soft.GradientStops[1].Color,
-                "Changing a tint changes the non-liquid surface gradient");
+            var tintedGradyan = (SolidColorBrush)material.Background;
+            Check(tintedGradyan.IsFrozen && tintedGradyan.Color != neutralGradyan.Color,
+                "Selecting a uniform Gradyan color updates its single-tone fill cleanly");
+            material.Update(preferences, true);
+            Check(material.Background.Opacity == 1 && ((SolidColorBrush)material.Background).Color.A == 255
+                && ReferenceEquals(material.Highlight, Brushes.Transparent),
+                "High contrast removes glass highlights and forces opaque system colors");
             preferences.Style = SurfaceStyle.LiquidGlass;
             material.Update(preferences, false);
             Brush liquidBackground = material.Background;

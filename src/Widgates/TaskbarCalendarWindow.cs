@@ -30,11 +30,11 @@ namespace Widgates
         private readonly HashSet<string> dismissedNotifications = new HashSet<string>(StringComparer.Ordinal);
         private WidgetSettings currentSettings;
         private DateTime displayedMonth;
-        private DateTime closedAtUtc;
         private TaskbarPanelPlacement placement;
+        private long closedAtTick;
         private bool closed;
 
-        internal bool RecentlyClosed { get { return (DateTime.UtcNow - closedAtUtc).TotalMilliseconds < 220; } }
+        internal bool RecentlyClosed { get { return closedAtTick > 0 && ClockTools.GetTickCount64() - closedAtTick < 220; } }
 
         internal TaskbarCalendarWindow(AppNotificationListener notifications, Func<AppMessage, Task<string>> openNotification)
         {
@@ -46,6 +46,7 @@ namespace Widgates
             AllowsTransparency = true;
             Background = Brushes.Transparent;
             ShowInTaskbar = false;
+            Topmost = true;
             WindowStartupLocation = WindowStartupLocation.Manual;
             Width = PopupWidth;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
@@ -126,7 +127,7 @@ namespace Widgates
             surface = new Border { CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), BorderThickness = new Thickness(1), ClipToBounds = true,
                 Child = root };
             Content = surface;
-            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
+            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.HasBackdrop);
 
             SizeChanged += (_, __) => { if (IsVisible) PositionPopup(); };
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; } };
@@ -147,7 +148,7 @@ namespace Widgates
             material.Update(settings, SystemParameters.HighContrast);
             surface.Background = material.Background;
             surface.BorderBrush = material.Edge;
-            RefreshNotifications();
+            if (IsVisible) RefreshNotifications();
             backdrop.Refresh();
         }
 
@@ -164,6 +165,7 @@ namespace Widgates
             Show();
             UpdateLayout();
             PositionPopup();
+            TaskbarPanelPlacement.RaiseTopmost(this);
             Activate();
             backdrop.Refresh(true);
         }
@@ -287,7 +289,7 @@ namespace Widgates
         internal void Dismiss()
         {
             if (!IsVisible) return;
-            closedAtUtc = DateTime.UtcNow;
+            closedAtTick = ClockTools.GetTickCount64();
             Hide();
             backdrop.Refresh();
         }

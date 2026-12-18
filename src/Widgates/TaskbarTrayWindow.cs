@@ -19,21 +19,20 @@ namespace Widgates
         private readonly TextBlock status;
         private WidgetSettings currentSettings;
         private TaskbarPanelPlacement placement;
-        private DateTime closedAt, openedAt;
+        private long closedAtTick, openedAtTick, nativeMenuOpenedTick;
         private IntPtr handoffForeground;
         private bool showing, closed;
         private bool handoffBounceRecovered;
-        private bool nativeContextOpening;
+        private bool nativeContextOpening, rightClickPending;
         private IntPtr nativeMenuForeground;
         private uint nativeMenuProcessId;
-        private DateTime nativeMenuOpenedAt;
         private IntPtr nativeMenuHook, nativeMenuPopupHook;
         private readonly WinEvent onNativeMenuEvent;
-        private bool keepOpenForNativeMenu, nativeMenuPopupActive;
+        private bool keepOpenForNativeMenu, nativeMenuPopupActive, nativeMenuSeen;
         private static readonly uint OwnProcessId = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         private const int TransparentInput = 0x20;
 
-        internal bool RecentlyClosed { get { return (DateTime.UtcNow - closedAt).TotalMilliseconds < 200; } }
+        internal bool RecentlyClosed { get { return closedAtTick > 0 && ClockTools.GetTickCount64() - closedAtTick < 200; } }
 
         internal TaskbarTrayWindow()
         {
@@ -63,12 +62,12 @@ namespace Widgates
             surface = new Border { Background = ThemePalette.PopupSurface, BorderBrush = ThemePalette.PopupBorder,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), ClipToBounds = true, Child = root };
             Content = surface;
-            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
+            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.HasBackdrop);
             onNativeMenuEvent = OnNativeMenuEvent;
             Deactivated += (_, __) =>
             {
-                if (showing || nativeContextOpening || keepOpenForNativeMenu) return;
-                if ((DateTime.UtcNow - openedAt).TotalMilliseconds < 350)
+                if (showing || nativeContextOpening || keepOpenForNativeMenu || rightClickPending) return;
+                if (ClockTools.GetTickCount64() - openedAtTick < 350)
                 {
                     IntPtr foreground = TaskbarNativeShell.ForegroundWindow;
                     bool transientBounce = foreground == IntPtr.Zero
@@ -89,7 +88,8 @@ namespace Widgates
             };
             Activated += (_, __) =>
             {
-                if (!nativeContextOpening && (!keepOpenForNativeMenu || (DateTime.UtcNow - nativeMenuOpenedAt).TotalMilliseconds > 250))
+                if (!nativeContextOpening && !rightClickPending
+                    && (!keepOpenForNativeMenu || ClockTools.GetTickCount64() - nativeMenuOpenedTick > 250))
                     StopNativeMenuWatch();
             };
             PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Dismiss(); e.Handled = true; } };
@@ -159,8 +159,10 @@ namespace Widgates
                 item.ToolTip = TaskbarIslandWindow.PlaceTooltip(new ToolTip { Content = icon.Label }, item, (FrameworkElement)Content);
                 PopupTheme.DelayTooltip(item);
                 AutomationProperties.SetName(item, icon.Label);
+                item.PreviewMouseRightButtonDown += (_, __) => { rightClickPending = true; };
                 item.PreviewMouseRightButtonUp += (_, e) =>
                 {
+                    rightClickPending = false;
                     e.Handled = true;
                     context(icon, item.PointToScreen(e.GetPosition(item)));
                 };
@@ -174,7 +176,7 @@ namespace Widgates
                 if (first == null) first = item;
             }
             showing = true;
-            openedAt = DateTime.UtcNow;
+            openedAtTick = ClockTools.GetTickCount64();
             try
             {
                 new WindowInteropHelper(this).EnsureHandle();
@@ -183,6 +185,7 @@ namespace Widgates
                 Show();
                 UpdateLayout();
                 placement.Position(this, ActualHeight);
+                TaskbarPanelPlacement.RaiseTopmost(this);
                 Activate();
                 if (first != null) first.Focus();
                 backdrop.Refresh(true);
@@ -197,43 +200,65 @@ namespace Widgates
 
         internal void BeginNativeContext()
         {
+            rightClickPending = false;
             nativeContextOpening = true;
             StopNativeMenuWatch();
+            CloseItemTooltips();
+            // Install menu hooks BEFORE sending the native right-click so MENUPOPUPSTART and
+            // target-app foreground handoffs are captured even if they arrive immediately.
+            keepOpenForNativeMenu = true;
+            nativeMenuPopupActive = false;
+            nativeMenuSeen = false;
+            nativeMenuForeground = IntPtr.Zero;
+            nativeMenuProcessId = 0;
+            nativeMenuOpenedTick = ClockTools.GetTickCount64();
+            const uint foregroundChanged = 0x0003, menuPopupStart = 0x0006, menuPopupEnd = 0x0007;
+            nativeMenuHook = SetWinEventHook(foregroundChanged, foregroundChanged, IntPtr.Zero, onNativeMenuEvent, 0, 0, 0);
+            nativeMenuPopupHook = SetWinEventHook(menuPopupStart, menuPopupEnd, IntPtr.Zero, onNativeMenuEvent, 0, 0, 0);
             SetClickThrough(true);
         }
 
         internal void EndNativeContext(bool opened)
         {
             nativeContextOpening = false;
-            if (!IsVisible) return;
+            rightClickPending = false;
+            if (!IsVisible) { StopNativeMenuWatch(); return; }
             SetClickThrough(false);
             if (opened)
             {
-                // Always keep the grid open while the target app opens and displays its native context menu,
-                // even if the menu claims foreground slightly after this call returns.
-                keepOpenForNativeMenu = true;
-                nativeMenuPopupActive = false;
-                nativeMenuOpenedAt = DateTime.UtcNow;
+                nativeMenuOpenedTick = ClockTools.GetTickCount64();
                 IntPtr own = new WindowInteropHelper(this).Handle;
                 IntPtr current = TaskbarNativeShell.ForegroundWindow;
-                if (current != IntPtr.Zero && current != own && !TaskbarNativeShell.IsNativeShellHost(current))
+                if (current != IntPtr.Zero && current != own && current != handoffForeground
+                    && !TaskbarNativeShell.IsNativeShellHost(current) && !TaskbarWindows.IsOwnProcess(current))
                 {
-                    nativeMenuForeground = current;
-                    nativeMenuProcessId = ProcessIdOf(current);
+                    uint currentPid = ProcessIdOf(current);
+                    if (currentPid != 0 && currentPid != OwnProcessId)
+                    {
+                        nativeMenuForeground = current;
+                        nativeMenuProcessId = currentPid;
+                        nativeMenuSeen = true;
+                    }
                 }
-                else
-                {
-                    nativeMenuForeground = IntPtr.Zero;
-                    nativeMenuProcessId = 0;
-                }
-                const uint foregroundChanged = 0x0003, menuPopupStart = 0x0006, menuPopupEnd = 0x0007;
-                nativeMenuHook = SetWinEventHook(foregroundChanged, foregroundChanged, IntPtr.Zero, onNativeMenuEvent, 0, 0, 0);
-                nativeMenuPopupHook = SetWinEventHook(menuPopupStart, menuPopupEnd, IntPtr.Zero, onNativeMenuEvent, 0, 0, 0);
                 return;
             }
-            if (IsActive) return;
-            IntPtr foreground = TaskbarNativeShell.ForegroundWindow;
-            if (foreground == IntPtr.Zero || TaskbarNativeShell.IsNativeShellHost(foreground)) Activate();
+            StopNativeMenuWatch();
+            if (!IsActive) Activate();
+        }
+
+        private void CloseItemTooltips()
+        {
+            foreach (var child in entries.Children)
+            {
+                var rowPanel = child as StackPanel;
+                if (rowPanel == null) continue;
+                foreach (var entry in rowPanel.Children)
+                {
+                    var button = entry as Button;
+                    var tip = button == null ? null : button.ToolTip as ToolTip;
+                    if (tip != null && tip.IsOpen) tip.IsOpen = false;
+                }
+            }
         }
 
         private void OnNativeMenuEvent(IntPtr hook, uint kind, IntPtr window, int objectId, int childId, uint thread, uint time)
@@ -242,10 +267,11 @@ namespace Widgates
             if (kind == 0x0006)
             {
                 nativeMenuPopupActive = true;
+                nativeMenuSeen = true;
                 if (window != IntPtr.Zero)
                 {
                     uint popupPid = ProcessIdOf(window);
-                    if (popupPid != 0 && popupPid != OwnProcessId)
+                    if (popupPid != 0 && popupPid != OwnProcessId && window != handoffForeground)
                     {
                         nativeMenuProcessId = popupPid;
                         nativeMenuForeground = window;
@@ -259,30 +285,40 @@ namespace Widgates
                 return;
             }
             if (kind != 0x0003 || window == IntPtr.Zero || window != TaskbarNativeShell.ForegroundWindow) return;
+            if (nativeContextOpening) return;
             IntPtr own = new WindowInteropHelper(this).Handle;
-            if (window == own)
+            long elapsed = ClockTools.GetTickCount64() - nativeMenuOpenedTick;
+            if (window == own || TaskbarWindows.IsOwnProcess(window))
             {
-                if ((DateTime.UtcNow - nativeMenuOpenedAt).TotalMilliseconds > 250) StopNativeMenuWatch();
+                if (window == own && elapsed > 250 && !rightClickPending) StopNativeMenuWatch();
                 return;
             }
             if (TaskbarNativeShell.IsNativeShellHost(window)) return;
             uint pid = ProcessIdOf(window);
             if (nativeMenuPopupActive)
             {
-                nativeMenuForeground = window;
-                if (pid != 0 && pid != OwnProcessId) nativeMenuProcessId = pid;
+                if (window != handoffForeground && pid != 0 && pid != OwnProcessId)
+                {
+                    nativeMenuForeground = window;
+                    nativeMenuProcessId = pid;
+                    nativeMenuSeen = true;
+                }
                 return;
             }
             if (window == nativeMenuForeground || (nativeMenuProcessId != 0 && pid == nativeMenuProcessId))
             {
                 nativeMenuForeground = window;
+                nativeMenuSeen = true;
                 return;
             }
-            if ((DateTime.UtcNow - nativeMenuOpenedAt).TotalMilliseconds < 800
-                && (nativeMenuForeground == IntPtr.Zero || (window != handoffForeground && nativeMenuProcessId == 0)))
+            // Ignore transient Explorer-hide foreground bounce back to the previously active window
+            // while the target tray app is still creating its context menu.
+            if (window == handoffForeground && elapsed < 500) return;
+            if (elapsed < 1200 && !nativeMenuSeen && window != handoffForeground)
             {
                 nativeMenuForeground = window;
                 nativeMenuProcessId = pid;
+                nativeMenuSeen = true;
                 return;
             }
             Dismiss();
@@ -299,6 +335,7 @@ namespace Widgates
         {
             keepOpenForNativeMenu = false;
             nativeMenuPopupActive = false;
+            nativeMenuSeen = false;
             nativeMenuForeground = IntPtr.Zero;
             nativeMenuProcessId = 0;
             if (nativeMenuHook != IntPtr.Zero)
@@ -322,14 +359,23 @@ namespace Widgates
             SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
         }
 
+        internal void RepositionAt(TaskbarPanelPlacement anchor)
+        {
+            if (closed || !IsVisible || anchor == null) return;
+            placement = anchor;
+            placement.Position(this, ActualHeight);
+            backdrop.Refresh(true);
+        }
+
         internal void Dismiss()
         {
             if (!IsVisible) return;
             showing = false;
             nativeContextOpening = false;
+            rightClickPending = false;
             StopNativeMenuWatch();
             SetClickThrough(false);
-            closedAt = DateTime.UtcNow;
+            closedAtTick = ClockTools.GetTickCount64();
             Hide();
             backdrop.Refresh();
         }

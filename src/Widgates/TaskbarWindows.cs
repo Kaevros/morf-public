@@ -360,36 +360,86 @@ namespace Widgates
             return null;
         }
 
+        internal static bool TryGetCachedFileIcon(string path, out BitmapSource icon)
+        {
+            icon = null;
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+                return TaskbarNativeShell.TryGetCachedShellItemIcon(path, 48, out icon);
+            lock (IconLock)
+            {
+                if (FileIconCache.TryGetValue(path, out icon)) return true;
+            }
+            return TaskbarNativeShell.TryGetCachedShellItemIcon(path, 48, out icon);
+        }
+
         internal static BitmapSource ReadFileIcon(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) return null;
             if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
                 return TaskbarNativeShell.LoadShellItemIcon(path, 48);
-            // Resolve .lnk target first so crisp app icons don't show the white shortcut arrow overlay!
-            string iconSource = path;
-            if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
-            {
-                string resolved = TaskbarPins.ResolveShortcutTarget(path);
-                if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
-                    iconSource = resolved;
-            }
-            var shellBmp = TaskbarNativeShell.LoadShellItemIcon(iconSource, 48);
-            if (shellBmp != null) return shellBmp;
             lock (IconLock)
             {
                 BitmapSource cached;
-                if (FileIconCache.TryGetValue(iconSource, out cached)) return cached;
+                if (FileIconCache.TryGetValue(path, out cached)) return cached;
             }
-            BitmapSource loaded = ExtractShellIcon(iconSource);
-            if (loaded != null)
+            BitmapSource loaded = null;
+            string iconSource = path;
+            if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
             {
-                lock (IconLock)
+                int customIndex;
+                string customIcon = TaskbarPins.ResolveShortcutIconLocation(path, out customIndex);
+                if (!string.IsNullOrEmpty(customIcon) && File.Exists(customIcon))
                 {
-                    if (FileIconCache.Count > 256) FileIconCache.Clear();
-                    FileIconCache[iconSource] = loaded;
+                    if (customIcon.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+                        loaded = TaskbarNativeShell.LoadShellItemIcon(customIcon, 48) ?? ExtractIndexedIcon(customIcon, customIndex);
+                    else
+                        loaded = ExtractIndexedIcon(customIcon, customIndex);
+                }
+                if (loaded == null)
+                {
+                    string resolved = TaskbarPins.ResolveShortcutTarget(path);
+                    if (!string.IsNullOrEmpty(resolved) && File.Exists(resolved))
+                        iconSource = resolved;
                 }
             }
+            if (loaded == null)
+                loaded = TaskbarNativeShell.LoadShellItemIcon(iconSource, 48) ?? ExtractShellIcon(iconSource);
+            lock (IconLock)
+            {
+                if (FileIconCache.Count >= 512)
+                {
+                    var remove = new List<string>();
+                    int half = FileIconCache.Count / 2;
+                    foreach (var key in FileIconCache.Keys)
+                    {
+                        remove.Add(key);
+                        if (remove.Count >= half) break;
+                    }
+                    foreach (var key in remove) FileIconCache.Remove(key);
+                }
+                FileIconCache[path] = loaded;
+            }
             return loaded;
+        }
+
+        private static BitmapSource ExtractIndexedIcon(string filePath, int iconIndex)
+        {
+            IntPtr large = IntPtr.Zero;
+            IntPtr small = IntPtr.Zero;
+            try
+            {
+                uint count = ExtractIconEx(filePath, iconIndex, ref large, ref small, 1);
+                IntPtr chosen = large != IntPtr.Zero ? large : small;
+                if (count > 0 && chosen != IntPtr.Zero) return FromHIconCopy(chosen);
+                return null;
+            }
+            catch (Exception) { return null; }
+            finally
+            {
+                if (large != IntPtr.Zero) DestroyIcon(large);
+                if (small != IntPtr.Zero) DestroyIcon(small);
+            }
         }
 
         private static uint FindUwpChildProcess(IntPtr hostWindow, uint hostProcess)
@@ -510,6 +560,7 @@ namespace Widgates
         [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
         [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out uint value, int size);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SHGetFileInfo(string path, uint attributes, ref ShFileInfo info, uint size, uint flags);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string file, int index, ref IntPtr large, ref IntPtr small, uint count);
         [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
         [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
         [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);

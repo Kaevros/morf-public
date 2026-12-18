@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.6 - 2026-12-18
+
+- Harden Taskbar Island and capsule stability against transient WinRT network/brightness failures, sleep/lock resume, `Win+D` minimization and crash recovery so Windows taskbar visibility always restores cleanly.
+- Fix intermittent hidden tray capture errors in smart-hide mode and keep the hidden-icon popup open while interacting with native icon context menus.
+- Upgrade Morf Start Menu with topmost z-order above PiP windows, faster COM AppsFolder loading, persistent Start pins (`start-pins.txt`), drag/keyboard pin editing and Turkish case-insensitive search.
+- Open interactive live DWM visual thumbnails when left-clicking multi-window taskbar icons (with minimized-window placeholders, multi-row scaling and close buttons).
+- Simplify surface styles to **Liquid Glass** (3 presets + continuous `0%–100%` slider) and uniform hardware-blurred **Gradyan**; keep Settings locked to Dark Liquid Glass · Hafif Renkli, unify vector chevrons and card expanders, and fix horizontal row alignment across all Settings pages.
+- Split the PiP browser extension into the standalone `morf-pip` repository (works without Morf) and upgrade Morf's optional native host (`com.morf.pip`) to Protocol v2 with theme/accent and bidirectional settings sync.
+
 ## 1.0.5 - 2026-12-16
 
 - Refine track capsules, media notifications and screenshot previews.

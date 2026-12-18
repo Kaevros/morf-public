@@ -76,6 +76,7 @@ namespace Widgates
                 int dy = y - (int)Math.Round(bounds.Y + bounds.Height / 2);
                 if (!SetTrayWindowPos(window, new IntPtr(-1), old.Left + dx, old.Top + dy, 0, 0, 0x0211u)) return false;
                 raiseCover();
+                Thread.Sleep(35);
                 var point = new TrayPoint { X = x, Y = y };
                 TrayPoint current;
                 if (cancellation.IsCancellationRequested || !GetCursorPos(out current)
@@ -85,17 +86,18 @@ namespace Widgates
                 if (positioned == null || !positioned.Bounds.Contains(new Point(x, y)) || !IsTrayCellVisible(window, positioned.Bounds))
                     return false;
                 IntPtr foreground = GetForegroundWindow();
-                if (foreground != foregroundAtRequest && foreground != window && !IsNativeShellHost(foreground)) return false;
+                if (foreground != foregroundAtRequest && foreground != window && !IsNativeShellHost(foreground) && !TaskbarWindows.IsOwnProcess(foreground)) return false;
                 if (cancellation.IsCancellationRequested || !GetCursorPos(out current)
                     || Math.Abs(current.X - initial.X) > 8 || Math.Abs(current.Y - initial.Y) > 8
                     || GetAncestor(WindowFromPoint(point), 2) != window) return false;
                 return SendTrayRightClick(point);
             };
-            if (await UseTrayOverflowAsync(reveal, finishReveal, cancellation, openMenu, false, contextAnchor: anchor))
+            if (await UseTrayOverflowAsync(reveal, finishReveal, cancellation, openMenu, false, contextAnchor: anchor, forceOpen: true))
                 return true;
             if (cancellation.IsCancellationRequested) return false;
             TrayPoint after;
             if (!GetCursorPos(out after) || Math.Abs(after.X - initial.X) > 8 || Math.Abs(after.Y - initial.Y) > 8) return false;
+            foregroundAtRequest = GetForegroundWindow();
             return await UseTrayOverflowAsync(reveal, finishReveal, cancellation, openMenu, false, contextAnchor: anchor, forceOpen: true);
         }
 
@@ -157,7 +159,7 @@ namespace Widgates
                     {
                         var revealed = await OpenOverflowWindowAsync(reveal, raiseCovers, cancellation);
                         if (revealed != IntPtr.Zero) { window = revealed; cached = false; }
-                        else if (!cached) window = IntPtr.Zero;
+                        else { window = IntPtr.Zero; cached = false; }
                     }
                 }
                 if (window == IntPtr.Zero) return unavailable;
@@ -206,14 +208,17 @@ namespace Widgates
                 var icons = result as TrayItem[];
                 if (captureIcons && icons != null && icons.Length == 0)
                 {
-                    // Explorer's XAML overflow island can emit EVENT_OBJECT_SHOW before populating its icon buttons.
-                    int[] emptyWaits = new[] { 90, 140, 180 };
+                    // Explorer's XAML overflow island can emit EVENT_OBJECT_SHOW before populating its icon buttons,
+                    // or show a stale hidden HWND before hydrating. Re-invoke if still empty.
+                    int[] emptyWaits = new[] { 100, 160, 220 };
                     for (int attempt = 0; attempt < emptyWaits.Length && icons.Length == 0; attempt++)
                     {
                         await Task.Delay(emptyWaits[attempt], cancellation);
                         raiseCovers();
-                        if (!IsOverflowWindow(window) || !IsWindowVisible(window))
+                        if (!IsOverflowWindow(window) || !IsWindowVisible(window) || attempt >= 1)
                         {
+                            if (attempt >= 1 && IsOverflowWindow(window) && IsWindowVisible(window))
+                                SetTrayWindowPos(window, IntPtr.Zero, original.Left, original.Top, 0, 0, 0x0297u);
                             var reopened = await OpenOverflowWindowAsync(reveal, raiseCovers, cancellation);
                             if (reopened == IntPtr.Zero) break;
                             window = reopened;
@@ -252,7 +257,7 @@ namespace Widgates
                 // Keep covers in place until finally hides Explorer's overflow and taskbar so neither flashes uncovered.
                 if (result is bool && (bool)(object)result)
                 {
-                    try { await Task.Delay(contextAnchor.HasValue ? 75 : 70, cancellation); }
+                    try { await Task.Delay(contextAnchor.HasValue ? 140 : 70, cancellation); }
                     catch (OperationCanceledException) { }
                 }
                 return result;
@@ -261,10 +266,14 @@ namespace Widgates
             {
                 try
                 {
-                    IntPtr transient = opened ? window : (existing == IntPtr.Zero && cancellation.IsCancellationRequested ? FindVisibleOverflow() : IntPtr.Zero);
+                    IntPtr transient = opened ? window : (existing == IntPtr.Zero ? FindVisibleOverflow() : IntPtr.Zero);
                     if (transient != IntPtr.Zero && IsOverflowWindow(transient))
+                    {
+                        if (!contextAnchor.HasValue)
+                            PostTrayMessage(transient, 0x001Fu, IntPtr.Zero, IntPtr.Zero); // WM_CANCELMODE
                         SetTrayWindowPos(transient, restoreNonTopmost ? new IntPtr(-2) : IntPtr.Zero,
                             original.Left, original.Top, 0, 0, restoreNonTopmost ? 0x0291u : positioned ? 0x0295u : 0x0297u);
+                    }
                     else if (restoreExisting && IsOverflowWindow(existing))
                         SetTrayWindowPos(existing, IntPtr.Zero, original.Left, original.Top, 0, 0, 0x0215);
                 }
@@ -313,11 +322,11 @@ namespace Widgates
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
-            try
+            foreach (IntPtr root in roots)
             {
-                foreach (IntPtr root in roots)
+                if (cancellation.IsCancellationRequested || !IsOverflowWindow(window)) return empty;
+                try
                 {
-                    if (cancellation.IsCancellationRequested || !IsOverflowWindow(window)) return empty;
                     var element = AutomationElement.FromHandle(root);
                     if (element == null) continue;
                     var children = element.FindAll(TreeScope.Descendants, icons);
@@ -325,27 +334,34 @@ namespace Widgates
                     var counts = new Dictionary<string, int>(StringComparer.Ordinal);
                     for (int i = 0; i < Math.Min(children.Count, 100) && !cancellation.IsCancellationRequested; i++)
                     {
-                        var item = children[i];
-                        string id = item.Current.AutomationId, name = item.Current.Name;
-                        if (item.Current.ControlType == ControlType.MenuItem && id != "SystemTrayIcon") continue;
-                        if (string.IsNullOrWhiteSpace(name) || !item.Current.IsEnabled) continue;
-                        Action invoke = AccessibleTrayAction(item);
-                        if (invoke == null) continue;
-                        string key = (id ?? "") + "\0" + name;
-                        int occurrence;
-                        counts.TryGetValue(key, out occurrence);
-                        counts[key] = occurrence + 1;
-                        var identity = new TrayItem { Name = name, AutomationId = id, Occurrence = occurrence };
-                        if (identity.Label.Length > 0)
-                            result.Add(new TrayAction { Item = identity, Invoke = invoke, Bounds = item.Current.BoundingRectangle });
+                        try
+                        {
+                            var item = children[i];
+                            string id = item.Current.AutomationId, name = item.Current.Name;
+                            if (item.Current.ControlType == ControlType.MenuItem && id != "SystemTrayIcon") continue;
+                            if (string.IsNullOrWhiteSpace(name) || !item.Current.IsEnabled) continue;
+                            Action invoke = AccessibleTrayAction(item);
+                            if (invoke == null) continue;
+                            string key = (id ?? "") + "\0" + name;
+                            int occurrence;
+                            counts.TryGetValue(key, out occurrence);
+                            counts[key] = occurrence + 1;
+                            var identity = new TrayItem { Name = name, AutomationId = id, Occurrence = occurrence };
+                            if (identity.Label.Length > 0)
+                                result.Add(new TrayAction { Item = identity, Invoke = invoke, Bounds = item.Current.BoundingRectangle });
+                        }
+                        catch (ElementNotAvailableException) { }
+                        catch (InvalidOperationException) { }
+                        catch (COMException) { }
+                        catch (UnauthorizedAccessException) { }
                     }
                     if (result.Count > 0) return result;
                 }
+                catch (ElementNotAvailableException) { }
+                catch (InvalidOperationException) { }
+                catch (COMException) { }
+                catch (UnauthorizedAccessException) { }
             }
-            catch (ElementNotAvailableException) { }
-            catch (InvalidOperationException) { }
-            catch (COMException) { }
-            catch (UnauthorizedAccessException) { }
             return empty;
         }
 
@@ -398,6 +414,7 @@ namespace Widgates
         [DllImport("user32.dll", EntryPoint = "GetWindowRect")] private static extern bool GetTrayWindowRect(IntPtr window, out NativeTrayRect rect);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetTrayWindowStyle(IntPtr window, int index);
         [DllImport("user32.dll", EntryPoint = "SetWindowPos")] private static extern bool SetTrayWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+        [DllImport("user32.dll", EntryPoint = "PostMessageW")] private static extern bool PostTrayMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     }
 }

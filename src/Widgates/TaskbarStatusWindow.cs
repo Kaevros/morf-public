@@ -163,9 +163,9 @@ namespace Widgates
 
         private void StartWatchingNetwork()
         {
+            if (watchingNetwork) return;
             try { NetworkInformation.NetworkStatusChanged += OnNetworkChanged; watchingNetwork = true; }
-            catch (COMException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception) { }
         }
 
         private void StopWatchingNetwork()
@@ -173,8 +173,7 @@ namespace Widgates
             if (!watchingNetwork) return;
             watchingNetwork = false;
             try { NetworkInformation.NetworkStatusChanged -= OnNetworkChanged; }
-            catch (COMException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception) { }
         }
 
         private void OnNetworkChanged(object sender)
@@ -197,6 +196,7 @@ namespace Widgates
                 }
                 while (!closed && Active && networkPending);
             }
+            catch (Exception) { }
             finally { readingNetwork = false; }
         }
 
@@ -235,6 +235,7 @@ namespace Widgates
                 }
                 while (!closed && Active && statusContrastPending);
             }
+            catch (Exception) { }
             finally { readingStatusContrast = false; }
         }
 

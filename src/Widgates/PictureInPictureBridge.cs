@@ -24,6 +24,7 @@ namespace Widgates
         private bool advanced;
         private bool nativePlayer;
         internal event Action Changed;
+        internal event Action<int, PipMode?> RemoteSettingsChanged;
         internal Task Completion { get; private set; }
         internal string Failure { get; private set; }
         internal bool Listening { get { lock (sync) return listener != null; } }
@@ -93,6 +94,27 @@ namespace Widgates
                         // An active video connection is event-driven; no heartbeat or recurring timeout.
                         var message = await PictureInPictureProtocol.ReadAsync(pipe).ConfigureAwait(false);
                         if (message == null) break;
+                        if (message.Type == "settings" && message.Session == hello.Session)
+                        {
+                            PipMode? parsedMode = null;
+                            if (message.Mode == "standard") parsedMode = PipMode.Standard;
+                            else if (message.Mode == "advanced") parsedMode = PipMode.Advanced;
+                            else if (message.Mode == "native") parsedMode = PipMode.Native;
+                            int nextSeek = PictureInPictureProtocol.SeekSeconds(message.SeekSeconds);
+                            lock (sync)
+                            {
+                                if (!enabled || version != generation) return;
+                                seekSeconds = nextSeek;
+                                if (parsedMode.HasValue)
+                                {
+                                    advanced = parsedMode.Value == PipMode.Advanced;
+                                    nativePlayer = parsedMode.Value == PipMode.Native;
+                                }
+                            }
+                            var settingsHandler = RemoteSettingsChanged;
+                            if (settingsHandler != null) settingsHandler(nextSeek, parsedMode);
+                            continue;
+                        }
                         if (message.Type != "status" || message.Session != hello.Session || message.Browser != hello.Browser)
                             throw new InvalidDataException("PiP session changed.");
                         lock (sync)
@@ -139,17 +161,39 @@ namespace Widgates
                 timeout.Cancel(); return await read.ConfigureAwait(false);
             }
         }
+        internal void RefreshTheme()
+        {
+            SendConfig();
+        }
         private async void SendConfig()
         {
-            NamedPipeServerStream pipe;
-            lock (sync) pipe = current == null ? null : listener;
-            if (pipe != null) await SendConfigAsync(pipe).ConfigureAwait(false);
+            try
+            {
+                NamedPipeServerStream pipe;
+                lock (sync) pipe = current == null ? null : listener;
+                if (pipe != null) await SendConfigAsync(pipe).ConfigureAwait(false);
+            }
+            catch (Exception) { }
         }
         private Task<bool> SendConfigAsync(NamedPipeServerStream pipe)
         {
             bool active, custom, local; int seconds;
             lock (sync) { active = enabled; seconds = seekSeconds; custom = advanced; local = nativePlayer; }
-            return SendAsync(pipe, new PipMessage { Type = "config", Enabled = active, SeekSeconds = seconds, Advanced = custom, NativePlayer = local });
+            string theme = ThemePalette.IsLight ? "light" : "dark";
+            var accentColor = ThemePalette.AccentColor;
+            string accent = string.Format(System.Globalization.CultureInfo.InvariantCulture, "#{0:X2}{1:X2}{2:X2}",
+                accentColor.R, accentColor.G, accentColor.B);
+            return SendAsync(pipe, new PipMessage
+            {
+                Version = 2,
+                Type = "config",
+                Enabled = active,
+                SeekSeconds = seconds,
+                Advanced = custom,
+                NativePlayer = local,
+                Theme = theme,
+                Accent = accent
+            });
         }
         private async Task<bool> SendAsync(NamedPipeServerStream pipe, PipMessage message)
         {

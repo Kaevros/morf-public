@@ -40,13 +40,13 @@ namespace Widgates
                 Check(double.IsNaN(drawer.Height) && drawer.Opacity == 1 && !drawer.HasAnimatedProperties,
                     "An open drawer returns to responsive height without a remaining animation clock");
                 Capture((FrameworkElement)dialog.Content, Path.Combine(output, "applications-on.png"));
-                var disclosure = Field<Button>(dialog, "notificationDisclosure");
-                disclosure.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Task.Delay(280);
-                Check(model.WindowsNotifications && drawer.Visibility == Visibility.Collapsed && !drawer.IsHitTestVisible,
-                    "The disclosure hides notification options without disabling notifications");
-                disclosure.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Task.Delay(280);
-                Check(drawer.Visibility == Visibility.Visible && !drawer.HasAnimatedProperties && applies == 1,
-                    "Reopening notification details reuses controls without changing or saving preferences");
+                var expanders = FindExpanders(drawer);
+                Check(expanders.Count == 2 && expanders.TrueForAll(item => !item.IsExpanded),
+                    "Notification details expose card-styled collapsed expanders for app rules and Windows connection");
+                expanders[0].IsExpanded = true; dialog.UpdateLayout();
+                Check(expanders[0].IsExpanded && expanders[0].Content != null && applies == 1,
+                    "Expanding notification app preferences builds its controls without saving preferences");
+                expanders[0].IsExpanded = false; dialog.UpdateLayout();
                 Click(toggle, false); await Task.Delay(40); Click(toggle, true); await Task.Delay(280);
                 Check(drawer.Visibility == Visibility.Visible && double.IsNaN(drawer.Height) && drawer.Opacity == 1,
                     "Rapid close and reopen cannot leave the drawer clipped or hidden");
@@ -67,6 +67,16 @@ namespace Widgates
             finally { dialog.Close(); }
         }
         private static T Field<T>(object owner, string name) { return (T)owner.GetType().GetField(name, Private).GetValue(owner); }
+        private static System.Collections.Generic.List<Expander> FindExpanders(DependencyObject root)
+        {
+            var results = new System.Collections.Generic.List<Expander>();
+            foreach (object item in LogicalTreeHelper.GetChildren(root))
+            {
+                var exp = item as Expander; if (exp != null) results.Add(exp);
+                var child = item as DependencyObject; if (child != null) results.AddRange(FindExpanders(child));
+            }
+            return results;
+        }
         private static CheckBox FindToggle(DependencyObject root)
         {
             foreach (object item in LogicalTreeHelper.GetChildren(root))

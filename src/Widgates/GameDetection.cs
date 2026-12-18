@@ -23,9 +23,18 @@ namespace Widgates
 
         internal static bool IsGame(IntPtr foreground, string knownName)
         {
+            string resolvedName = knownName ?? ProcessName(foreground);
+            if (foreground != IntPtr.Zero && IsShellForeground(foreground, resolvedName)) return false;
             int state;
             if (SHQueryUserNotificationState(out state) >= 0 && state == 3) return true;
-            return KnownGame(knownName ?? ProcessName(foreground));
+            return KnownGame(resolvedName);
+        }
+
+        private static bool IsShellForeground(IntPtr window, string processName)
+        {
+            var className = new System.Text.StringBuilder(64);
+            GetClassName(window, className, className.Capacity);
+            return DesktopPlacement.IsShellOverlayWindow(className.ToString(), processName);
         }
 
         internal static string ProcessName(IntPtr window)
@@ -38,5 +47,6 @@ namespace Widgates
 
         [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int maxCount);
     }
 }

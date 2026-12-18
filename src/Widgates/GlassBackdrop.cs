@@ -38,6 +38,7 @@ namespace Widgates
         [ThreadStatic] private static IntPtr dispatcherQueueController;
         [ThreadStatic] private static Comp.Compositor sharedCompositor;
         [ThreadStatic] private static bool compositionUnavailable;
+        internal static bool IsUnavailable { get { return compositionUnavailable; } }
 
         private readonly Window ownerWindow;
         private readonly Border targetBorder;
@@ -64,7 +65,7 @@ namespace Widgates
             ownerWindow = window;
             targetBorder = border;
             this.shouldShow = shouldShow;
-            this.blurOpacityProvider = blurOpacityProvider ?? (() => ThemePalette.LiquidBlurIntensity);
+            this.blurOpacityProvider = blurOpacityProvider ?? (() => ThemePalette.BackdropBlurIntensity);
             ownerWindow.SourceInitialized += OnOwnerSourceInitialized;
             ownerWindow.LocationChanged += OnOwnerMoved;
             ownerWindow.SizeChanged += OnOwnerSized;
@@ -83,7 +84,7 @@ namespace Widgates
             ownerHwnd = popupSource.Handle;
             targetBorder = border;
             this.shouldShow = shouldShow;
-            this.blurOpacityProvider = blurOpacityProvider ?? (() => ThemePalette.LiquidBlurIntensity);
+            this.blurOpacityProvider = blurOpacityProvider ?? (() => ThemePalette.BackdropBlurIntensity);
             ownerSource.AddHook(OwnerWndProc);
             targetBorder.LayoutUpdated += OnLayoutUpdated;
             targetBorder.SizeChanged += OnTargetSizeChanged;

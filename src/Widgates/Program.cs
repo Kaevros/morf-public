@@ -42,14 +42,38 @@ namespace Widgates
                 var settings = WidgetSettings.Load(WidgetSettings.DefaultPath);
                 var application = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                 var window = new IslandWindow(settings, StopwatchState.DefaultPath);
+                Action<string, Exception> logFault = (source, error) => LogUnhandled(source, error);
+                EventHandler<System.Threading.Tasks.UnobservedTaskExceptionEventArgs> onUnobserved = (_, args) =>
+                {
+                    logFault("UnobservedTask", args.Exception);
+                    args.SetObserved();
+                };
+                UnhandledExceptionEventHandler onDomainUnhandled = (_, args) =>
+                {
+                    logFault("AppDomain", args.ExceptionObject as Exception);
+                    try { window.ShutdownTaskbarIsland(); } catch (Exception) { }
+                    try { TaskbarAutoHideSession.RecoverCurrentProcess(); } catch (Exception) { }
+                };
+                System.Threading.Tasks.TaskScheduler.UnobservedTaskException += onUnobserved;
+                AppDomain.CurrentDomain.UnhandledException += onDomainUnhandled;
+                application.DispatcherUnhandledException += (_, args) =>
+                {
+                    logFault("Dispatcher", args.Exception);
+                    try { window.ShutdownTaskbarIsland(); } catch (Exception) { }
+                    try { TaskbarAutoHideSession.RecoverCurrentProcess(); } catch (Exception) { }
+                };
                 window.EnableShellServices();
                 bool startupRead = false;
                 window.ContentRendered += async (_, __) =>
                 {
                     if (startupRead) return; startupRead = true;
-                    bool previous = settings.StartWithWindows, configured = settings.StartupConfigured;
-                    if (!await new StartupRegistration().InitializeAsync(settings)) window.ShowStartupFailure();
-                    else if (previous != settings.StartWithWindows || configured != settings.StartupConfigured) settings.Save(WidgetSettings.DefaultPath);
+                    try
+                    {
+                        bool previous = settings.StartWithWindows, configured = settings.StartupConfigured;
+                        if (!await new StartupRegistration().InitializeAsync(settings)) window.ShowStartupFailure();
+                        else if (previous != settings.StartWithWindows || configured != settings.StartupConfigured) settings.Save(WidgetSettings.DefaultPath);
+                    }
+                    catch (Exception error) { logFault("StartupInit", error); }
                 };
                 application.SessionEnding += (_, __) => window.AllowSessionExit();
                 SingleInstanceActivation activation = null;
@@ -58,10 +82,30 @@ namespace Widgates
                 try { application.Run(window); }
                 finally
                 {
-                    TaskbarAutoHideSession.Recover();
+                    System.Threading.Tasks.TaskScheduler.UnobservedTaskException -= onUnobserved;
+                    AppDomain.CurrentDomain.UnhandledException -= onDomainUnhandled;
+                    try { window.ShutdownTaskbarIsland(); } catch (Exception) { }
+                    TaskbarAutoHideSession.RecoverCurrentProcess();
                     if (activation != null) activation.Dispose();
                 }
             }
+        }
+
+        private static void LogUnhandled(string source, Exception error)
+        {
+            if (error == null) return;
+            try
+            {
+                string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Morf");
+                System.IO.Directory.CreateDirectory(dir);
+                string path = System.IO.Path.Combine(dir, "crash.log");
+                string entry = DateTime.UtcNow.ToString("O") + " [" + source + "] " + error.GetType().FullName + ": " + error.Message + "\r\n" + error.StackTrace + "\r\n---\r\n";
+                if (System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 32768)
+                    System.IO.File.WriteAllText(path, entry);
+                else
+                    System.IO.File.AppendAllText(path, entry);
+            }
+            catch (Exception) { }
         }
     }
 }

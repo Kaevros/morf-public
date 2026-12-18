@@ -260,17 +260,21 @@ namespace Widgates
             PlaceTooltip(batteryTooltip, batteryPanel, row);
             batteryPanel.ToolTipOpening += async (_, __) =>
             {
-                var power = ReadPower();
-                if (!power.HasValue) return;
-                batteryTooltip.Content = BatteryHint(power.Value);
-                if (power.Value.ACLineStatus != 1 || (power.Value.BatteryFlag & 8) == 0 || power.Value.BatteryLifePercent >= 100) return;
-                int? minutes = await Task.Run(() => ReadChargeEstimate());
-                if (minutes.HasValue && batteryTooltip.IsOpen && !closed)
+                try
                 {
-                    var current = ReadPower();
-                    if (current.HasValue && current.Value.ACLineStatus == 1 && (current.Value.BatteryFlag & 8) != 0)
-                        batteryTooltip.Content = "Doluma yaklaşık " + FormatBatteryDuration(minutes.Value);
+                    var power = ReadPower();
+                    if (!power.HasValue) return;
+                    batteryTooltip.Content = BatteryHint(power.Value);
+                    if (power.Value.ACLineStatus != 1 || (power.Value.BatteryFlag & 8) == 0 || power.Value.BatteryLifePercent >= 100) return;
+                    int? minutes = await Task.Run(() => ReadChargeEstimate());
+                    if (minutes.HasValue && batteryTooltip.IsOpen && !closed)
+                    {
+                        var current = ReadPower();
+                        if (current.HasValue && current.Value.ACLineStatus == 1 && (current.Value.BatteryFlag & 8) != 0)
+                            batteryTooltip.Content = "Doluma yaklaşık " + FormatBatteryDuration(minutes.Value);
+                    }
                 }
+                catch (Exception) { }
             };
 
             var quickStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
@@ -288,12 +292,16 @@ namespace Widgates
             {
                 if (closed || e.Delta == 0) return;
                 e.Handled = true;
-                var state = await systemVolume.AdjustAsync(e.Delta);
-                if (closed) return;
-                ApplyVolumeGlyph(state);
-                if (volumeAnchor.IsMouseOver && IsVisible && !InFullscreen) volumeTooltip.IsOpen = true;
-                if (quickSettings.IsVisible) quickSettings.RefreshVolumeAsync();
-                if (onSystemVolumeChanged != null) onSystemVolumeChanged();
+                try
+                {
+                    var state = await systemVolume.AdjustAsync(e.Delta);
+                    if (closed) return;
+                    ApplyVolumeGlyph(state);
+                    if (volumeAnchor.IsMouseOver && IsVisible && !InFullscreen) volumeTooltip.IsOpen = true;
+                    if (quickSettings.IsVisible) quickSettings.RefreshVolumeAsync();
+                    if (onSystemVolumeChanged != null) onSystemVolumeChanged();
+                }
+                catch (Exception) { }
             };
             brightnessAnchor.PreviewMouseWheel += (_, e) =>
             {
@@ -391,7 +399,7 @@ namespace Widgates
             Deactivated += (_, __) => Keyboard.ClearFocus();
             PreviewKeyDown += OnMenuKey;
             Content = surface;
-            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && !InFullscreen && ThemePalette.IsLiquidGlass);
+            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && !InFullscreen && ThemePalette.HasBackdrop);
 
             refresh = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(55) };
             refresh.Tick += (_, __) => { refresh.Stop(); Refresh(); };
@@ -549,6 +557,7 @@ namespace Widgates
             UpdateClockAndStatus();
             RefreshVolumeGlyphAsync();
             RefreshBrightnessGlyphAsync();
+            startMenu.PrewarmAsync();
             Refresh(false);
             RefreshGeometry();
             Refresh();
@@ -583,6 +592,7 @@ namespace Widgates
             {
                 revealedFromEdge = true;
                 UpdateAutoHide();
+                if (IsVisible) UpdateLayout();
             }
             startMenu.ToggleAt(CenteredPanelPlacement(), false);
         }
@@ -661,8 +671,12 @@ namespace Widgates
         private async void RefreshVolumeGlyphAsync()
         {
             if (closed) return;
-            var state = await systemVolume.ReadAsync();
-            if (!closed) ApplyVolumeGlyph(state);
+            try
+            {
+                var state = await systemVolume.ReadAsync();
+                if (!closed) ApplyVolumeGlyph(state);
+            }
+            catch (Exception) { }
         }
 
         private void ApplyVolumeGlyph(VolumeState state)
@@ -695,8 +709,12 @@ namespace Widgates
         private async void RefreshBrightnessGlyphAsync()
         {
             if (closed || writingBrightness || pendingBrightnessTarget.HasValue) return;
-            int? level = await TaskbarBrightness.ReadAsync();
-            if (!closed && !writingBrightness && !pendingBrightnessTarget.HasValue) ApplyBrightnessGlyph(level);
+            try
+            {
+                int? level = await TaskbarBrightness.ReadAsync();
+                if (!closed && !writingBrightness && !pendingBrightnessTarget.HasValue) ApplyBrightnessGlyph(level);
+            }
+            catch (Exception) { }
         }
 
         private void ApplyBrightnessGlyph(int? level)
@@ -754,6 +772,7 @@ namespace Widgates
                     }
                 }
             }
+            catch (Exception) { }
             finally { writingBrightness = false; }
         }
 
@@ -793,6 +812,7 @@ namespace Widgates
                     trayPanel.ShowAt(new TaskbarPanelPlacement(monitor, trayOverflowButton, false, centered: true), items, InvokeTrayItem, OpenTrayItemContext, externalBefore);
                 });
             }
+            catch (Exception) { }
             finally { if (!closed) trayOverflowButton.Opacity = 1; }
         }
 
@@ -800,11 +820,15 @@ namespace Widgates
         {
             if (trayRequest != null) return;
             trayPanel.Dismiss();
-            await RunTrayRequest(async token =>
+            try
             {
-                if (!await TaskbarNativeShell.InvokeTrayIconAsync(item, revealTray, finishTrayReveal, token) && !token.IsCancellationRequested)
-                    ShowActionNotice(trayOverflowButton, "Bu simge Windows üzerinden açılamadı.");
-            });
+                await RunTrayRequest(async token =>
+                {
+                    if (!await TaskbarNativeShell.InvokeTrayIconAsync(item, revealTray, finishTrayReveal, token) && !token.IsCancellationRequested)
+                        ShowActionNotice(trayOverflowButton, "Bu simge Windows üzerinden açılamadı.");
+                });
+            }
+            catch (Exception) { }
         }
 
         private async void OpenTrayItemContext(TaskbarNativeShell.TrayItem item, Point anchor)
@@ -821,6 +845,7 @@ namespace Widgates
                         ShowActionNotice(trayOverflowButton, "Uygulamanın simge menüsü açılamadı.");
                 });
             }
+            catch (Exception) { }
             finally { if (!closed) trayPanel.EndNativeContext(opened); }
         }
 
@@ -830,11 +855,7 @@ namespace Widgates
             {
                 trayRequest = request;
                 try { await action(request.Token); }
-                catch (OperationCanceledException) { }
-                catch (InvalidOperationException) { }
-                catch (System.ComponentModel.Win32Exception) { }
-                catch (COMException) { }
-                catch (UnauthorizedAccessException) { }
+                catch (Exception) { }
                 finally
                 {
                     trayRequest = null;
@@ -920,6 +941,7 @@ namespace Widgates
                 }
                 while (networkPending && !closed && tracker != null);
             }
+            catch (Exception) { }
             finally { readingNetwork = false; }
         }
 
@@ -1121,6 +1143,8 @@ namespace Widgates
                     if (quickSettings.IsVisible) quickSettings.RepositionAt(new TaskbarPanelPlacement(monitor, surface, true));
                     if (startMenu.IsVisible) startMenu.RepositionAt(CenteredPanelPlacement());
                     if (calendar.IsVisible) calendar.RepositionAt(new TaskbarPanelPlacement(monitor, surface, true));
+                    if (trayPanel != null && trayPanel.IsVisible && trayOverflowButton.IsVisible)
+                        trayPanel.RepositionAt(new TaskbarPanelPlacement(monitor, trayOverflowButton, false, centered: true));
                 }
             }
             ReconcilePreview(reposition);
@@ -1189,11 +1213,30 @@ namespace Widgates
         private void OpenNewInstance(AppSlot slot)
         {
             DismissPanels();
-            string launchPath = slot.Pin != null ? slot.Pin.LaunchPath : (slot.Windows.Length > 0 ? slot.Windows[0].ExecutablePath : null);
+            string launchPath = ResolveSlotLaunchPath(slot);
             string exePath = slot.Pin != null ? slot.Pin.ExecutablePath : null;
             if (string.IsNullOrWhiteSpace(launchPath)) return;
             if (!TaskbarNativeShell.LaunchApp(launchPath, exePath))
                 ShowActionNotice(slot.Button, "Uygulama açılamadı.");
+        }
+
+        private string ResolveSlotLaunchPath(AppSlot slot)
+        {
+            if (slot.Pin != null && !string.IsNullOrWhiteSpace(slot.Pin.LaunchPath)) return slot.Pin.LaunchPath;
+            if (!string.IsNullOrWhiteSpace(slot.Key) && slot.Key.StartsWith("app:", StringComparison.OrdinalIgnoreCase))
+                return "shell:AppsFolder\\" + slot.Key.Substring(4);
+            return slot.Windows.Length > 0 ? slot.Windows[0].ExecutablePath : null;
+        }
+
+        private string ResolveSlotFriendlyName(AppSlot slot, string launchPath)
+        {
+            if (slot.Pin != null && !string.IsNullOrWhiteSpace(slot.Pin.Name)) return slot.Pin.Name;
+            string fromCatalog = startMenu.ResolveFriendlyName(slot.Key);
+            if (!string.IsNullOrWhiteSpace(fromCatalog)) return fromCatalog;
+            if (launchPath != null && !launchPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+                return System.IO.Path.GetFileNameWithoutExtension(launchPath);
+            return slot.Windows.Length > 0 && !string.IsNullOrWhiteSpace(slot.Windows[0].Title)
+                ? slot.Windows[0].Title : slot.Key;
         }
 
         private void UpdateSlotVisuals(AppSlot slot, IntPtr active)
@@ -1217,7 +1260,12 @@ namespace Widgates
             slot.Marker.Width = isActive ? 10 : 4;
             slot.Marker.Background = isActive ? ThemePalette.Accent : ThemePalette.Muted;
             slot.IsActive = isActive;
-            if (running && !slot.IconLoaded) LoadSlotIconAsync(slot);
+            if (running && !slot.IconLoaded)
+            {
+                if (!slot.WasRunning) slot.IconAttempts = 0;
+                LoadSlotIconAsync(slot);
+            }
+            slot.WasRunning = running;
         }
 
         private async void LoadSlotIconAsync(AppSlot slot)
@@ -1225,39 +1273,53 @@ namespace Widgates
             if (slot.IconLoaded || slot.IconLoading || slot.IconAttempts >= 3) return;
             slot.IconLoading = true;
             slot.IconAttempts++;
-            var entry = slot.Windows.Length > 0 ? slot.Windows[0] : null;
-            var pin = slot.Pin;
-            BitmapSource icon = await Task.Run(() =>
+            try
             {
-                BitmapSource found = null;
-                if (pin != null) found = TaskbarWindows.ReadFileIcon(pin.LaunchPath) ?? TaskbarWindows.ReadFileIcon(pin.ExecutablePath);
-                if (found == null && entry != null) found = TaskbarWindows.ReadIcon(entry);
-                return found;
-            });
-            slot.IconLoading = false;
-            if (closed || icon == null) return;
-            slot.IconLoaded = true;
-            slot.Image.Source = icon;
-            slot.Image.Visibility = Visibility.Visible;
-            slot.Fallback.Visibility = Visibility.Collapsed;
+                var entry = slot.Windows.Length > 0 ? slot.Windows[0] : null;
+                var pin = slot.Pin;
+                BitmapSource icon = await Task.Run(() =>
+                {
+                    BitmapSource found = null;
+                    if (pin != null) found = TaskbarWindows.ReadFileIcon(pin.LaunchPath) ?? TaskbarWindows.ReadFileIcon(pin.ExecutablePath);
+                    if (found == null && entry != null) found = TaskbarWindows.ReadIcon(entry);
+                    return found;
+                });
+                if (closed || icon == null) return;
+                slot.IconLoaded = true;
+                slot.Image.Source = icon;
+                slot.Image.Visibility = Visibility.Visible;
+                slot.Fallback.Visibility = Visibility.Collapsed;
+            }
+            catch (Exception) { }
+            finally { slot.IconLoading = false; }
         }
 
         private void OnSlotClick(AppSlot slot)
         {
+            if (slot.Windows.Length > 1)
+            {
+                bool alreadyShowingThis = previewWindow != null && previewWindow.IsVisible && visiblePreview == slot;
+                if (!alreadyShowingThis) DismissPanels();
+                else
+                {
+                    startMenu.Dismiss();
+                    calendar.Dismiss();
+                    quickSettings.Dismiss();
+                    if (trayPanel != null) trayPanel.Dismiss();
+                    if (menu != null) { menu.IsOpen = false; menu = null; }
+                }
+                OpenPinnedPreview(slot);
+                return;
+            }
             DismissPanels();
             if (slot.Windows.Length == 0)
             {
                 if (slot.Pin != null) OpenPin(slot.Pin, slot.Button);
                 return;
             }
-            if (slot.Windows.Length == 1)
-            {
-                if (!TaskbarWindows.ToggleOrActivate(slot.Windows[0], lastActiveWindow))
-                    ShowActionNotice(slot.Button, "Windows bu pencereye geçemedi.");
-                QueueRefresh();
-                return;
-            }
-            ShowMenu(slot.Button, WindowItems(slot.Windows, slot.Button));
+            if (!TaskbarWindows.ToggleOrActivate(slot.Windows[0], lastActiveWindow))
+                ShowActionNotice(slot.Button, "Windows bu pencereye geçemedi.");
+            QueueRefresh();
         }
 
         private void DismissPanels()
@@ -1321,7 +1383,7 @@ namespace Widgates
                 }
             }
 
-            string launchPath = slot.Pin != null ? slot.Pin.LaunchPath : (slot.Windows.Length > 0 ? slot.Windows[0].ExecutablePath : null);
+            string launchPath = ResolveSlotLaunchPath(slot);
             bool validLaunch = !string.IsNullOrEmpty(launchPath) && (launchPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || File.Exists(launchPath));
             if (validLaunch)
             {
@@ -1333,20 +1395,24 @@ namespace Widgates
                 };
                 items.Add(openNew);
 
+                var targetPin = slot.Pin ?? new TaskbarPinItem
+                {
+                    Key = slot.Key,
+                    Name = ResolveSlotFriendlyName(slot, launchPath),
+                    LaunchPath = launchPath,
+                    ExecutablePath = launchPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                        ? (slot.Windows.Length > 0 ? slot.Windows[0].ExecutablePath : launchPath)
+                        : launchPath
+                };
                 bool isPinned = slot.Pin != null;
                 var pinItem = new MenuItem { Header = isPinned ? "Görev Adası'ndan kaldır" : "Görev Adası'na sabitle" };
-                pinItem.Click += (_, __) =>
-                {
-                    var target = slot.Pin ?? new TaskbarPinItem
-                    {
-                        Key = slot.Key,
-                        Name = launchPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ? slot.Key : System.IO.Path.GetFileNameWithoutExtension(launchPath),
-                        LaunchPath = launchPath,
-                        ExecutablePath = launchPath
-                    };
-                    TogglePin(target, slot.Button);
-                };
+                pinItem.Click += (_, __) => TogglePin(targetPin, slot.Button);
                 items.Add(pinItem);
+
+                bool isStartPinned = startMenu.IsStartPinned(targetPin);
+                var startPinItem = new MenuItem { Header = isStartPinned ? "Başlat'tan kaldır" : "Başlat'a sabitle" };
+                startPinItem.Click += (_, __) => startMenu.ToggleStartPin(targetPin);
+                items.Add(startPinItem);
             }
 
             if (slot.Windows.Length > 0)
@@ -1371,7 +1437,7 @@ namespace Widgates
 
         private MenuItem EndTaskItem(TaskbarEntry entry, Button anchor, string title)
         {
-            var item = new MenuItem { Header = title, Foreground = ThemePalette.DangerInk };
+            var item = new MenuItem { Header = title, Foreground = ThemePalette.Danger };
             item.Click += (_, __) =>
             {
                 if (!TaskbarWindows.EndTask(entry))
@@ -1389,7 +1455,7 @@ namespace Widgates
         private void TogglePin(TaskbarPinItem item, Button anchor)
         {
             var updated = new List<TaskbarPinItem>(pins);
-            int idx = updated.FindIndex(p => string.Equals(p.Key, item.Key, StringComparison.OrdinalIgnoreCase));
+            int idx = updated.FindIndex(p => TaskbarPins.SamePin(p, item));
             if (idx >= 0) updated.RemoveAt(idx);
             else updated.Add(item);
             if (!TaskbarPins.Save(updated))
@@ -1462,13 +1528,14 @@ namespace Widgates
             yield return StartCommand("Bilgisayar Yönetimi", "compmgmt.msc");
             yield return StartAction("Terminal", () => TaskbarWindows.Launch("wt.exe") || TaskbarWindows.Launch("powershell.exe"));
             yield return StartAction("Terminal (Yönetici)", () =>
-                TaskbarWindows.Launch("wt.exe", verb: "runas"));
+                TaskbarWindows.Launch("wt.exe", verb: "runas") || TaskbarWindows.Launch("powershell.exe", verb: "runas"));
             yield return new Separator();
             yield return StartCommand("Görev Yöneticisi", "taskmgr.exe");
             yield return StartCommand("Windows Ayarları", "ms-settings:");
             yield return StartCommand("Dosya Gezgini", "explorer.exe");
             yield return StartAction("Ara", () =>
             {
+                if (UseNativeFlyouts) return TaskbarNativeShell.OpenSearch();
                 if (monitor == null) return false;
                 startMenu.ToggleAt(CenteredPanelPlacement(), true);
                 return true;
@@ -1513,7 +1580,11 @@ namespace Widgates
             var item = new MenuItem { Header = label };
             item.Click += async (_, __) =>
             {
-                if (!await Task.Run(invoke)) ShowActionNotice(start, label + " işlemi tamamlanamadı.");
+                try
+                {
+                    if (!await Task.Run(invoke)) ShowActionNotice(start, label + " işlemi tamamlanamadı.");
+                }
+                catch (Exception) { ShowActionNotice(start, label + " işlemi tamamlanamadı."); }
             };
             return item;
         }
@@ -1614,6 +1685,7 @@ namespace Widgates
             ClosePreview();
             CancelTrayRequest();
             volumeTooltip.IsOpen = false;
+            brightnessTooltip.IsOpen = false;
             if (trayPanel != null) trayPanel.Dismiss();
             if (menu != null) menu.IsOpen = false;
             menu = null;
@@ -1777,7 +1849,12 @@ namespace Widgates
             tooltip.Placement = PlacementMode.Custom;
             tooltip.CustomPopupPlacementCallback = (size, anchor, offset) =>
             {
-                double top = bar == null ? 0 : bar.TranslatePoint(new Point(), element).Y;
+                double top = 0;
+                if (bar != null && element.IsDescendantOf(bar))
+                {
+                    try { top = bar.TranslatePoint(new Point(), element).Y; }
+                    catch (InvalidOperationException) { top = 0; }
+                }
                 return new[] { new CustomPopupPlacement(new Point((anchor.Width - size.Width) / 2, top - size.Height - 8), PopupPrimaryAxis.Horizontal) };
             };
             return tooltip;
@@ -1884,7 +1961,7 @@ namespace Widgates
             internal Border Marker;
             internal Image Image;
             internal FrameworkElement Fallback;
-            internal bool IconLoaded, IconLoading, IsActive;
+            internal bool IconLoaded, IconLoading, IsActive, WasRunning;
             internal int IconAttempts;
         }
 
@@ -1916,9 +1993,7 @@ namespace Widgates
                 return ChargeMinutes(report.FullChargeCapacityInMilliwattHours, report.RemainingCapacityInMilliwattHours,
                     report.ChargeRateInMilliwatts);
             }
-            catch (COMException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
-            catch (InvalidOperationException) { return null; }
+            catch (Exception) { return null; }
         }
 
         internal static int? ChargeMinutes(int? full, int? remaining, int? rate)

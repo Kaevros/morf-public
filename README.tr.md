@@ -16,7 +16,7 @@
 
 **Ctrl + Alt + M** ile Morf’u açıp çalan parçayı yönetin, uygulama seslerini ayarlayın veya yerel dosyaları pencereler arasında kopyalayın. Medya adasını serbest konumda kullanabilir veya ekran kenarına yerleştirebilirsiniz. İsteğe bağlı **Görev Adası**, ekranın altına Başlat, Hızlı Ayarlar, bildirimler ve takvim ekler.
 
-**`1.0.5`** · [Windows x64 kurulum paketini indir](https://mustafagunay.com/morf/).
+**`1.0.6`** · [Windows x64 kurulum paketini indir](https://mustafagunay.com/morf/).
 
 ## Görünüm
 
@@ -71,9 +71,9 @@ Windows’un gizli simgelerini görmek için Görev Adası’ndaki oku kullanın
 - **Windows bildirimleri:** uygulama tercihleri, içerik gizleme, okunabilir metin, kaydırarak kapatma ve kaynak uygulamayı açma. WhatsApp sohbeti uygulama içinden seçilir. Canlı bildirimler MSIX sürümü ve Windows izni gerektirir.
 - **Kapalı görünümler:** kapsül, ince çizgi, otomatik gizleme ve dinamik ada. Uygun görünür modlarda boşta saat gösterilir.
 - **Zaman araçları:** oynatıcının altında geri sayım ve kronometre denetimleri, kapalı görünümde sayaç göstergesi. Kronometre yeniden açılışta kayıtlı süresinden duraklatılmış olarak devam etmeye hazırdır; geri sayım mevcut uygulama oturumu boyunca tutulur.
-- **Görünüm ve davranış:** açık, koyu ve sistem temaları, renklendirilebilir Cam ve Yumuşak Cam, ayrı Liquid Glass seviyeleri, ekran seçimi ve azaltılmış hareket desteği.
+- **Görünüm ve davranış:** açık, koyu ve sistem temaları, 3 varsayılan seviye + `%0–%100` ayarlı **Liquid Glass**, tek tip blurlu **Gradyan** yüzeyi, ekran seçimi ve azaltılmış hareket desteği.
 - **Medya geçişi:** diğer kaynakları isteğe bağlı duraklatma ve Morf'un daha önce duraklattığı müziğe kontrollü dönüş.
-- **Tarayıcı PiP:** **Ayarlar → Medya ve ses** bölümünde PiP’yi etkinleştirin ve **Eklentiyi kur** ile yerel uzantıyı hazırlayın. Standart tarayıcı penceresi, tıklayınca denetimleri gösteren çerçevesiz pencere ve gelişmiş tarayıcı oynatıcısı arasından seçim yapabilirsiniz. [Kurulum ve desteklenen akışlar](browser-extension/README.md)
+- **Tarayıcı PiP:** bağımsız `morf-pip` tarayıcı uzantısı tek başına çalışır; Morf açıkken isteğe bağlı Protocol v2 eşitlemesi ile kapsül kapağından açma, tema eşitleme ve çerçevesiz DWM pencere modu sunar. [Kapsam ve doğrulama](docs/PICTURE-IN-PICTURE.md)
 
 **Ses çıkışları** görünümü mevcut Windows çıkışını en üstte gösterir. Çoklu ses oynatmayı açtıktan sonra sesi yansıtılacak ek cihazları seçebilirsiniz. Yansıtılan her akış, kendi sürgüsünü değiştirene kadar ana çıkış düzeyini izler; çoklu ses kapatıldığında bu özel düzeyler sıfırlanır. Bluetooth gecikmesi, cihaz saatleri ve korumalı/özel akışlar oynatmayı etkileyebilir. Fiziksel hoparlör + Bluetooth denemesi henüz tamamlanmadı.
 
@@ -137,7 +137,7 @@ Bildirimler açıkken paketli sürüm uygun Windows başlık tercihlerini geçic
 - Taşınabilir sürüm canlı Windows bildirimi alamaz. Hızlı yanıt ve çağrı denetimi yoktur.
 - Saydam yüzeyler Apple benzeri arka plan kırılması veya yerel bulanıklık garantisi sunmaz.
 - Çoklu ses çıkışı eşitlemesi, fiziksel çoklu ekran/DPI geçişleri ve daha geniş Windows uyumluluğu için cihaz denemeleri gerekir.
-- Tarayıcı eklentili pencere içinde video (PiP), geliştirme önizlemesidir. [Kurulum](browser-extension/README.md) ve [doğrulama sınırları](docs/PICTURE-IN-PICTURE.md): mağaza dağıtımı, geniş tarayıcı/cihaz desteği, masaüstlerine sabitleme ve pil ölçümleri henüz tamamlanmadı.
+- Tarayıcı pencere içinde video (PiP) özelliği bağımsız `morf-pip` uzantısı ve isteğe bağlı Morf yerel bağlantısı (`com.morf.pip`) ile çalışır. [Doğrulama sınırları](docs/PICTURE-IN-PICTURE.md): Chrome Web Store yayını, geniş tarayıcı/cihaz desteği, masaüstlerine sabitleme ve pil ölçümleri henüz tamamlanmadı.
 
 ## Geliştirme
 

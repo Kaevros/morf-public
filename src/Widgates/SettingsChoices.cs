@@ -71,35 +71,36 @@ namespace Widgates
                 Canvas.SetLeft(half, 1); Canvas.SetTop(half, 1); canvas.Children.Add(half);
             }
             bool surface = kind == "surface";
-            if (surface && index > 0)
-                index = index == 1 ? 3 : index - 1;
-            // A shared backdrop makes material transparency visible; text remains opaque.
-            if (surface)
+            // Surface options: 0 = Gradyan (blurred uniform tint), 1 = Liquid Glass (crystal refraction).
+            bool liquid = surface && index == 1;
+            bool gradyan = surface && index == 0;
+            if (liquid)
             {
-                if (index == 2)
-                {
-                    var orb = new System.Windows.Shapes.Ellipse { Width = 28, Height = 28, Fill = new RadialGradientBrush(Color.FromArgb(225, 118, 128, 255), Color.FromArgb(0, 118, 128, 255)) };
-                    Canvas.SetLeft(orb, 14); Canvas.SetTop(orb, 2); canvas.Children.Add(orb);
-                    var orb2 = new System.Windows.Shapes.Ellipse { Width = 26, Height = 26, Fill = new RadialGradientBrush(Color.FromArgb(215, 255, 122, 162), Color.FromArgb(0, 255, 122, 162)) };
-                    Canvas.SetLeft(orb2, 36); Canvas.SetTop(orb2, 6); canvas.Children.Add(orb2);
-                }
-                else
-                {
-                    var backdrop = new Border { Width = 15, Height = 14, Background = p.Accent, Opacity = 0.65 };
-                    Canvas.SetLeft(backdrop, 30); Canvas.SetTop(backdrop, 2); canvas.Children.Add(backdrop);
-                }
+                var orb = new System.Windows.Shapes.Ellipse { Width = 28, Height = 28, Fill = new RadialGradientBrush(Color.FromArgb(225, 118, 128, 255), Color.FromArgb(0, 118, 128, 255)) };
+                Canvas.SetLeft(orb, 14); Canvas.SetTop(orb, 2); canvas.Children.Add(orb);
+                var orb2 = new System.Windows.Shapes.Ellipse { Width = 26, Height = 26, Fill = new RadialGradientBrush(Color.FromArgb(215, 255, 122, 162), Color.FromArgb(0, 255, 122, 162)) };
+                Canvas.SetLeft(orb2, 36); Canvas.SetTop(orb2, 6); canvas.Children.Add(orb2);
             }
-            var fill = new SolidColorBrush { Opacity = index == 0 ? 1 : index == 1 ? 0.9 : index == 3 ? 0.72 : 0.42 };
+            else if (gradyan)
+            {
+                var softBackdrop = new Border { Width = 46, Height = 20, CornerRadius = new CornerRadius(10), Background = Brush(0x5078BA), Opacity = 0.55 };
+                Canvas.SetLeft(softBackdrop, 14); Canvas.SetTop(softBackdrop, 4); canvas.Children.Add(softBackdrop);
+            }
+            var fill = new SolidColorBrush { Opacity = liquid ? 0.42 : 0.78 };
             BindingOperations.SetBinding(fill, SolidColorBrush.ColorProperty, new Binding("Color") { Source = p.Surface });
-            var capsule = new Border { Width = 46, Height = 20, CornerRadius = index == 2 ? new CornerRadius(10) : new CornerRadius(0, 0, 7, 7),
+            var capsule = new Border
+            {
+                Width = 46, Height = 20,
+                CornerRadius = surface ? new CornerRadius(10) : new CornerRadius(0, 0, 7, 7),
                 Background = surface ? fill : Brush(index == 1 ? 0xBFC5D1 : 0x626874),
-                BorderBrush = surface ? (index == 2 ? p.LiquidEdge : p.Stroke) : Brushes.Transparent,
-                BorderThickness = surface ? (index == 2 ? new Thickness(1) : new Thickness(1, 0, 1, 1)) : new Thickness(0),
-                ClipToBounds = true };
+                BorderBrush = surface ? (liquid ? p.LiquidEdge : p.StrokeHover) : Brushes.Transparent,
+                BorderThickness = surface ? new Thickness(1) : new Thickness(0),
+                ClipToBounds = true
+            };
             if (surface)
             {
                 var layers = new Grid();
-                if (index == 2) layers.Children.Add(new Border { CornerRadius = new CornerRadius(9), Background = p.LiquidSheen, BorderBrush = p.LiquidInnerRim, BorderThickness = new Thickness(1), IsHitTestVisible = false });
+                if (liquid) layers.Children.Add(new Border { CornerRadius = new CornerRadius(9), Background = p.LiquidSheen, BorderBrush = p.LiquidInnerRim, BorderThickness = new Thickness(1), IsHitTestVisible = false });
                 var marks = new StackPanel { Margin = new Thickness(8, 5, 8, 3), VerticalAlignment = VerticalAlignment.Center };
                 marks.Children.Add(new Border { Height = 2, Background = p.Text, CornerRadius = new CornerRadius(1) });
                 marks.Children.Add(new Border { Height = 2, Width = 16, HorizontalAlignment = HorizontalAlignment.Left,
@@ -107,7 +108,7 @@ namespace Widgates
                 layers.Children.Add(marks);
                 capsule.Child = layers;
             }
-            Canvas.SetLeft(capsule, 14); Canvas.SetTop(capsule, index == 2 ? 4 : 1); canvas.Children.Add(capsule);
+            Canvas.SetLeft(capsule, 14); Canvas.SetTop(capsule, surface ? 4 : 1); canvas.Children.Add(capsule);
             Brush barBrush = theme ? Brush(index == 1 ? 0x8A8A94 : index == 2 ? 0x9C9CA6 : 0x80808A) : p.Muted;
             foreach (int y in new[] { 28, 34 })
             {

@@ -52,10 +52,13 @@ namespace Widgates
                     if (service == null) return null;
                     if (level.HasValue && !Apply(service, level.Value)) return null;
                     instances = ComDispatch.Call(service, "ExecQuery", "SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active = TRUE");
-                    foreach (var instance in (IEnumerable)instances)
+                    if (instances != null)
                     {
-                        try { return Convert.ToInt32(ComDispatch.Get(instance, "CurrentBrightness")); }
-                        finally { ComDispatch.Release(instance); }
+                        foreach (var instance in (IEnumerable)instances)
+                        {
+                            try { return Convert.ToInt32(ComDispatch.Get(instance, "CurrentBrightness")); }
+                            finally { ComDispatch.Release(instance); }
+                        }
                     }
                     if (level.HasValue) return (int)level.Value;
                 }
@@ -64,6 +67,9 @@ namespace Widgates
                 catch (MissingMemberException) { }
                 catch (InvalidCastException) { }
                 catch (UnauthorizedAccessException) { }
+                catch (InvalidOperationException) { }
+                catch (NullReferenceException) { }
+                catch (ArgumentException) { }
                 finally
                 {
                     ComDispatch.Release(instances);
@@ -80,6 +86,7 @@ namespace Widgates
             try
             {
                 instances = ComDispatch.Call(service, "ExecQuery", "SELECT * FROM WmiMonitorBrightnessMethods WHERE Active = TRUE");
+                if (instances == null) return false;
                 foreach (var instance in (IEnumerable)instances)
                 {
                     object methods = null, method = null, input = null, parameters = null, output = null;

@@ -172,6 +172,17 @@ namespace Widgates
             return false;
         }
 
+        internal static bool TryGetCachedShellItemIcon(string parsingName, int sizePx, out BitmapSource icon)
+        {
+            icon = null;
+            if (string.IsNullOrWhiteSpace(parsingName)) return false;
+            string cacheKey = sizePx + ":" + parsingName;
+            lock (ShellIconLock)
+            {
+                return ShellIconCache.TryGetValue(cacheKey, out icon);
+            }
+        }
+
         internal static BitmapSource LoadShellItemIcon(string parsingName, int sizePx)
         {
             if (string.IsNullOrWhiteSpace(parsingName)) return null;
@@ -182,13 +193,20 @@ namespace Widgates
                 if (ShellIconCache.TryGetValue(cacheKey, out cached)) return cached;
             }
             BitmapSource loaded = ExtractShellItemBitmap(parsingName, sizePx);
-            if (loaded != null)
+            lock (ShellIconLock)
             {
-                lock (ShellIconLock)
+                if (ShellIconCache.Count >= 512)
                 {
-                    if (ShellIconCache.Count > 256) ShellIconCache.Clear();
-                    ShellIconCache[cacheKey] = loaded;
+                    var remove = new List<string>();
+                    int half = ShellIconCache.Count / 2;
+                    foreach (var key in ShellIconCache.Keys)
+                    {
+                        remove.Add(key);
+                        if (remove.Count >= half) break;
+                    }
+                    foreach (var key in remove) ShellIconCache.Remove(key);
                 }
+                ShellIconCache[cacheKey] = loaded;
             }
             return loaded;
         }
@@ -307,19 +325,38 @@ namespace Widgates
                     return roots.Count < 15;
                 }, IntPtr.Zero);
                 roots.Add(tray);
-                var condition = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
+                var condition = new OrCondition(
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "ShowHiddenIcons"),
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "NotificationChevron"),
-                    new PropertyCondition(AutomationElement.ClassNameProperty, "SystemTray.ChevronIconView"));
+                    new PropertyCondition(AutomationElement.ClassNameProperty, "SystemTray.ChevronIconView"),
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemTrayIcon"),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox));
                 foreach (IntPtr handle in roots)
                 {
                     if (cancellation.IsCancellationRequested) return false;
-                    var root = AutomationElement.FromHandle(handle);
-                    if (root == null) continue;
-                    var matches = root.FindAll(TreeScope.Descendants, condition);
-                    for (int index = 0; index < Math.Min(matches.Count, 220); index++)
-                        if (TryInvokeOverflowButton(matches[index], cancellation)) return true;
+                    try
+                    {
+                        var root = AutomationElement.FromHandle(handle);
+                        if (root == null) continue;
+                        var matches = root.FindAll(TreeScope.Descendants, condition);
+                        for (int index = 0; index < Math.Min(matches.Count, 220); index++)
+                        {
+                            if (cancellation.IsCancellationRequested) return false;
+                            try
+                            {
+                                if (TryInvokeOverflowButton(matches[index], cancellation)) return true;
+                            }
+                            catch (ElementNotAvailableException) { }
+                            catch (InvalidOperationException) { }
+                            catch (COMException) { }
+                            catch (UnauthorizedAccessException) { }
+                        }
+                    }
+                    catch (ElementNotAvailableException) { }
+                    catch (InvalidOperationException) { }
+                    catch (COMException) { }
+                    catch (UnauthorizedAccessException) { }
                 }
             }
             catch (ElementNotAvailableException) { }
@@ -334,9 +371,15 @@ namespace Widgates
             string id = element.Current.AutomationId, name = element.Current.Name ?? "", className = element.Current.ClassName ?? "";
             string label = name.Split(',')[0].Trim();
             var control = element.Current.ControlType;
-            if ((control != ControlType.Button && control != ControlType.CheckBox)
-                || !IsTrayOverflowButton(id, className, label)
-                || !element.Current.IsEnabled || cancellation.IsCancellationRequested) return false;
+            if (className == "SystemTray.ChevronIconView" && control != ControlType.Button && control != ControlType.CheckBox)
+            {
+                var nested = element.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                if (nested != null) element = nested;
+            }
+            else if ((control != ControlType.Button && control != ControlType.CheckBox)
+                || !IsTrayOverflowButton(id, className, label))
+                return false;
+            if (!element.Current.IsEnabled || cancellation.IsCancellationRequested) return false;
             object pattern;
             if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern))
             {
@@ -344,8 +387,11 @@ namespace Widgates
                 if (expand.Current.ExpandCollapseState != ExpandCollapseState.Collapsed && FindVisibleOverflow() == IntPtr.Zero)
                 {
                     expand.Collapse();
-                    Thread.Sleep(45);
-                    if (cancellation.IsCancellationRequested) return false;
+                    for (int step = 0; step < 4 && expand.Current.ExpandCollapseState != ExpandCollapseState.Collapsed; step++)
+                    {
+                        Thread.Sleep(30);
+                        if (cancellation.IsCancellationRequested) return false;
+                    }
                 }
                 expand.Expand();
             }
@@ -355,8 +401,11 @@ namespace Widgates
                 if (toggle.Current.ToggleState == ToggleState.On && FindVisibleOverflow() == IntPtr.Zero)
                 {
                     toggle.Toggle();
-                    Thread.Sleep(45);
-                    if (cancellation.IsCancellationRequested) return false;
+                    for (int step = 0; step < 4 && toggle.Current.ToggleState == ToggleState.On; step++)
+                    {
+                        Thread.Sleep(30);
+                        if (cancellation.IsCancellationRequested) return false;
+                    }
                 }
                 if (FindVisibleOverflow() == IntPtr.Zero) toggle.Toggle();
             }
@@ -370,7 +419,8 @@ namespace Widgates
         {
             return className == "SystemTray.ChevronIconView"
                 || id == "ShowHiddenIcons" || id == "SystemTray.Overflow" || id == "SystemTray.ChevronIconView" || id == "NotificationChevron"
-                || ((string.IsNullOrEmpty(id) || id == "OverflowButton" || id == "OverflowChevron")
+                || ((string.IsNullOrEmpty(id) || id == "OverflowButton" || id == "OverflowChevron" || id == "SystemTrayIcon"
+                        || className == "SystemTray.OmniButton")
                     && (string.Equals(label, "Show hidden icons", StringComparison.OrdinalIgnoreCase)
                         || string.Equals(label, "Gizli simgeleri göster", StringComparison.OrdinalIgnoreCase)));
         }

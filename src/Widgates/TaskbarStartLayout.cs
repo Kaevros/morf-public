@@ -99,7 +99,11 @@ namespace Widgates
                 string shortcut = Environment.ExpandEnvironmentVariables(entry.Link);
                 if (!shortcut.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(shortcut)) continue;
                 string target = TaskbarPins.ResolveShortcutTarget(shortcut);
-                var pin = new TaskbarPinItem { Key = shortcut, Name = TaskbarPins.ShortcutDisplayName(shortcut),
+                string key = !string.IsNullOrEmpty(target) ? target : shortcut;
+                var catalogMatch = !string.IsNullOrEmpty(target)
+                    ? catalog.FirstOrDefault(item => string.Equals(item.ExecutablePath, target, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                var pin = catalogMatch ?? new TaskbarPinItem { Key = key, Name = TaskbarPins.ShortcutDisplayName(shortcut),
                     LaunchPath = shortcut, ExecutablePath = target };
                 if (found.Add(pin.Key)) results.Add(pin);
             }

@@ -214,7 +214,7 @@ namespace Widgates
             Reposition(restoreSize);
             // Keep the state of the last external window while the keyboard shortcut gives us focus.
             RefreshForeground(foreground);
-            if (!gameActive && onCurrentDesktop && window.IsVisible) EnsureTopmost();
+            if (!gameActive && onCurrentDesktop && window.IsVisible && (!OwnForeground || foreground == source.Handle)) EnsureTopmost();
             if (desktopSyncNeeded)
             {
                 desktopSyncNeeded = false;
@@ -354,8 +354,8 @@ namespace Widgates
                 && Math.Abs(monitorWork.Top - monitorBounds.Top) <= 4
                 && Math.Abs(monitorWork.Right - monitorBounds.Right) <= 4
                 && Math.Abs(monitorWork.Bottom - monitorBounds.Bottom) <= 4;
-            // When work area is released (auto-hide taskbar), normal captioned windows (maximized or full-work-area sized) are not fullscreen.
-            if (workMatchesBounds && hasCaption) return false;
+            // When work area is released (auto-hide taskbar), normal captioned or zoomed windows are not fullscreen.
+            if (workMatchesBounds && (hasCaption || isZoomed)) return false;
             return true;
         }
 
@@ -376,6 +376,19 @@ namespace Widgates
         private IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wparam, IntPtr lparam, ref bool handled)
         {
             if (taskbarCreated != 0 && (uint)message == taskbarCreated) QueueRefresh();
+            bool minimized = message == 0x0005 && wparam.ToInt32() == 1; // WM_SIZE / SIZE_MINIMIZED
+            bool ownerHidden = message == 0x0018 && wparam == IntPtr.Zero && lparam.ToInt64() == 1; // WM_SHOWWINDOW / SW_PARENTCLOSING
+            if ((minimized || ownerHidden) && !disposed && (!gameActive || RuleShown) && !RuleHidden && onCurrentDesktop)
+            {
+                window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+                {
+                    if (disposed || (gameActive && !RuleShown) || RuleHidden || !onCurrentDesktop || !window.IsVisible) return;
+                    if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                    ShowWindow(source.Handle, 4); // SW_SHOWNOACTIVATE
+                    EnsureTopmost();
+                    Reposition();
+                }));
+            }
             switch (message)
             {
                 case 0x001A: // WM_SETTINGCHANGE (including taskbar work area)
@@ -423,6 +436,18 @@ namespace Widgates
             bool changed = gameActive != nowGame || fullscreen != nowFullscreen || hidden != RuleHidden || shown != RuleShown;
             gameActive = nowGame; fullscreen = nowFullscreen; RuleHidden = hidden; RuleShown = shown;
             if (changed && FullscreenChanged != null) FullscreenChanged();
+        }
+        internal void ReconcileForeground()
+        {
+            monitorCache = null;
+            IntPtr foreground = GetForegroundWindow();
+            if (foreground != IntPtr.Zero) RefreshForeground(foreground);
+            else if (gameActive || fullscreen || RuleHidden)
+            {
+                gameActive = false; fullscreen = false; RuleHidden = false; RuleShown = false;
+                if (FullscreenChanged != null) FullscreenChanged();
+            }
+            QueueRefresh();
         }
         internal void RefreshDisplayGeometry() { InvalidateDisplayGeometry(); }
         private void InvalidateDisplayGeometry()
@@ -482,6 +507,7 @@ namespace Widgates
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);

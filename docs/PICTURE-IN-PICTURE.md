@@ -1,5 +1,7 @@
 # Picture-in-picture preview
 
+> **Standalone Extension (`morf-pip`):** The Manifest V3 browser extension now lives in its own Chrome Web Store-ready repository (`morf-pip`) and works 100% standalone without Morf Desktop installed. Morf registers the optional per-user native messaging host (`com.morf.pip`) and speaks Protocol v2 (backward-compatible with v1) so installing Morf unlocks capsule artwork PiP activation, theme/accent sync, bidirectional seek/mode sync, and frameless DWM native video mode — with automatic graceful fallback if Morf exits.
+
 Three player modes are available in Morf's media settings; changes apply on the next opening:
 
 - **Başlıksız · Standart video** remains the default. The browser owns this window and its hover controls.

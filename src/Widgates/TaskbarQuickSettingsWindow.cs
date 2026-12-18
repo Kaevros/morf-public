@@ -75,6 +75,7 @@ namespace Widgates
             AllowsTransparency = true;
             Background = Brushes.Transparent;
             ShowInTaskbar = false;
+            Topmost = true;
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.Manual;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
@@ -167,7 +168,7 @@ namespace Widgates
             surface = new Border { CornerRadius = new CornerRadius(TaskbarPanelPlacement.PanelRadius), BorderThickness = new Thickness(1), ClipToBounds = true,
                 Child = content };
             Content = surface;
-            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.IsLiquidGlass);
+            backdrop = GlassBackdrop.Attach(this, surface, () => !closed && IsVisible && ThemePalette.HasBackdrop);
             edits = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
             edits.Tick += (_, __) => { edits.Stop(); FlushEdits(); };
             volume.ValueChanged += (_, e) => QueueEdit(e.NewValue, true);
@@ -251,6 +252,7 @@ namespace Widgates
             PositionPanel();
             Show();
             PositionPanel();
+            TaskbarPanelPlacement.RaiseTopmost(this);
             Activate();
             backdrop.Refresh(true);
             generation++;
@@ -380,18 +382,26 @@ namespace Widgates
 
         private void OnNetworkChanged(object sender)
         {
-            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(async () => await RefreshQuickTilesAsync()));
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try { await RefreshQuickTilesAsync(); }
+                catch (Exception) { }
+            }));
         }
 
         internal async void OnDisplayChanged()
         {
             if (!IsVisible || closed) return;
-            int revision = generation;
-            await RefreshQuickTilesAsync();
-            if (!Current(revision) || writing || pendingBrightness.HasValue) return;
-            int edit = brightnessEdit;
-            int? updated = await readBrightness();
-            if (edit == brightnessEdit && !writing && !pendingBrightness.HasValue) ApplyBrightness(updated, revision);
+            try
+            {
+                int revision = generation;
+                await RefreshQuickTilesAsync();
+                if (!Current(revision) || writing || pendingBrightness.HasValue) return;
+                int edit = brightnessEdit;
+                int? updated = await readBrightness();
+                if (edit == brightnessEdit && !writing && !pendingBrightness.HasValue) ApplyBrightness(updated, revision);
+            }
+            catch (Exception) { }
         }
 
         private void ArrangeTiles(int columns)
@@ -416,6 +426,7 @@ namespace Widgates
             if (placement == null) return;
             surface.Measure(new Size(Width, MaxHeight));
             placement.Position(this, Math.Min(MaxHeight, IsVisible && ActualHeight > 0 ? ActualHeight : surface.DesiredSize.Height));
+            backdrop.Refresh(true);
         }
 
         private async Task LoadControls(int revision)
@@ -746,6 +757,7 @@ namespace Widgates
                     }
                 }
             }
+            catch (Exception) { }
             finally { writing = false; }
         }
 

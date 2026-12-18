@@ -57,7 +57,10 @@ namespace Widgates
             await RejectFrame(new byte[] { 0xff, 0xff, 0xff, 0xff }, "Oversize native frames are rejected before allocating their body");
             await RejectFrame(new byte[] { 0, 0, 0, 0 }, "Empty native frames are rejected");
             await RejectFrame(new byte[] { 4, 0, 0, 0, 123 }, "Truncated native frames are rejected");
-            Check(Rejected("{\"version\":2,\"type\":\"hello\",\"session\":\"" + Token + "\",\"browser\":\"chrome\"}"), "Protocol versions fail closed");
+            Check(Rejected("{\"version\":99,\"type\":\"hello\",\"session\":\"" + Token + "\",\"browser\":\"chrome\"}"), "Unknown protocol versions fail closed");
+            Check(PictureInPictureProtocol.Valid(new PipMessage { Version = 2, Type = "settings", Session = Token, SeekSeconds = 15, Mode = "advanced" })
+                && !PictureInPictureProtocol.Valid(new PipMessage { Version = 1, Type = "settings", Session = Token, SeekSeconds = 15 }),
+                "Protocol v2 accepts bounded browser settings sync while rejecting v1 settings");
             Check(Rejected("{\"version\":1,\"type\":\"command\",\"session\":\"" + Token + "\",\"command\":\"execute\"}"), "Native messages cannot execute arbitrary commands");
             status.Site = "open.spotify.com";
             Check(!PictureInPictureProtocol.Valid(status), "Browser Spotify is excluded from PiP as well as the native Spotify application");
@@ -97,7 +100,15 @@ namespace Widgates
                     await client.ConnectAsync(2000);
                     await PictureInPictureProtocol.WriteAsync(client, new PipMessage { Type = "hello", Session = Token, Browser = "chrome" });
                     var config = await Deadline(PictureInPictureProtocol.ReadAsync(client));
-                    Check(config.Enabled && config.SeekSeconds == 10, "A user-started browser receives Morf's ten-second PiP configuration");
+                    Check(config.Enabled && config.SeekSeconds == 10 && config.Version == 2 && (config.Theme == "dark" || config.Theme == "light") && !string.IsNullOrEmpty(config.Accent),
+                        "A user-started browser receives Morf's v2 PiP configuration with theme and accent");
+                    int syncedSeek = 0; PipMode? syncedMode = null;
+                    var syncedTcs = new TaskCompletionSource<bool>();
+                    bridge.RemoteSettingsChanged += (sec, mode) => { syncedSeek = sec; syncedMode = mode; syncedTcs.TrySetResult(true); };
+                    await PictureInPictureProtocol.WriteAsync(client, new PipMessage { Version = 2, Type = "settings", Session = Token, SeekSeconds = 5, Mode = "advanced" });
+                    await Deadline(syncedTcs.Task);
+                    Check(syncedSeek == 5 && syncedMode == PipMode.Advanced, "Protocol v2 extension setting updates sync back into Morf");
+                    bridge.Configure(true, 10);
                     var received = new TaskCompletionSource<bool>();
                     bridge.Changed += () => { if (bridge.Current != null) received.TrySetResult(true); };
                     await PictureInPictureProtocol.WriteAsync(client, Status());

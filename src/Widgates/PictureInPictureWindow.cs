@@ -80,7 +80,7 @@ namespace Widgates
             AutomationProperties.SetAutomationId(bar, "morf-native-pip-controls");
             controls = new Popup { Child = bar, AllowsTransparency = true, StaysOpen = true, PlacementTarget = surface, Placement = PlacementMode.Custom };
             surface.Children.Add(controls);
-            GlassBackdrop.AttachPopup(controls, bar, () => !closing && ThemePalette.IsLiquidGlass);
+            GlassBackdrop.AttachPopup(controls, bar, () => !closing && ThemePalette.HasBackdrop);
             controls.CustomPopupPlacementCallback = (size, target, offset) => new[] { new CustomPopupPlacement(new Point(Math.Max(0, (target.Width - size.Width) / 2), Math.Max(4, target.Height - size.Height - 12)), PopupPrimaryAxis.None) };
             hide = new DispatcherTimer(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(hideMilliseconds) };
             hide.Tick += (_, __) => { hide.Stop(); if (!scrubbing && !bar.IsMouseCaptureWithin) HideControls(); };

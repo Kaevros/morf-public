@@ -4,7 +4,7 @@ using System.Windows.Media;
 
 namespace Widgates
 {
-    internal enum SurfaceStyle { Solid, SoftGlass, LiquidGlass, Glass }
+    internal enum SurfaceStyle { Gradient, LiquidGlass }
 
     internal sealed class MaterialSurface
     {
@@ -18,7 +18,7 @@ namespace Widgates
         internal Brush InsetEdge { get; private set; }
         internal Brush InsetHighlight { get; private set; }
 
-        // 0 = Saydam (Clear), 1 = Dengeli (Balanced), 2 = Hafif Renkli (Tinted)
+        // 0 = Saydam (85%), 1 = Dengeli (50%), 2 = Hafif Renkli (15%)
         internal static int LevelOf(double transparency)
         {
             double t = WidgetSettings.ClampLiquidTransparency(transparency);
@@ -30,17 +30,64 @@ namespace Widgates
             return level <= 0 ? 0.85 : level == 1 ? 0.50 : 0.15;
         }
 
+        internal static bool UsesBackdrop(SurfaceStyle style)
+        {
+            return style == SurfaceStyle.LiquidGlass || style == SurfaceStyle.Gradient;
+        }
+
+        internal static bool IsTintable(SurfaceStyle style)
+        {
+            return style == SurfaceStyle.Gradient;
+        }
+
         internal static float BlurForTransparency(double transparency)
         {
-            int level = LevelOf(transparency);
-            return level == 0 ? 0.26f : level == 1 ? 0.79f : 1.0f;
+            double t = WidgetSettings.ClampLiquidTransparency(transparency);
+            // Continuous curve anchored at Hafif Renkli (0.15 -> 1.00), Dengeli (0.50 -> 0.79), Saydam (0.85 -> 0.26).
+            return (float)Piecewise(t,
+                new[] { 0.00, 0.15, 0.50, 0.85, 1.00 },
+                new[] { 1.00, 1.00, 0.79, 0.26, 0.10 });
+        }
+
+        internal static float BlurForSurface(SurfaceStyle style, double liquidTransparency, double opacity)
+        {
+            if (style == SurfaceStyle.LiquidGlass) return BlurForTransparency(liquidTransparency);
+            double clamped = WidgetSettings.ClampOpacity(opacity);
+            // Uniform frosted blur behind Gradyan surface (stays crisp across 45%-100% opacity).
+            return (float)(0.92 - (clamped - 0.45) * 0.32);
         }
 
         internal static byte LiquidFillOpacity(int level, bool light)
         {
-            return light ? (byte)(level == 0 ? 56 : level == 1 ? 142 : 172)
-                : (byte)(level == 0 ? 41 : level == 1 ? 118 : 166);
+            return LiquidFillOpacityFor(TransparencyForLevel(level), light);
         }
+
+        internal static byte LiquidFillOpacityFor(double transparency, bool light)
+        {
+            double t = WidgetSettings.ClampLiquidTransparency(transparency);
+            double value = light
+                ? Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 196.0, 172.0, 142.0, 56.0, 28.0 })
+                : Piecewise(t, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 194.0, 166.0, 118.0, 41.0, 22.0 });
+            return (byte)Math.Max(0, Math.Min(255, Math.Round(value)));
+        }
+
+        internal static double Piecewise(double value, double[] xs, double[] ys)
+        {
+            if (value <= xs[0]) return ys[0];
+            int last = xs.Length - 1;
+            if (value >= xs[last]) return ys[last];
+            for (int i = 0; i < last; i++)
+            {
+                if (value <= xs[i + 1])
+                {
+                    double span = xs[i + 1] - xs[i];
+                    double factor = span <= 0.0001 ? 0 : (value - xs[i]) / span;
+                    return ys[i] + (ys[i + 1] - ys[i]) * factor;
+                }
+            }
+            return ys[last];
+        }
+
         internal static readonly WidgetSettings FixedSettingsAppearance = new WidgetSettings
         {
             Style = SurfaceStyle.LiquidGlass,
@@ -52,7 +99,8 @@ namespace Widgates
             Color baseColor = highContrast ? SystemColors.WindowColor : (baseColorOverride ?? ThemePalette.BaseSurfaceColor);
             Color strokeColor = highContrast ? SystemColors.WindowTextColor : (strokeColorOverride ?? ThemePalette.Stroke.Color);
             string tint = IsTintable(settings.Style) ? WidgetSettings.NormalizeGlassTint(settings.GlassTint) : "";
-            string next = settings.Style + ":" + settings.GlassStrength + ":" + settings.Opacity + ":" + settings.LiquidTransparency + ":" + tint + ":" + highContrast + ":" + baseColor + ":" + strokeColor + ":" + minimumOpacity
+            bool noBackdrop = GlassBackdrop.IsUnavailable;
+            string next = settings.Style + ":" + settings.Opacity + ":" + settings.LiquidTransparency + ":" + tint + ":" + highContrast + ":" + noBackdrop + ":" + baseColor + ":" + strokeColor + ":" + minimumOpacity
                 + (highContrast ? SystemColors.WindowTextColor.ToString() : "");
             if (signature == next) return;
             signature = next;
@@ -70,26 +118,18 @@ namespace Widgates
                 InsetEdge = Edge;
                 return;
             }
-            double strength = WidgetSettings.ClampStrength(settings.GlassStrength);
             double opacity = Math.Max(minimumOpacity, WidgetSettings.ClampOpacity(settings.Opacity));
-            bool liquid = settings.Style == SurfaceStyle.LiquidGlass;
-            if (settings.Style == SurfaceStyle.Solid)
-            {
-                Background = Freeze(new SolidColorBrush(baseColor), opacity);
-                Edge = Freeze(new SolidColorBrush(strokeColor), opacity);
-                Highlight = Brushes.Transparent;
-                return;
-            }
             bool light = baseColor.R + baseColor.G + baseColor.B > 384;
-            if (liquid)
+            if (settings.Style == SurfaceStyle.LiquidGlass)
             {
                 double transparency = WidgetSettings.ClampLiquidTransparency(settings.LiquidTransparency);
-                int level = LevelOf(transparency);
-                // Calibrated to Apple Tahoe Liquid Glass: Saydam (clear 0.16), Dengeli (0.38), Hafif Renkli (regular 0.65).
+                // Continuous interpolation anchored at Hafif Renkli (0.15), Dengeli (0.50), Saydam (0.85).
                 Color crystal = light
-                    ? (level == 0 ? Color.FromRgb(252, 253, 255) : Color.FromRgb(248, 249, 252))
-                    : (level == 0 ? Color.FromRgb(8, 8, 10) : Color.FromRgb(16, 16, 18));
-                crystal.A = LiquidFillOpacity(level, light);
+                    ? Mix(Color.FromRgb(248, 249, 252), Color.FromRgb(252, 253, 255), Math.Max(0, Math.Min(1, (transparency - 0.50) / 0.35)))
+                    : Mix(Color.FromRgb(16, 16, 18), Color.FromRgb(8, 8, 10), Math.Max(0, Math.Min(1, (transparency - 0.50) / 0.35)));
+                byte fillAlpha = LiquidFillOpacityFor(transparency, light);
+                if (noBackdrop) fillAlpha = (byte)Math.Min(245, fillAlpha + 52);
+                crystal.A = fillAlpha;
                 Background = Freeze(new SolidColorBrush(crystal), 1);
 
                 // Clean, uniform 1px optical hairline without any artificial white rim glare.
@@ -99,57 +139,51 @@ namespace Widgates
                 edge.GradientStops.Add(new GradientStop(hairline, 1.0));
                 Edge = Freeze(edge, 1);
 
-                // Transparent gradient keeps the layer inert with zero white fog at the top edge.
                 var lightFall = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
                 lightFall.GradientStops.Add(new GradientStop(Colors.Transparent, 0.0));
                 lightFall.GradientStops.Add(new GradientStop(Colors.Transparent, 1.0));
                 Highlight = Freeze(lightFall, 1);
 
-                // Calm glass-on-glass inset surface (tracks the 3 levels cleanly).
-                Color insetColor = light ? Color.FromRgb(255, 255, 255) : Color.FromRgb(255, 255, 255);
-                insetColor.A = light
-                    ? (byte)(level == 0 ? 44 : level == 1 ? 74 : 108)
-                    : (byte)(level == 0 ? 14 : level == 1 ? 20 : 28);
-                InsetBackground = Freeze(new SolidColorBrush(insetColor), 1);
+                byte insetAlpha = (byte)Math.Round(light
+                    ? Piecewise(transparency, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 122.0, 108.0, 74.0, 44.0, 30.0 })
+                    : Piecewise(transparency, new[] { 0.00, 0.15, 0.50, 0.85, 1.00 }, new[] { 34.0, 28.0, 20.0, 14.0, 10.0 }));
+                InsetBackground = Freeze(new SolidColorBrush(Color.FromArgb(insetAlpha, 255, 255, 255)), 1);
 
                 Color insetHairline = light ? Color.FromArgb(36, 20, 24, 36) : Color.FromArgb(24, 255, 255, 255);
                 var insetEdge = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
                 insetEdge.GradientStops.Add(new GradientStop(insetHairline, 0.0));
                 insetEdge.GradientStops.Add(new GradientStop(insetHairline, 1.0));
                 InsetEdge = Freeze(insetEdge, 1);
+                return;
             }
-            else
-            {
-                bool soft = settings.Style == SurfaceStyle.SoftGlass;
-                Color chosen = tint.Length == 0 ? baseColor : (Color)ColorConverter.ConvertFromString(tint);
-                Color body = Mix(baseColor, chosen, light ? 0.13 : 0.25);
-                Color top = Mix(body, Colors.White, light ? 0.31 : (soft ? 0.075 : 0.15));
-                Color bottom = Mix(body, Colors.Black, light ? (soft ? 0.025 : 0.045) : 0.18);
-                byte alpha = (byte)((soft ? 249 : 236) - (soft ? 31 : 61) * strength);
-                top.A = (byte)Math.Min(255, alpha + 10);
-                body.A = alpha;
-                bottom.A = (byte)Math.Min(255, alpha + 5);
-                var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-                fill.GradientStops.Add(new GradientStop(top, 0));
-                fill.GradientStops.Add(new GradientStop(body, soft ? 0.65 : 0.42));
-                fill.GradientStops.Add(new GradientStop(bottom, 1));
-                Background = Freeze(fill, opacity);
-                Color rim = Mix(strokeColor, chosen, 0.24);
-                Color upperRim = light ? Mix(rim, Colors.Black, 0.18) : Mix(rim, Colors.White, soft ? 0.25 : 0.42);
-                upperRim.A = (byte)(soft ? 100 : 151);
-                rim.A = (byte)(soft ? 75 : 105);
-                Edge = Freeze(new LinearGradientBrush(upperRim, rim, 90), opacity);
-                Highlight = Brushes.Transparent;
-            }
+
+            // "Gradyan": hardware-blurred uniform single-color frosted glass (no split transition).
+            Color chosen = tint.Length == 0 ? baseColor : (Color)ColorConverter.ConvertFromString(tint);
+            Color surfaceColor = tint.Length == 0
+                ? (light ? Color.FromRgb(244, 245, 248) : Color.FromRgb(24, 24, 28))
+                : Mix(baseColor, chosen, light ? 0.28 : 0.42);
+            double effectiveOpacity = noBackdrop ? Math.Min(1.0, opacity + 0.14) : opacity;
+            byte alpha = (byte)Math.Max(115, Math.Min(252, Math.Round(115 + (effectiveOpacity - 0.45) / 0.55 * 133)));
+            surfaceColor.A = alpha;
+            Background = Freeze(new SolidColorBrush(surfaceColor), 1);
+
+            Color rimBase = light ? Color.FromRgb(22, 26, 38) : Color.FromRgb(255, 255, 255);
+            Color rimColor = tint.Length == 0 ? rimBase : Mix(rimBase, chosen, light ? 0.22 : 0.30);
+            rimColor.A = (byte)(light ? 52 : 42);
+            Edge = Freeze(new SolidColorBrush(rimColor), 1);
+            Highlight = Brushes.Transparent;
+
+            Color cardFill = light ? Color.FromArgb(88, 255, 255, 255) : Color.FromArgb(24, 255, 255, 255);
+            InsetBackground = Freeze(new SolidColorBrush(cardFill), 1);
+            InsetEdge = Freeze(new SolidColorBrush(light ? Color.FromArgb(38, 20, 24, 36) : Color.FromArgb(28, 255, 255, 255)), 1);
         }
 
-        internal static bool IsTintable(SurfaceStyle style) { return style == SurfaceStyle.Glass || style == SurfaceStyle.SoftGlass; }
-
-        private static Color Mix(Color start, Color end, double amount)
+        internal static Color Mix(Color start, Color end, double amount)
         {
-            return Color.FromRgb((byte)Math.Round(start.R + (end.R - start.R) * amount),
-                (byte)Math.Round(start.G + (end.G - start.G) * amount),
-                (byte)Math.Round(start.B + (end.B - start.B) * amount));
+            double clamped = Math.Max(0, Math.Min(1, amount));
+            return Color.FromRgb((byte)Math.Round(start.R + (end.R - start.R) * clamped),
+                (byte)Math.Round(start.G + (end.G - start.G) * clamped),
+                (byte)Math.Round(start.B + (end.B - start.B) * clamped));
         }
 
         private static Brush Freeze(Brush brush, double opacity)

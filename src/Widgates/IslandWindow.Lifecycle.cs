@@ -73,15 +73,19 @@ namespace Widgates
 
         private async void RetryTaskbarRestore()
         {
-            // Explorer can finish its work-area transition after this settings event returns.
-            foreach (int delay in new[] { 150, 400, 800 })
+            try
             {
-                await System.Threading.Tasks.Task.Delay(delay);
-                if (closed || settings.TaskbarIsland) return;
-                if (!TaskbarAutoHideSession.Recover()) continue;
-                ShowSettingsNotice("Windows görev çubuğu geri getirildi.");
-                return;
+                // Explorer can finish its work-area transition after this settings event returns.
+                foreach (int delay in new[] { 150, 400, 800 })
+                {
+                    await System.Threading.Tasks.Task.Delay(delay);
+                    if (closed || settings.TaskbarIsland) return;
+                    if (!TaskbarAutoHideSession.Recover()) continue;
+                    ShowSettingsNotice("Windows görev çubuğu geri getirildi.");
+                    return;
+                }
             }
+            catch (Exception) { }
         }
         private bool SyncTaskbarPins()
         {
@@ -111,12 +115,16 @@ namespace Widgates
             if (closed || Dispatcher.HasShutdownStarted) return;
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(async () =>
             {
-                if (!closed && expanded && !settings.PlayerVolume && volumePanel != null && volumePanel.IsVisible)
-                    await UseVolumeAsync(volume => volume.ReadAsync());
+                try
+                {
+                    if (!closed && expanded && !settings.PlayerVolume && volumePanel != null && volumePanel.IsVisible)
+                        await UseVolumeAsync(volume => volume.ReadAsync());
+                }
+                catch (Exception) { }
             }));
         }
 
-        private bool ShutdownTaskbarIsland()
+        internal bool ShutdownTaskbarIsland()
         {
             return taskbarIsland == null || taskbarIsland.Close();
         }
@@ -130,6 +138,14 @@ namespace Widgates
         {
             if (closed) return;
             temporaryHide.Cancel();
+            if (power != null) power.ReconcileOnActivation();
+            if (placement != null) placement.ReconcileForeground();
+            if (taskbarIsland != null)
+            {
+                UpdateTaskbarIslandVisibility();
+                taskbarIsland.RefreshGeometry();
+            }
+            UpdateVisibility();
             if (Suppressed) return;
             OpenPinned();
         }

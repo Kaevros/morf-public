@@ -1,7 +1,5 @@
 using System;
-using System.Diagnostics;
 using System.IO;
-using System.Reflection;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using Microsoft.Win32;
@@ -11,14 +9,13 @@ namespace Widgates
     internal static class PictureInPictureRegistration
     {
         internal const string HostName = "com.morf.pip";
-        private static readonly string[] Assets = { "manifest.json", "worker.js", "content.js", "inline.js", "youtube-media.js", "policy.js", "icon128.png" };
         internal static string DirectoryPath
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Morf", "PiP"); }
         }
-        internal static string ExtensionPath { get { return Path.Combine(DirectoryPath, "extension"); } }
-        // Registration is opt-in, current-user only, and never installs an extension or
-        // changes browser security policy. Store publication/IDs remain owner-controlled.
+
+        // Registers the current-user native messaging host manifest for the standalone
+        // Morf PiP browser extension (distributed separately via Chrome Web Store / morf-pip).
         internal static bool Ensure(out string failure)
         {
             failure = null;
@@ -26,19 +23,17 @@ namespace Widgates
             {
                 string executable = StartupRegistration.ExecutablePath();
                 if (!string.Equals(Path.GetFileNameWithoutExtension(executable), "WindowsWidgates", StringComparison.OrdinalIgnoreCase))
-                { failure = "PiP kurulumu Morf uygulamasından yapılmalıdır."; return false; }
-                Directory.CreateDirectory(ExtensionPath);
-                foreach (string asset in Assets)
-                {
-                    using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream("Widgates.PiP." + asset))
-                    {
-                        if (source == null) throw new IOException("Missing PiP asset.");
-                        using (var destination = File.Create(Path.Combine(ExtensionPath, asset))) source.CopyTo(destination);
-                    }
-                }
+                { failure = "PiP bağlantısı Morf uygulamasından hazırlanmalıdır."; return false; }
+                Directory.CreateDirectory(DirectoryPath);
                 string chromium = Path.Combine(DirectoryPath, "chromium-host.json");
-                WriteManifest(chromium, new HostManifest { Name = HostName, Description = "Morf video controls", Path = executable, Type = "stdio",
-                    Origins = new[] { "chrome-extension://" + PictureInPictureHost.ExtensionId + "/" } });
+                WriteManifest(chromium, new HostManifest
+                {
+                    Name = HostName,
+                    Description = "Morf video controls",
+                    Path = executable,
+                    Type = "stdio",
+                    Origins = PictureInPictureHost.AllowedOrigins()
+                });
                 foreach (string browser in new[] { @"Google\Chrome", @"Microsoft\Edge", @"Chromium", @"BraveSoftware\Brave-Browser", @"Vivaldi", @"Opera Software" })
                     Register(@"Software\" + browser + @"\NativeMessagingHosts\" + HostName, chromium);
                 return true;
@@ -47,26 +42,21 @@ namespace Widgates
             {
                 if (!(error is IOException) && !(error is UnauthorizedAccessException) && !(error is System.Security.SecurityException)
                     && !(error is System.ComponentModel.Win32Exception)) throw;
-                failure = "PiP eklenti bağlantısı hazırlanamadı. Windows erişimini kontrol edip yeniden deneyebilirsiniz.";
+                failure = "PiP tarayıcı bağlantısı hazırlanamadı. Windows erişimini kontrol edip yeniden deneyebilirsiniz.";
                 return false;
             }
         }
+
         private static void Register(string key, string path)
         {
             using (var registration = Registry.CurrentUser.CreateSubKey(key)) registration.SetValue("", path, RegistryValueKind.String);
         }
+
         private static void WriteManifest(string path, HostManifest manifest)
         {
             using (var stream = File.Create(path)) new DataContractJsonSerializer(typeof(HostManifest)).WriteObject(stream, manifest);
         }
-        internal static void OpenFolder()
-        {
-            try { using (var process = Process.Start(new ProcessStartInfo(ExtensionPath) { UseShellExecute = true })) { } }
-            catch (Exception error)
-            {
-                if (!(error is IOException) && !(error is System.ComponentModel.Win32Exception) && !(error is UnauthorizedAccessException)) throw;
-            }
-        }
+
         [DataContract]
         private sealed class HostManifest
         {

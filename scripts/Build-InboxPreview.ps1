@@ -39,8 +39,6 @@ $flags = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/utf8
 $brandResources = Get-ChildItem -LiteralPath (Join-Path $project 'Assets/Brand') -Filter '*.png' |
     ForEach-Object { "/resource:$($_.FullName),Widgates.Brand.$($_.Name)" }
 $flags += $brandResources
-$flags += Get-ChildItem -LiteralPath (Join-Path $repo 'browser-extension') -File | Where-Object { $_.Extension -ne '.md' } |
-    ForEach-Object { "/resource:$($_.FullName),Widgates.PiP.$($_.Name)" }
 $referenceFlags = $references | ForEach-Object { "/reference:$_" }
 $sources = Get-ChildItem -LiteralPath $project -Filter '*.cs' | Select-Object -ExpandProperty FullName
 & (Join-Path $framework 'csc.exe') @flags @referenceFlags @sources

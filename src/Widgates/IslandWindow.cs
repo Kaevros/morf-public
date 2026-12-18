@@ -759,7 +759,7 @@ namespace Widgates
                 Height = CompactHeight,
                 ClipToBounds = true
             };
-            backdrop = GlassBackdrop.Attach(this, shell, () => !closed && settings.Style == SurfaceStyle.LiquidGlass && !HiddenAtRest && !SystemParameters.HighContrast);
+            backdrop = GlassBackdrop.Attach(this, shell, () => !closed && MaterialSurface.UsesBackdrop(settings.Style) && !HiddenAtRest && !SystemParameters.HighContrast);
             shell.SizeChanged += (_, __) => UpdateRimOverlay();
             topHoverGap = new Border
             {
@@ -866,12 +866,16 @@ namespace Widgates
             SizeChanged += (_, __) => { if (placement != null) placement.Reposition(); };
             Loaded += async (_, __) =>
             {
-                InitializePlacement();
-                if (placement != null)
-                    placement.Reposition();
-                QueueTaskbarIslandStartup();
-                UpdateVisibility();
-                await media.ConnectAsync();
+                try
+                {
+                    InitializePlacement();
+                    if (placement != null)
+                        placement.Reposition();
+                    QueueTaskbarIslandStartup();
+                    UpdateVisibility();
+                    await media.ConnectAsync();
+                }
+                catch (Exception) { }
             };
             Closing += (_, e) =>
             {
@@ -1234,7 +1238,7 @@ namespace Widgates
                 UpdateTrackPreviewArtwork(trackPreviewArtwork, trackPreviewGlyph, trackPreview);
                 if (trackPreview) UpdateEqualizerColor();
             }
-            shell.BorderThickness = hidden ? new Thickness(0) : roundSurface ? new Thickness(settings.Style != SurfaceStyle.Solid || SystemParameters.HighContrast ? 1 : 0) : DockLayout.Outline(dockEdge);
+            shell.BorderThickness = hidden ? new Thickness(0) : roundSurface ? new Thickness(1) : DockLayout.Outline(dockEdge);
             if (!expanded) { CloseSourceDrawer(false); CancelTrackSwipe(); }
             double targetWidth;
             double targetHeight;
@@ -1844,11 +1848,15 @@ namespace Widgates
 
         private async void LoadShelfPreview(string path, ListBoxItem entry, Image image, UIElement fallback)
         {
-            var thumbnail = await ShelfThumbnail.LoadAsync(path);
-            if (closed || thumbnail == null || !files.Items.Contains(entry)) return;
-            image.Source = thumbnail;
-            image.Visibility = Visibility.Visible;
-            fallback.Visibility = Visibility.Collapsed;
+            try
+            {
+                var thumbnail = await ShelfThumbnail.LoadAsync(path);
+                if (closed || thumbnail == null || !files.Items.Contains(entry)) return;
+                image.Source = thumbnail;
+                image.Visibility = Visibility.Visible;
+                fallback.Visibility = Visibility.Collapsed;
+            }
+            catch (Exception) { }
         }
 
         private static void StyleShelfEntry(ListBoxItem entry)
@@ -1925,12 +1933,20 @@ namespace Widgates
             grid.AppendChild(selection);
             if (!sourceHeader)
             {
-                var arrow = new FrameworkElementFactory(typeof(TextBlock));
-                arrow.SetValue(TextBlock.TextProperty, "⌄");
-                arrow.SetValue(TextBlock.ForegroundProperty, p.Muted);
+                var arrow = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path), "PickerArrow");
+                arrow.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M 1.5,3.25 L 5,6.75 L 8.5,3.25"));
+                arrow.SetValue(System.Windows.Shapes.Path.StrokeProperty, p.Muted);
+                arrow.SetValue(System.Windows.Shapes.Path.StrokeThicknessProperty, 1.55);
+                arrow.SetValue(System.Windows.Shapes.Path.StrokeStartLineCapProperty, PenLineCap.Round);
+                arrow.SetValue(System.Windows.Shapes.Path.StrokeEndLineCapProperty, PenLineCap.Round);
+                arrow.SetValue(System.Windows.Shapes.Path.StrokeLineJoinProperty, PenLineJoin.Round);
+                arrow.SetValue(FrameworkElement.WidthProperty, 10.0);
+                arrow.SetValue(FrameworkElement.HeightProperty, 10.0);
                 arrow.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right);
                 arrow.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-                arrow.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 9, 0));
+                arrow.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 10, 0));
+                arrow.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+                arrow.SetValue(UIElement.RenderTransformOriginProperty, new Point(0.5, 0.5));
                 arrow.SetValue(UIElement.IsHitTestVisibleProperty, false);
                 grid.AppendChild(arrow);
             }
@@ -1975,17 +1991,24 @@ namespace Widgates
             var focus = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true };
             focus.Setters.Add(new Setter(Border.BorderBrushProperty, p.Accent, "PickerFocus"));
             template.Triggers.Add(focus);
+            if (!sourceHeader)
+            {
+                var opened = new Trigger { Property = ComboBox.IsDropDownOpenProperty, Value = true };
+                opened.Setters.Add(new Setter(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M 1.5,6.75 L 5,3.25 L 8.5,6.75"), "PickerArrow"));
+                opened.Setters.Add(new Setter(System.Windows.Shapes.Path.StrokeProperty, p.Text, "PickerArrow"));
+                template.Triggers.Add(opened);
+            }
             picker.Template = template;
             GlassBackdrop pickerBackdrop = null;
             picker.DropDownOpened += (_, __) =>
             {
                 if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; }
-                if (!p.IsLiquidGlass) return;
+                if (!p.HasBackdrop) return;
                 var pop = picker.Template.FindName("PART_Popup", picker) as System.Windows.Controls.Primitives.Popup;
                 var surface = pop == null ? null : pop.Child as Border;
                 var src = surface == null ? null : PresentationSource.FromVisual(surface) as HwndSource;
                 if (surface == null || src == null || src.Handle == IntPtr.Zero) return;
-                pickerBackdrop = GlassBackdrop.AttachPopupSurface(src, surface, () => p.IsLiquidGlass, () => p.LiquidBlurIntensity);
+                pickerBackdrop = GlassBackdrop.AttachPopupSurface(src, surface, () => p.HasBackdrop, () => p.BackdropBlurIntensity);
             };
             picker.DropDownClosed += (_, __) => { if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; } };
             picker.Unloaded += (_, __) => { if (pickerBackdrop != null) { pickerBackdrop.Dispose(); pickerBackdrop = null; } };
@@ -2108,6 +2131,7 @@ namespace Widgates
                 if (!await new StartupRegistration().InitializeAsync(settings))
                     ShowSettingsNotice("Windows başlangıç durumu okunamadı; mevcut tercih değiştirilmedi.");
             }
+            catch (Exception) { ShowSettingsNotice("Windows başlangıç durumu okunamadı; mevcut tercih değiştirilmedi."); }
             finally { openingSettings = false; }
             if (closed) return;
             var window = new SettingsWindow(settings, new SettingsActions { Apply = ApplySettings, SelectTheme = SelectTheme,
@@ -2292,7 +2316,8 @@ namespace Widgates
             settings.Opacity = WidgetSettings.ClampOpacity(settings.Opacity);
             settings.LiquidTransparency = WidgetSettings.ClampLiquidTransparency(settings.LiquidTransparency);
             settings.GlassStrength = WidgetSettings.ClampStrength(settings.GlassStrength);
-            ThemePalette.ApplySurface(settings.Style, settings.LiquidTransparency);
+            ThemePalette.ApplySurface(settings.Style, settings.LiquidTransparency, settings.Opacity, settings.GlassTint);
+            if (pictureInPicture != null) pictureInPicture.RefreshTheme();
             UpdateEqualizerColor();
             settings.HoverDelayMs = Math.Max(0, Math.Min(1000, settings.HoverDelayMs));
             settings.CompactWidth = Math.Max(150, Math.Min(280, settings.CompactWidth));
@@ -2446,6 +2471,7 @@ namespace Widgates
                     await UseVolumeAsync(volume => volume.AdjustAsync(delta), target, true);
                 }
             }
+            catch (Exception) { }
             finally { changingVolume = false; }
         }
 

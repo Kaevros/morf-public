@@ -21,8 +21,13 @@ namespace Widgates
     internal static class TaskbarPins
     {
         private const string StoreHeader = "#MorfTaskbarPinsV2";
+        private const string StartStoreHeader = "#MorfStartPinsV1";
         private static readonly string StorePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Morf", "taskbar-pins.txt");
+        private static readonly string StartStorePath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Morf", "start-pins.txt");
+        private static readonly object ShortcutCacheLock = new object();
+        private static readonly Dictionary<string, string> ShortcutTargetCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         internal static List<TaskbarPinItem> Load()
         {
@@ -40,6 +45,58 @@ namespace Widgates
             return imported;
         }
 
+        internal static List<TaskbarPinItem> LoadStartPins()
+        {
+            string stored = null;
+            try { stored = AtomicTextFile.Read(StartStorePath, 65536, _ => true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (SecurityException) { }
+
+            if (stored != null && stored.StartsWith(StartStoreHeader, StringComparison.Ordinal))
+                return Parse(stored);
+            return null;
+        }
+
+        internal static bool SaveStartPins(IEnumerable<TaskbarPinItem> items)
+        {
+            var lines = new List<string> { StartStoreHeader };
+            foreach (var item in items)
+            {
+                if (item == null || string.IsNullOrWhiteSpace(item.LaunchPath)) continue;
+                lines.Add(Escape(item.Key ?? item.LaunchPath) + "\t" + Escape(item.Name ?? "") + "\t" + Escape(item.LaunchPath) + "\t" + Escape(item.ExecutablePath ?? ""));
+            }
+            try { return AtomicTextFile.Write(StartStorePath, string.Join("\n", lines)); }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (SecurityException) { return false; }
+        }
+
+        internal static bool SamePin(TaskbarPinItem a, TaskbarPinItem b)
+        {
+            if (a == null || b == null) return false;
+            if (!string.IsNullOrEmpty(a.Key) && string.Equals(a.Key, b.Key, StringComparison.OrdinalIgnoreCase)) return true;
+            string aumidA = ExtractAppId(a), aumidB = ExtractAppId(b);
+            if (!string.IsNullOrEmpty(aumidA) && !string.IsNullOrEmpty(aumidB)
+                && string.Equals(aumidA, aumidB, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrEmpty(a.LaunchPath) && string.Equals(a.LaunchPath, b.LaunchPath, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrEmpty(a.ExecutablePath) && !string.IsNullOrEmpty(b.ExecutablePath)
+                && !a.ExecutablePath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                && !b.ExecutablePath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(a.ExecutablePath, b.ExecutablePath, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private static string ExtractAppId(TaskbarPinItem item)
+        {
+            if (item == null) return null;
+            if (!string.IsNullOrEmpty(item.Key) && item.Key.StartsWith("app:", StringComparison.OrdinalIgnoreCase))
+                return item.Key.Substring(4);
+            if (!string.IsNullOrEmpty(item.LaunchPath) && item.LaunchPath.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+                return item.LaunchPath.Substring("shell:AppsFolder\\".Length);
+            return null;
+        }
+
         internal static List<TaskbarPinItem> SyncFromWindows(IEnumerable<TaskbarPinItem> existing)
         {
             var merged = Merge(existing, ImportWindowsTaskbarPins());
@@ -49,9 +106,11 @@ namespace Widgates
         internal static List<TaskbarPinItem> Merge(IEnumerable<TaskbarPinItem> existing, IEnumerable<TaskbarPinItem> imported)
         {
             var merged = new List<TaskbarPinItem>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var pin in existing.Concat(imported))
-                if (seen.Add(pin.Key)) merged.Add(pin);
+            {
+                if (pin == null) continue;
+                if (!merged.Any(item => SamePin(item, pin))) merged.Add(pin);
+            }
             return merged;
         }
 
@@ -89,6 +148,109 @@ namespace Widgates
         }
 
         private static List<TaskbarPinItem> LoadShellApps()
+        {
+            var fast = LoadShellAppsDirect();
+            if (fast.Count > 0) return fast;
+            return LoadShellAppsDispatch();
+        }
+
+        private static List<TaskbarPinItem> LoadShellAppsDirect()
+        {
+            List<TaskbarPinItem> collected = null;
+            var worker = new System.Threading.Thread(() =>
+            {
+                collected = EnumerateAppsFolderDirect();
+            });
+            worker.IsBackground = true;
+            worker.SetApartmentState(System.Threading.ApartmentState.STA);
+            worker.Start();
+            worker.Join(3500);
+            return collected ?? new List<TaskbarPinItem>();
+        }
+
+        private static List<TaskbarPinItem> EnumerateAppsFolderDirect()
+        {
+            var result = new List<TaskbarPinItem>();
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            IntPtr folderPtr = IntPtr.Zero, enumPtr = IntPtr.Zero;
+            IShellItem folder = null;
+            IEnumShellItems enumerator = null;
+            try
+            {
+                Guid folderId = new Guid("1e87508d-89c2-42f0-8a7e-645a0f50ca58"); // FOLDERID_AppsFolder
+                Guid iidShellItem = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+                if (SHGetKnownFolderItem(ref folderId, 0, IntPtr.Zero, ref iidShellItem, out folderPtr) != 0 || folderPtr == IntPtr.Zero)
+                    return result;
+                folder = (IShellItem)Marshal.GetObjectForIUnknown(folderPtr);
+                Guid bhidEnum = new Guid("94f60519-2850-4924-aa5a-d15e84868039"); // BHID_EnumItems
+                Guid iidEnum = new Guid("70629033-e363-4a28-a567-0db78006e6d7");
+                if (folder.BindToHandler(IntPtr.Zero, ref bhidEnum, ref iidEnum, out enumPtr) != 0 || enumPtr == IntPtr.Zero)
+                    return result;
+                enumerator = (IEnumShellItems)Marshal.GetObjectForIUnknown(enumPtr);
+                var pkeyAumid = new PropertyKey { FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), PropertyId = 5 };
+                var pkeyTarget = new PropertyKey { FormatId = new Guid("B9B4B3FC-2B51-4A42-B5D8-324146AFCF25"), PropertyId = 2 };
+                while (result.Count < 512)
+                {
+                    IntPtr itemPtr;
+                    uint fetched;
+                    int hr = enumerator.Next(1, out itemPtr, out fetched);
+                    if (hr != 0 || fetched == 0 || itemPtr == IntPtr.Zero) break;
+                    IShellItem2 item = null;
+                    try
+                    {
+                        item = Marshal.GetObjectForIUnknown(itemPtr) as IShellItem2;
+                        if (item == null) continue;
+                        string name = ReadShellItemString(item, 0x00000000); // SIGDN_NORMALDISPLAY
+                        string id = ReadShellPropertyString(item, ref pkeyAumid);
+                        if (string.IsNullOrWhiteSpace(name) || !SourceRules.ValidId(id) || !ids.Add(id)) continue;
+                        string exe = ReadShellPropertyString(item, ref pkeyTarget);
+                        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) exe = null;
+                        result.Add(new TaskbarPinItem
+                        {
+                            Name = name,
+                            Key = exe != null && id.IndexOf('!') < 0 ? exe : "app:" + id,
+                            LaunchPath = "shell:AppsFolder\\" + id,
+                            ExecutablePath = exe
+                        });
+                    }
+                    catch (COMException) { }
+                    catch (InvalidCastException) { }
+                    finally
+                    {
+                        if (item != null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
+                        Marshal.Release(itemPtr);
+                    }
+                }
+            }
+            catch (COMException) { }
+            catch (Exception) { }
+            finally
+            {
+                if (enumerator != null && Marshal.IsComObject(enumerator)) Marshal.ReleaseComObject(enumerator);
+                if (enumPtr != IntPtr.Zero) Marshal.Release(enumPtr);
+                if (folder != null && Marshal.IsComObject(folder)) Marshal.ReleaseComObject(folder);
+                if (folderPtr != IntPtr.Zero) Marshal.Release(folderPtr);
+            }
+            return result;
+        }
+
+        private static string ReadShellItemString(IShellItem2 item, uint sigdn)
+        {
+            IntPtr ptr;
+            if (item.GetDisplayName(sigdn, out ptr) != 0 || ptr == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStringUni(ptr); }
+            finally { Marshal.FreeCoTaskMem(ptr); }
+        }
+
+        private static string ReadShellPropertyString(IShellItem2 item, ref PropertyKey key)
+        {
+            IntPtr ptr;
+            if (item.GetString(ref key, out ptr) != 0 || ptr == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStringUni(ptr); }
+            finally { Marshal.FreeCoTaskMem(ptr); }
+        }
+
+        private static List<TaskbarPinItem> LoadShellAppsDispatch()
         {
             var result = new List<TaskbarPinItem>();
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -337,7 +499,9 @@ namespace Widgates
                 string name = parts[1].Trim();
                 string launch = parts[2].Trim();
                 string exe = parts.Length > 3 ? parts[3].Trim() : launch;
-                bool validTarget = launch.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || File.Exists(launch);
+                bool validTarget = launch.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                    || launch.StartsWith("ms-windows-store:", StringComparison.OrdinalIgnoreCase)
+                    || File.Exists(launch);
                 if (string.IsNullOrEmpty(launch) || !validTarget || !seen.Add(key)) continue;
                 list.Add(new TaskbarPinItem { Key = key, Name = string.IsNullOrEmpty(name) ? Path.GetFileNameWithoutExtension(launch) : name, LaunchPath = launch, ExecutablePath = exe });
             }
@@ -352,6 +516,12 @@ namespace Widgates
         internal static string ResolveShortcutTarget(string shortcutPath)
         {
             if (string.IsNullOrWhiteSpace(shortcutPath) || !File.Exists(shortcutPath)) return null;
+            lock (ShortcutCacheLock)
+            {
+                string cached;
+                if (ShortcutTargetCache.TryGetValue(shortcutPath, out cached)) return cached;
+            }
+            string resolvedTarget = null;
             IShellLinkW link = null;
             try
             {
@@ -363,7 +533,43 @@ namespace Widgates
                 if (hr == 0 && target.Length > 0)
                 {
                     string resolved = Environment.ExpandEnvironmentVariables(target.ToString());
-                    if (File.Exists(resolved)) return resolved;
+                    if (File.Exists(resolved)) resolvedTarget = resolved;
+                }
+            }
+            catch (COMException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+            finally
+            {
+                if (link != null && Marshal.IsComObject(link)) Marshal.ReleaseComObject(link);
+            }
+            lock (ShortcutCacheLock)
+            {
+                if (ShortcutTargetCache.Count > 512) ShortcutTargetCache.Clear();
+                ShortcutTargetCache[shortcutPath] = resolvedTarget;
+            }
+            return resolvedTarget;
+        }
+
+        internal static string ResolveShortcutIconLocation(string shortcutPath, out int iconIndex)
+        {
+            iconIndex = 0;
+            if (string.IsNullOrWhiteSpace(shortcutPath) || !File.Exists(shortcutPath)) return null;
+            IShellLinkW link = null;
+            try
+            {
+                link = (IShellLinkW)new ShellLink();
+                ((IPersistFile)link).Load(shortcutPath, 0);
+                var iconPath = new StringBuilder(1024);
+                int idx;
+                if (link.GetIconLocation(iconPath, iconPath.Capacity, out idx) == 0 && iconPath.Length > 0)
+                {
+                    string expanded = Environment.ExpandEnvironmentVariables(iconPath.ToString());
+                    if (File.Exists(expanded))
+                    {
+                        iconIndex = idx;
+                        return expanded;
+                    }
                 }
             }
             catch (COMException) { }
@@ -376,6 +582,54 @@ namespace Widgates
             return null;
         }
 
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct PropertyKey
+        {
+            internal Guid FormatId;
+            internal uint PropertyId;
+        }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
+        private interface IShellItem
+        {
+            [PreserveSig] int BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int GetParent(out IntPtr ppsi);
+            [PreserveSig] int GetDisplayName(uint sigdnName, out IntPtr ppszName);
+            [PreserveSig] int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+            [PreserveSig] int Compare(IntPtr psi, uint hint, out int piOrder);
+        }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("7e9fb0d3-919f-4307-ab2e-9b1860310c93")]
+        private interface IShellItem2
+        {
+            [PreserveSig] int BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int GetParent(out IntPtr ppsi);
+            [PreserveSig] int GetDisplayName(uint sigdnName, out IntPtr ppszName);
+            [PreserveSig] int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+            [PreserveSig] int Compare(IntPtr psi, uint hint, out int piOrder);
+            [PreserveSig] int GetPropertyStore(int flags, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int GetPropertyStoreWithCreateObject(int flags, IntPtr punkCreateObject, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int GetPropertyStoreForKeys(IntPtr rgKeys, uint cKeys, int flags, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int GetPropertyDescriptionList(ref PropertyKey keyType, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int Update(IntPtr pbc);
+            [PreserveSig] int GetProperty(ref PropertyKey key, out IntPtr ppropvar);
+            [PreserveSig] int GetCLSID(ref PropertyKey key, out Guid pclsid);
+            [PreserveSig] int GetFileTime(ref PropertyKey key, out System.Runtime.InteropServices.ComTypes.FILETIME pft);
+            [PreserveSig] int GetInt32(ref PropertyKey key, out int pi);
+            [PreserveSig] int GetString(ref PropertyKey key, out IntPtr ppsz);
+        }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("70629033-e363-4a28-a567-0db78006e6d7")]
+        private interface IEnumShellItems
+        {
+            [PreserveSig] int Next(uint celt, out IntPtr rgelt, out uint pceltFetched);
+            [PreserveSig] int Skip(uint celt);
+            [PreserveSig] int Reset();
+            [PreserveSig] int Clone(out IntPtr ppenum);
+        }
+
+        [DllImport("shell32.dll")]
+        private static extern int SHGetKnownFolderItem(ref Guid id, uint flags, IntPtr token, ref Guid riid, out IntPtr item);
         [DllImport("shell32.dll")]
         private static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr path);
         [DllImport("shell32.dll")]

@@ -94,12 +94,16 @@ namespace Widgates
                         }
                     }
                 }
-                session.Restore(); SetState(owner, 0, null); return 0;
+                session.Restore(); SetState(owner, 0, null);
+                // If the parent crashed unexpectedly, ensure the native Windows taskbar is never left hidden.
+                try { TaskbarAutoHideSession.Recover(); } catch (Exception) { }
+                return 0;
             }
             catch (Exception error)
             {
                 try { session.Restore(); SetState(owner, 2, Code(error)); }
                 catch (Exception restore) { SetState(owner, 3, Code(restore)); }
+                try { TaskbarAutoHideSession.Recover(); } catch (Exception) { }
                 return 1;
             }
             finally { if (senders != null) senders.Dispose(); }
